@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderDto, PaymentEntryDto } from '@f-commerce/contracts';
@@ -224,6 +224,8 @@ describe('OrderPaymentsSection', () => {
     await user.type(dateInput, '2026-11-27');
     expect(dateInput.validity.rangeOverflow).toBe(true);
     await user.click(within(dialog).getByRole('button', { name: 'Save payment' }));
+    fireEvent.submit(dateInput.form!);
+    expect(await within(dialog).findByText('Payment date cannot be in the future.')).toBeVisible();
 
     const paymentCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('/payments'));
     expect(paymentCalls).toHaveLength(0);

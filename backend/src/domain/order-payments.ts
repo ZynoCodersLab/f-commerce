@@ -65,7 +65,7 @@ export function computeOrderBalance(
 ): OrderBalance {
   let paidAmount = 0;
   for (const entry of entries) {
-    if (entry.voidedAt !== undefined) continue;
+    if (entry.voidedAt != null) continue;
     paidAmount += entry.kind === PaymentKind.PAYMENT ? entry.amount : -entry.amount;
   }
 
@@ -107,7 +107,7 @@ export function assertCanVoidPayment(
   currentPaidAmount: number,
   target: Pick<Payment, 'kind' | 'amount' | 'voidedAt'>,
 ): void {
-  if (target.voidedAt !== undefined) {
+  if (target.voidedAt != null) {
     throw new PaymentAlreadyVoidedError();
   }
   const nextPaid =

@@ -30,6 +30,45 @@ WHERE p."business_id" = b."id"
     OR p."payment_date_day" IS NULL
   );
 --> statement-breakpoint
+-- Preflight check: verify every order's live net_paid sits within [0, total]
+-- using bigint arithmetic before backfilling so invalid legacy data fails
+-- with an actionable error instead of overflowing integer or breaking 0011.
+DO $$
+DECLARE
+  bad_orders text;
+BEGIN
+  SELECT string_agg(
+    'order=' || s.order_id::text || ' total=' || s.ord_total::text || ' net_paid=' || s.net_paid::text,
+    ', ' ORDER BY s.order_id
+  )
+  INTO bad_orders
+  FROM (
+    SELECT
+      ord."id" AS order_id,
+      ord."total"::bigint AS ord_total,
+      COALESCE(
+        SUM(
+          CASE
+            WHEN pay."voided_at" IS NOT NULL THEN 0::bigint
+            WHEN pay."kind" = 'REFUND' THEN -pay."amount"::bigint
+            ELSE pay."amount"::bigint
+          END
+        ),
+        0::bigint
+      ) AS net_paid
+    FROM "orders" AS ord
+    LEFT JOIN "payments" AS pay
+      ON pay."order_id" = ord."id"
+      AND pay."business_id" = ord."business_id"
+    GROUP BY ord."id", ord."total"
+  ) AS s
+  WHERE s.net_paid < 0 OR s.net_paid > s.ord_total;
+
+  IF bad_orders IS NOT NULL THEN
+    RAISE EXCEPTION 'Payment backfill preflight failed: reconcile invalid order balances before re-running migrations (%).', bad_orders;
+  END IF;
+END $$;
+--> statement-breakpoint
 -- Recompute cached order balances from live ledger entries before enforcing
 -- check constraints. Closed orders (CANCELLED, RETURNED) always owe 0.
 UPDATE "orders" AS o
@@ -45,13 +84,13 @@ FROM (
     COALESCE(
       SUM(
         CASE
-          WHEN pay."voided_at" IS NOT NULL THEN 0
-          WHEN pay."kind" = 'REFUND' THEN -pay."amount"
-          ELSE pay."amount"
+          WHEN pay."voided_at" IS NOT NULL THEN 0::bigint
+          WHEN pay."kind" = 'REFUND' THEN -pay."amount"::bigint
+          ELSE pay."amount"::bigint
         END
       ),
-      0
-    )::integer AS "net_paid"
+      0::bigint
+    ) AS "net_paid"
   FROM "orders" AS ord
   LEFT JOIN "payments" AS pay
     ON pay."order_id" = ord."id"

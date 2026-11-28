@@ -542,4 +542,42 @@ describe('NewOrderPage', () => {
       initialPayment: expect.objectContaining({ amount: 500, method: 'CASH' }),
     });
   });
+
+  // covers spec 0010 AC-18: client JS check blocks future initialPayment.paymentDate on submit
+  it('blocks a future initial payment date in JS validation before posting', async () => {
+    const user = userEvent.setup();
+    const fetchMock = installedFetch((url) => {
+      if (url === '/api/business/me') {
+        return jsonResponse(200, {
+          success: true,
+          data: { currency: 'BDT', timezone: 'Asia/Dhaka' },
+        });
+      }
+      if (url.startsWith('/api/customers?')) {
+        return jsonResponse(200, { success: true, data: { items: [customer], nextCursor: null } });
+      }
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, { success: true, data: { items: [product], nextCursor: null } });
+      }
+      return undefined;
+    });
+
+    renderPage();
+    await screen.findByRole('heading', { name: 'Create order' });
+    await chooseCustomerAndProduct(user);
+
+    await user.type(screen.getByLabelText('Amount received'), '500');
+    const dateInput = screen.getByLabelText('Payment date') as HTMLInputElement;
+    fireEvent.change(dateInput, { target: { value: '2099-01-01' } });
+    fireEvent.submit(dateInput.form!);
+
+    expect(await screen.findByText('Enter a real calendar date on or before today.')).toBeVisible();
+    expect(screen.getByText('Check the highlighted fields.')).toBeVisible();
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          String(input) === '/api/orders' && (init as RequestInit | undefined)?.method === 'POST',
+      ),
+    ).toBe(false);
+  });
 });

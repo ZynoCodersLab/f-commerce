@@ -86,6 +86,15 @@ export interface OrderUpdateData {
   deliveryDeadline?: string | null;
 }
 
+export interface OrderUpdateOptions {
+  /** Computed order total to validate against the locked `paidAmount`. */
+  computedTotal?: number;
+  /** When true, verify locks and guards under `FOR UPDATE` and return the fresh detail without writing. */
+  noOp?: boolean;
+  /** Deferred check (such as `CUSTOMER_ARCHIVED`) run under the lock after `ORDER_CHANGED`. */
+  assertBeforeWrite?: () => void;
+}
+
 export interface OrderAuditEntry {
   businessId: string;
   userId: string;
@@ -154,6 +163,7 @@ export interface IOrderRepository {
     changes: OrderUpdateData,
     items: OrderWriteItem[] | null,
     audit: OrderAuditEntry,
+    options?: OrderUpdateOptions,
   ): Promise<OrderDetail | null>;
   changeStatus(
     id: string,

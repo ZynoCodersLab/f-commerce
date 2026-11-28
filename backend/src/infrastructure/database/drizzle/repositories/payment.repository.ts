@@ -511,8 +511,8 @@ export class DrizzlePaymentRepository implements IPaymentRepository {
         .limit(filter.limit + 1),
       getDb()
         .select({
-          collected: sql<number>`coalesce(sum(case when ${payments.voidedAt} is null and ${payments.kind} = 'PAYMENT' then ${payments.amount} else 0 end), 0)::int`,
-          refunded: sql<number>`coalesce(sum(case when ${payments.voidedAt} is null and ${payments.kind} = 'REFUND' then ${payments.amount} else 0 end), 0)::int`,
+          collected: sql<string>`coalesce(sum(case when ${payments.voidedAt} is null and ${payments.kind} = 'PAYMENT' then ${payments.amount} else 0 end), 0)`,
+          refunded: sql<string>`coalesce(sum(case when ${payments.voidedAt} is null and ${payments.kind} = 'REFUND' then ${payments.amount} else 0 end), 0)`,
         })
         .from(payments)
         .where(and(...baseConditions)),

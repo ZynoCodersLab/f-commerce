@@ -287,4 +287,138 @@ describe('PaymentsPage', () => {
     });
     expect(screen.queryByText('Start date must be on or before end date.')).not.toBeInTheDocument();
   });
+
+  // covers spec 0010 AC-21: clearing a date filter shows prompt instead of infinite loading
+  it('shows a clear date prompt instead of hanging on skeletons when a date input is cleared', async () => {
+    const user = userEvent.setup();
+    const requestedUrls: string[] = [];
+
+    installFetch((url) => {
+      if (url === '/api/business/me') {
+        return jsonResponse(200, {
+          success: true,
+          data: {
+            name: 'Maya Traders',
+            currency: 'BDT',
+            timezone: 'Asia/Dhaka',
+            logoUrl: null,
+            address: null,
+            onboardingComplete: true,
+            role: 'OWNER',
+          },
+        });
+      }
+      if (url.startsWith('/api/payments')) {
+        requestedUrls.push(url);
+        return jsonResponse(200, {
+          success: true,
+          data: {
+            items: [makeItem()],
+            summary: { collected: 500, refunded: 0, net: 500 },
+            nextCursor: null,
+          } satisfies PaymentLedgerPageDto,
+        });
+      }
+      return undefined;
+    });
+
+    render(
+      <ThemeBoundary>
+        <PaymentsPage />
+      </ThemeBoundary>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Payments' })).toBeVisible();
+    await waitFor(() => expect(screen.getAllByText('ORD-0001').length).toBeGreaterThan(0));
+
+    const callsBeforeClear = requestedUrls.length;
+    const fromInput = screen.getByLabelText('From date');
+    await user.clear(fromInput);
+
+    expect(await screen.findByText('Choose both a start date and an end date.')).toBeVisible();
+    expect(screen.queryByText('Loading payments…')).not.toBeInTheDocument();
+    expect(requestedUrls).toHaveLength(callsBeforeClear);
+
+    await user.type(fromInput, '2026-11-05');
+    await waitFor(() => {
+      expect(requestedUrls.length).toBeGreaterThan(callsBeforeClear);
+    });
+    expect(screen.queryByText('Choose both a start date and an end date.')).not.toBeInTheDocument();
+  });
+
+  // covers spec 0010 AC-21: hides previous filter totals while a new filter request is in flight
+  it('hides previous filter totals while loading a new filter', async () => {
+    const user = userEvent.setup();
+    let resolveFiltered: ((value: Response) => void) | null = null;
+    let paymentsCalls = 0;
+
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/business/me') {
+        return Promise.resolve(
+          jsonResponse(200, {
+            success: true,
+            data: {
+              name: 'Maya Traders',
+              currency: 'BDT',
+              timezone: 'Asia/Dhaka',
+              logoUrl: null,
+              address: null,
+              onboardingComplete: true,
+              role: 'OWNER',
+            },
+          }),
+        );
+      }
+      if (url.startsWith('/api/payments')) {
+        paymentsCalls += 1;
+        if (paymentsCalls === 1) {
+          return Promise.resolve(
+            jsonResponse(200, {
+              success: true,
+              data: {
+                items: [makeItem()],
+                summary: { collected: 1200, refunded: 200, net: 1000 },
+                nextCursor: null,
+              } satisfies PaymentLedgerPageDto,
+            }),
+          );
+        }
+        return new Promise<Response>((resolve) => {
+          resolveFiltered = resolve;
+        });
+      }
+      return Promise.resolve(jsonResponse(404, { error: 'NOT_FOUND', message: 'Not found' }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <ThemeBoundary>
+        <PaymentsPage />
+      </ThemeBoundary>,
+    );
+
+    const totalsRegion = await screen.findByRole('region', { name: 'Payment totals' });
+    expect(within(totalsRegion).getByText('1,200 BDT')).toBeVisible();
+    expect(within(totalsRegion).getByText('1,000 BDT')).toBeVisible();
+
+    await user.selectOptions(screen.getByLabelText('Type'), 'REFUND');
+    await waitFor(() => expect(paymentsCalls).toBe(2));
+
+    expect(within(totalsRegion).queryByText('1,200 BDT')).not.toBeInTheDocument();
+    expect(within(totalsRegion).queryByText('1,000 BDT')).not.toBeInTheDocument();
+
+    resolveFiltered!(
+      jsonResponse(200, {
+        success: true,
+        data: {
+          items: [],
+          summary: { collected: 0, refunded: 200, net: -200 },
+          nextCursor: null,
+        } satisfies PaymentLedgerPageDto,
+      }),
+    );
+
+    expect(await within(totalsRegion).findByText('−200 BDT')).toBeVisible();
+  });
 });

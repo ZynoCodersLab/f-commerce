@@ -83,7 +83,9 @@ export default function PaymentsPage() {
   );
   const effectiveFrom = fromOverride ?? defaults?.from ?? '';
   const effectiveTo = toOverride ?? defaults?.to ?? '';
+  const rangeIncomplete = mounted && (effectiveFrom === '' || effectiveTo === '');
   const rangeInvalid = effectiveFrom !== '' && effectiveTo !== '' && effectiveFrom > effectiveTo;
+  const rangeBlocked = rangeIncomplete || rangeInvalid;
 
   const invalidateRequests = () => {
     requestEpoch.current += 1;
@@ -193,9 +195,14 @@ export default function PaymentsPage() {
     setReloadToken((current) => current + 1);
   };
 
-  const visibleError = rangeInvalid ? 'Start date must be on or before end date.' : error;
-  const visibleRows = rangeInvalid ? [] : rows;
-  const visibleSummary = rangeInvalid ? { collected: 0, refunded: 0, net: 0 } : summary;
+  const visibleError = rangeIncomplete
+    ? 'Choose both a start date and an end date.'
+    : rangeInvalid
+      ? 'Start date must be on or before end date.'
+      : error;
+  const visibleRows = rangeBlocked ? [] : rows;
+  const visibleSummary = rangeBlocked ? { collected: 0, refunded: 0, net: 0 } : summary;
+  const totalsLoading = isLoading && visibleRows.length === 0 && !rangeBlocked;
 
   const columns = [
     {
@@ -311,22 +318,34 @@ export default function PaymentsPage() {
         <section aria-label="Payment totals" className="grid gap-4 sm:grid-cols-3">
           <Card className="grid gap-1">
             <p className="text-sm font-semibold text-body">Collected</p>
-            <p className="font-mono text-2xl font-semibold text-success">
-              {formatMoney(visibleSummary.collected, currency)}
-            </p>
+            {totalsLoading ? (
+              <Skeleton className="h-8 w-28" />
+            ) : (
+              <p className="font-mono text-2xl font-semibold text-success">
+                {formatMoney(visibleSummary.collected, currency)}
+              </p>
+            )}
           </Card>
           <Card className="grid gap-1">
             <p className="text-sm font-semibold text-body">Refunded</p>
-            <p className="font-mono text-2xl font-semibold text-warning">
-              {formatMoney(visibleSummary.refunded, currency)}
-            </p>
+            {totalsLoading ? (
+              <Skeleton className="h-8 w-28" />
+            ) : (
+              <p className="font-mono text-2xl font-semibold text-warning">
+                {formatMoney(visibleSummary.refunded, currency)}
+              </p>
+            )}
           </Card>
           <Card className="grid gap-1">
             <p className="text-sm font-semibold text-body">Net</p>
-            <p className="font-mono text-2xl font-semibold text-ink">
-              {visibleSummary.net < 0 ? '−' : ''}
-              {formatMoney(Math.abs(visibleSummary.net), currency)}
-            </p>
+            {totalsLoading ? (
+              <Skeleton className="h-8 w-28" />
+            ) : (
+              <p className="font-mono text-2xl font-semibold text-ink">
+                {visibleSummary.net < 0 ? '−' : ''}
+                {formatMoney(Math.abs(visibleSummary.net), currency)}
+              </p>
+            )}
           </Card>
         </section>
 
@@ -341,11 +360,12 @@ export default function PaymentsPage() {
                 <Input
                   id="payments-from"
                   onChange={(event) => {
+                    const nextFrom = event.target.value;
                     invalidateRequests();
-                    setFromOverride(event.target.value);
+                    setFromOverride(nextFrom);
                     setRows([]);
                     setNextCursor(null);
-                    setIsLoading(true);
+                    setIsLoading(nextFrom !== '' && effectiveTo !== '' && nextFrom <= effectiveTo);
                     setError(null);
                   }}
                   type="date"
@@ -356,11 +376,12 @@ export default function PaymentsPage() {
                 <Input
                   id="payments-to"
                   onChange={(event) => {
+                    const nextTo = event.target.value;
                     invalidateRequests();
-                    setToOverride(event.target.value);
+                    setToOverride(nextTo);
                     setRows([]);
                     setNextCursor(null);
-                    setIsLoading(true);
+                    setIsLoading(effectiveFrom !== '' && nextTo !== '' && effectiveFrom <= nextTo);
                     setError(null);
                   }}
                   type="date"
@@ -375,7 +396,7 @@ export default function PaymentsPage() {
                     setMethodFilter(event.target.value as PaymentMethodType | '');
                     setRows([]);
                     setNextCursor(null);
-                    setIsLoading(true);
+                    setIsLoading(!rangeBlocked);
                     setError(null);
                   }}
                   value={methodFilter}
@@ -396,7 +417,7 @@ export default function PaymentsPage() {
                     setKindFilter(event.target.value as PaymentKindType | '');
                     setRows([]);
                     setNextCursor(null);
-                    setIsLoading(true);
+                    setIsLoading(!rangeBlocked);
                     setError(null);
                   }}
                   value={kindFilter}
@@ -418,7 +439,7 @@ export default function PaymentsPage() {
           </FilterBar>
         </section>
 
-        {isLoading && visibleRows.length === 0 && !rangeInvalid && (
+        {isLoading && visibleRows.length === 0 && !rangeBlocked && (
           <div className="grid gap-3" role="status">
             <span className="sr-only">Loading payments…</span>
             <Skeleton className="h-20 w-full" />
@@ -428,7 +449,7 @@ export default function PaymentsPage() {
         )}
 
         {visibleError !== null && (
-          <ErrorState onRetry={rangeInvalid ? resetFilters : retry}>{visibleError}</ErrorState>
+          <ErrorState onRetry={rangeBlocked ? resetFilters : retry}>{visibleError}</ErrorState>
         )}
 
         {!isLoading && visibleError === null && visibleRows.length === 0 && (

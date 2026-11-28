@@ -791,4 +791,52 @@ describe('OrderDetailPage', () => {
     ).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Edit ORD-0001' })).toBeVisible();
   });
+
+  // covers Nit 3: a subsequent action error clears any prior success notice so alerts do not stack
+  it('clears a prior success notice when a payment action hits 409 ORDER_CLOSED', async () => {
+    const user = userEvent.setup();
+    let paymentAttempt = 0;
+
+    installedFetch((url, init) => {
+      if (url === '/api/business/me') {
+        return jsonResponse(200, { success: true, data: { currency: 'BDT', role: 'OWNER' } });
+      }
+      if (url === '/api/orders/order-1/payments' && init?.method === 'POST') {
+        paymentAttempt += 1;
+        if (paymentAttempt === 1) {
+          return jsonResponse(201, {
+            success: true,
+            data: makeOrder({ paidAmount: 500, dueAmount: 7050, paymentStatus: 'PARTIAL' }),
+          });
+        }
+        return jsonResponse(409, {
+          error: 'ORDER_CLOSED',
+          message: 'Cannot record a payment on a closed order.',
+        });
+      }
+      if (url === '/api/orders/order-1') {
+        return jsonResponse(200, { success: true, data: makeOrder() });
+      }
+      return undefined;
+    });
+
+    renderPage();
+    await screen.findByRole('heading', { name: 'ORD-0001' });
+
+    await user.click(screen.getByRole('button', { name: 'Record payment' }));
+    let payDialog = await screen.findByRole('dialog', { name: 'Record payment' });
+    await user.clear(within(payDialog).getByLabelText('Amount'));
+    await user.type(within(payDialog).getByLabelText('Amount'), '500');
+    await user.click(within(payDialog).getByRole('button', { name: 'Save payment' }));
+    expect(await screen.findByText('Payment recorded.')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Record payment' }));
+    payDialog = await screen.findByRole('dialog', { name: 'Record payment' });
+    await user.clear(within(payDialog).getByLabelText('Amount'));
+    await user.type(within(payDialog).getByLabelText('Amount'), '500');
+    await user.click(within(payDialog).getByRole('button', { name: 'Save payment' }));
+
+    expect(await screen.findByText('Cannot record a payment on a closed order.')).toBeVisible();
+    expect(screen.queryByText('Payment recorded.')).not.toBeInTheDocument();
+  });
 });

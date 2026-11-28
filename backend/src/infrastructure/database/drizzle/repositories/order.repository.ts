@@ -54,6 +54,7 @@ import {
   OrderPair,
   OrderStockMove,
   OrderUpdateData,
+  OrderUpdateOptions,
   OrderWriteItem,
 } from '../../../../domain/repositories/order.repository.js';
 
@@ -556,6 +557,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
     changes: OrderUpdateData,
     items: OrderWriteItem[] | null,
     audit: OrderAuditEntry,
+    options?: OrderUpdateOptions,
   ): Promise<OrderDetail | null> {
     const businessId = getTenantId();
     if (!businessId || !isUuid(id)) return null;
@@ -575,11 +577,45 @@ export class DrizzleOrderRepository implements IOrderRepository {
         throw new OrderLockedError();
       }
 
-      const nextTotal = changes.total ?? lockedOrder.total;
+      const nextTotal = options?.computedTotal ?? changes.total ?? lockedOrder.total;
       assertTotalCoversPaid(nextTotal, lockedOrder.paidAmount);
 
       if (lockedOrder.version !== expectedVersion) {
         throw new OrderChangedError();
+      }
+
+      options?.assertBeforeWrite?.();
+
+      if (options?.noOp) {
+        const [itemRows, historyRows, paymentRows] = await Promise.all([
+          tx
+            .select()
+            .from(orderItems)
+            .where(and(eq(orderItems.orderId, id), eq(orderItems.businessId, businessId)))
+            .orderBy(asc(orderItems.position), asc(orderItems.createdAt), asc(orderItems.id)),
+          tx
+            .select()
+            .from(orderStatusHistory)
+            .where(
+              and(
+                eq(orderStatusHistory.orderId, id),
+                eq(orderStatusHistory.businessId, businessId),
+              ),
+            )
+            .orderBy(asc(orderStatusHistory.createdAt), asc(orderStatusHistory.id)),
+          tx
+            .select()
+            .from(payments)
+            .where(and(eq(payments.orderId, id), eq(payments.businessId, businessId)))
+            .orderBy(asc(payments.paymentDate), asc(payments.createdAt), asc(payments.id)),
+        ]);
+
+        return {
+          order: toOrder(lockedOrder),
+          items: itemRows.map(toItem),
+          history: historyRows.map(toHistory),
+          payments: paymentRows.map(toPayment),
+        };
       }
 
       const now = new Date();

@@ -18,7 +18,6 @@ import {
   OrderItem,
   OrderStatus,
 } from '../../domain/entities/order.entity.js';
-import { assertTotalCoversPaid } from '../../domain/order-payments.js';
 import { toOrderDto, toOrderSummaryDto } from './order-dto.js';
 import { validatePaymentAgainstBusiness } from './payment.service.js';
 import {
@@ -343,18 +342,19 @@ export class OrderService {
       discount,
     );
 
-    assertTotalCoversPaid(totals.total, order.paidAmount);
-
-    if (input.version !== order.version) {
-      throw new OrderChangedError();
-    }
-
+    let deferredCustomerError: Error | null = null;
     if (input.customerId !== undefined && input.customerId !== order.customerId) {
-      const customer = await this.requireCustomer(input.customerId);
-      changes.customerId = customer.id;
-      changes.customerNameSnapshot = customer.name;
-      changes.customerPhoneSnapshot = customer.phone;
-      changedFields.push('customerId');
+      const customer = await this.repository.findCustomer(input.customerId);
+      if (!customer) {
+        deferredCustomerError = new NotFoundError('Customer not found');
+      } else if (customer.archivedAt !== undefined) {
+        deferredCustomerError = new CustomerArchivedError();
+      } else {
+        changes.customerId = customer.id;
+        changes.customerNameSnapshot = customer.name;
+        changes.customerPhoneSnapshot = customer.phone;
+        changedFields.push('customerId');
+      }
     }
 
     if (input.deliveryFee !== undefined && input.deliveryFee !== order.deliveryFee) {
@@ -388,25 +388,37 @@ export class OrderService {
       changedFields.push('deliveryDeadline');
     }
 
-    if (changedFields.length === 0) {
-      const fresh = await this.repository.findDetailById(id);
-      return toOrderDto(fresh ?? detail);
+    if (changedFields.length > 0) {
+      changes.subtotal = totals.subtotal;
+      changes.total = totals.total;
     }
 
-    changes.subtotal = totals.subtotal;
-    changes.total = totals.total;
-    changes.dueAmount = totals.total - order.paidAmount;
-
-    const updated = await this.repository.update(order.id, order.version, changes, nextItems, {
-      businessId: actor.businessId,
-      userId: actor.userId,
-      action: 'ORDER_UPDATED',
-      metadata: JSON.stringify({
-        changedFields,
-        previousTotal: order.total,
-        newTotal: totals.total,
-      }),
-    });
+    const noOp = changedFields.length === 0 && deferredCustomerError === null;
+    const updated = await this.repository.update(
+      order.id,
+      input.version,
+      changes,
+      nextItems,
+      {
+        businessId: actor.businessId,
+        userId: actor.userId,
+        action: 'ORDER_UPDATED',
+        metadata: JSON.stringify({
+          changedFields,
+          previousTotal: order.total,
+          newTotal: totals.total,
+        }),
+      },
+      {
+        computedTotal: totals.total,
+        noOp,
+        assertBeforeWrite: deferredCustomerError
+          ? () => {
+              throw deferredCustomerError;
+            }
+          : undefined,
+      },
+    );
 
     if (!updated) throw new OrderChangedError();
     return toOrderDto(updated);

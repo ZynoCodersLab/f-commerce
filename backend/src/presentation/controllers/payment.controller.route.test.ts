@@ -12,7 +12,11 @@ import { paymentRouter } from './payment.controller.js';
 import { businessRouter } from './business.controller.js';
 import { customerRouter } from './customer.controller.js';
 import { config } from '../../infrastructure/config.js';
+import { OrderService } from '../../application/services/order.service.js';
+import { PaymentKind, PaymentMethod } from '../../domain/entities/financial.entity.js';
 import { getDb } from '../../infrastructure/database/drizzle/client.js';
+import { runWithContext } from '../../infrastructure/database/drizzle/context.js';
+import { DrizzleOrderRepository } from '../../infrastructure/database/drizzle/repositories/order.repository.js';
 import {
   auditLogs,
   businessMembers,
@@ -842,6 +846,75 @@ describe('payment routes and invariants against PostgreSQL', () => {
         finalOrder.body.data.total - finalOrder.body.data.paidAmount,
       );
     });
+
+    // covers spec 0010 AC-9: TOTAL_BELOW_PAID compares against locked paidAmount when a refund lands mid-edit
+    it('evaluates TOTAL_BELOW_PAID against locked paidAmount on concurrent refund vs edit', async () => {
+      const created = await createOrder(
+        baseOrder({
+          confirmDuplicate: true,
+          initialPayment: { amount: 800, method: 'CASH' },
+        }),
+      );
+      const orderId = created.body.data.id as string;
+
+      let firedRefund = false;
+      class ConcurrentRefundRepo extends DrizzleOrderRepository {
+        override async findDetailById(id: string) {
+          const detail = await super.findDetailById(id);
+          if (!firedRefund && detail) {
+            firedRefund = true;
+            const refundRes = await request(app)
+              .post(`/api/orders/${orderId}/refunds`)
+              .set(as(OWNER_TOKEN))
+              .send({ amount: 300, method: 'CASH' });
+            expect(refundRes.status).toBe(201);
+          }
+          return detail;
+        }
+      }
+
+      const service = new OrderService(new ConcurrentRefundRepo());
+      const updated = await runWithContext({ businessId: BIZ, userId: OWNER, role: 'OWNER' }, () =>
+        service.update(
+          orderId,
+          { version: 1, discount: 400, shippingAddress: undefined, notes: undefined },
+          { businessId: BIZ, userId: OWNER },
+        ),
+      );
+      expect(updated.total).toBe(600);
+      expect(updated.paidAmount).toBe(500);
+      expect(updated.dueAmount).toBe(100);
+
+      // True concurrent Promise.all race between refund and total-lowering edit keeps invariants intact.
+      const raceOrder = await createOrder(
+        baseOrder({
+          confirmDuplicate: true,
+          initialPayment: { amount: 800, method: 'CASH' },
+        }),
+      );
+      const raceId = raceOrder.body.data.id as string;
+      const [refundRaceRes, editRaceRes] = await Promise.all([
+        request(app)
+          .post(`/api/orders/${raceId}/refunds`)
+          .set(as(OWNER_TOKEN))
+          .send({ amount: 300, method: 'CASH' }),
+        request(app)
+          .patch(`/api/orders/${raceId}`)
+          .set(as(OWNER_TOKEN))
+          .send({ version: 1, discount: 400 }),
+      ]);
+      expect(refundRaceRes.status).toBe(201);
+      expect([200, 409]).toContain(editRaceRes.status);
+      if (editRaceRes.status === 409) {
+        expect(editRaceRes.body).toMatchObject({ error: 'TOTAL_BELOW_PAID', paidAmount: 800 });
+      }
+
+      const finalRace = await request(app).get(`/api/orders/${raceId}`).set(as(OWNER_TOKEN));
+      expect(finalRace.body.data.paidAmount).toBeLessThanOrEqual(finalRace.body.data.total);
+      expect(finalRace.body.data.dueAmount).toBe(
+        finalRace.body.data.total - finalRace.body.data.paidAmount,
+      );
+    });
   });
 
   describe('order list paymentStatus filter and customer totalDue (AC-10)', () => {
@@ -1377,6 +1450,135 @@ describe('payment routes and invariants against PostgreSQL', () => {
       expect(defaultNy.body.data.items[0].amount).toBe(40);
       expect(defaultNy.body.data.summary).toEqual({ collected: 40, refunded: 0, net: 40 });
     });
+
+    // covers spec 0010 AC-17: ledger summary handles sums above 32-bit integer max
+    it('computes collected, refunded, and net totals above 32-bit integer max without overflowing', async () => {
+      const order = await createOrder(baseOrder({ confirmDuplicate: true }));
+      const orderId = order.body.data.id as string;
+      const bulkRows = [
+        ...Array.from({ length: 24 }, () => ({
+          businessId: BIZ,
+          orderId,
+          kind: PaymentKind.PAYMENT,
+          amount: 100_000_000,
+          method: PaymentMethod.CASH,
+          paymentDate: '2026-05-10',
+          recordedByUserId: OWNER,
+          recordedByName: 'Maya Owner',
+        })),
+        ...Array.from({ length: 22 }, () => ({
+          businessId: BIZ,
+          orderId,
+          kind: PaymentKind.REFUND,
+          amount: 100_000_000,
+          method: PaymentMethod.CASH,
+          paymentDate: '2026-05-10',
+          recordedByUserId: OWNER,
+          recordedByName: 'Maya Owner',
+        })),
+      ];
+      await getDb().insert(payments).values(bulkRows);
+
+      const res = await request(app)
+        .get('/api/payments?from=2026-05-01&to=2026-05-31')
+        .set(as(OWNER_TOKEN));
+      expect(res.status).toBe(200);
+      expect(res.body.data.summary).toEqual({
+        collected: 2_400_000_000,
+        refunded: 2_200_000_000,
+        net: 200_000_000,
+      });
+    });
+
+    // covers spec 0010 AC-17: same-day cursor tie-breakers on createdAt and id
+    it('pages deterministically across same-day entries using createdAt and id tie-breakers', async () => {
+      const order = await createOrder(baseOrder({ confirmDuplicate: true }));
+      const orderId = order.body.data.id as string;
+
+      const idLow = '00000000-0000-4000-8000-000000000001';
+      const idHigh = '00000000-0000-4000-8000-000000000002';
+      const idEarlier = '00000000-0000-4000-8000-000000000003';
+      const idLater = '00000000-0000-4000-8000-000000000004';
+      const sameTimestamp = new Date('2026-06-15T10:00:00.000Z');
+      const earlierTimestamp = new Date('2026-06-15T09:00:00.000Z');
+      const laterTimestamp = new Date('2026-06-15T11:00:00.000Z');
+
+      await getDb()
+        .insert(payments)
+        .values([
+          {
+            id: idLow,
+            businessId: BIZ,
+            orderId,
+            kind: PaymentKind.PAYMENT,
+            amount: 100,
+            method: PaymentMethod.CASH,
+            paymentDate: '2026-06-15',
+            recordedByUserId: OWNER,
+            recordedByName: 'Maya Owner',
+            createdAt: sameTimestamp,
+            updatedAt: sameTimestamp,
+          },
+          {
+            id: idHigh,
+            businessId: BIZ,
+            orderId,
+            kind: PaymentKind.PAYMENT,
+            amount: 100,
+            method: PaymentMethod.CASH,
+            paymentDate: '2026-06-15',
+            recordedByUserId: OWNER,
+            recordedByName: 'Maya Owner',
+            createdAt: sameTimestamp,
+            updatedAt: sameTimestamp,
+          },
+          {
+            id: idEarlier,
+            businessId: BIZ,
+            orderId,
+            kind: PaymentKind.PAYMENT,
+            amount: 100,
+            method: PaymentMethod.CASH,
+            paymentDate: '2026-06-15',
+            recordedByUserId: OWNER,
+            recordedByName: 'Maya Owner',
+            createdAt: earlierTimestamp,
+            updatedAt: earlierTimestamp,
+          },
+          {
+            id: idLater,
+            businessId: BIZ,
+            orderId,
+            kind: PaymentKind.PAYMENT,
+            amount: 100,
+            method: PaymentMethod.CASH,
+            paymentDate: '2026-06-15',
+            recordedByUserId: OWNER,
+            recordedByName: 'Maya Owner',
+            createdAt: laterTimestamp,
+            updatedAt: laterTimestamp,
+          },
+        ]);
+
+      const collectedIds: string[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 4; page += 1) {
+        const query = cursor
+          ? `/api/payments?from=2026-06-01&to=2026-06-30&limit=1&cursor=${encodeURIComponent(cursor)}`
+          : '/api/payments?from=2026-06-01&to=2026-06-30&limit=1';
+        const res = await request(app).get(query).set(as(OWNER_TOKEN));
+        expect(res.status).toBe(200);
+        expect(res.body.data.items).toHaveLength(1);
+        collectedIds.push(res.body.data.items[0].id as string);
+        cursor = res.body.data.nextCursor as string | null;
+        if (page < 3) {
+          expect(cursor).toBeTruthy();
+        }
+      }
+
+      expect(cursor).toBeNull();
+      expect(collectedIds).toEqual([idLater, idHigh, idLow, idEarlier]);
+    });
   });
 
   describe('3-step payment migration backfill (AC-22)', () => {
@@ -1481,6 +1683,68 @@ describe('payment routes and invariants against PostgreSQL', () => {
         await expect(
           scratch.query(`UPDATE orders SET paid_amount = 1200 WHERE id = $1`, [ordActive]),
         ).rejects.toThrow(/orders_paid_within_total/);
+      } finally {
+        await scratch.end();
+        await admin.query(`DROP DATABASE IF EXISTS "${scratchName}" WITH (FORCE)`);
+        await admin.end();
+      }
+    }, 30_000);
+
+    // covers spec 0010 AC-22: preflight rejects overpaid (>32-bit safe) and negative-balance legacy orders clearly
+    it('aborts backfill with a descriptive exception listing overpaid and negative-balance orders', async () => {
+      const scratchName = `fcommerce_pay_preflight_${Date.now()}`;
+      const { adminUrl, targetUrl } = migrationScratchUrl(scratchName);
+      const admin = new Pool({ connectionString: adminUrl });
+      await admin.query(`CREATE DATABASE "${scratchName}"`);
+
+      const scratch = new Pool({ connectionString: targetUrl });
+      try {
+        const journalRaw = await fs.readFile(
+          path.join(MIGRATIONS_FOLDER, 'meta', '_journal.json'),
+          'utf8',
+        );
+        const journal = JSON.parse(journalRaw) as { entries: { idx: number; tag: string }[] };
+        const preAndAddCols = journal.entries
+          .filter((entry) => entry.idx <= 9)
+          .map((entry) => `${entry.tag}.sql`);
+
+        await runMigrationFiles(scratch, preAndAddCols);
+
+        const bizId = '00000000-0000-0000-0000-000000009011';
+        const ordOverpaid = '00000000-0000-0000-0000-000000009201';
+        const ordNegative = '00000000-0000-0000-0000-000000009202';
+
+        await scratch.query(
+          `INSERT INTO businesses (id, name, currency, timezone)
+           VALUES ($1, 'Invalid Legacy', 'BDT', 'Asia/Dhaka')`,
+          [bizId],
+        );
+        await scratch.query(
+          `INSERT INTO orders (id, business_id, order_number, status, source, customer_name_snapshot, customer_phone_snapshot, subtotal, total, paid_amount, due_amount) VALUES
+            ($1, $3, 'ORD-0001', 'PENDING', 'DIRECT', 'Over Buyer', '+8801700000002', 1000, 1000, 0, 1000),
+            ($2, $3, 'ORD-0002', 'PENDING', 'DIRECT', 'Neg Buyer', '+8801700000003', 1000, 1000, 0, 1000)`,
+          [ordOverpaid, ordNegative, bizId],
+        );
+        await scratch.query(
+          `INSERT INTO payments (business_id, order_id, kind, amount, method, payment_date) VALUES
+            ($1, $2, 'PAYMENT', 1000000000, 'CASH', '2026-10-25T10:00:00Z'::timestamptz),
+            ($1, $2, 'PAYMENT', 1000000000, 'CASH', '2026-10-25T10:00:00Z'::timestamptz),
+            ($1, $2, 'PAYMENT', 1000000000, 'CASH', '2026-10-25T10:00:00Z'::timestamptz),
+            ($1, $3, 'REFUND', 400, 'CASH', '2026-10-25T10:00:00Z'::timestamptz)`,
+          [bizId, ordOverpaid, ordNegative],
+        );
+
+        let caughtError: unknown = null;
+        try {
+          await runMigrationFiles(scratch, ['0010_backfill_payments.sql']);
+        } catch (err) {
+          caughtError = err;
+        }
+        expect(caughtError).toBeInstanceOf(Error);
+        const message = (caughtError as Error).message;
+        expect(message).toMatch(/Payment backfill preflight failed/);
+        expect(message).toContain(`order=${ordOverpaid} total=1000 net_paid=3000000000`);
+        expect(message).toContain(`order=${ordNegative} total=1000 net_paid=-400`);
       } finally {
         await scratch.end();
         await admin.query(`DROP DATABASE IF EXISTS "${scratchName}" WITH (FORCE)`);

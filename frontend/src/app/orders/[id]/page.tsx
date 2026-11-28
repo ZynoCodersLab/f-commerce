@@ -364,7 +364,10 @@ export default function OrderDetailPage() {
                   </section>
 
                   <OrderPaymentsSection
-                    onActionError={(message) => setActionError(message)}
+                    onActionError={(message) => {
+                      setNotice(null);
+                      setActionError(message);
+                    }}
                     onNotice={(message, tone) => setNotice({ message, tone })}
                     onOrderUpdated={(updated, message) => {
                       setOrder(updated);
