@@ -1,7 +1,7 @@
 # 0010. Payments as an order ledger with refunds and voids
 
 **Date**: 2026-11-27
-**Status**: In Progress
+**Status**: Accepted
 
 ## Summary
 

@@ -10,31 +10,31 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 
 ## At a glance
 
-| #   | Feature                           | Phase      | Status      |
-| --- | --------------------------------- | ---------- | ----------- |
-| 1   | Stack & architecture              | Foundation | done        |
-| 2   | Data model                        | Foundation | done        |
-| 3   | Coding standards & tooling        | Foundation | done        |
-| 4   | Design system & UI foundation     | Foundation | done        |
-| 5   | Authentication & tenant isolation | Slice 1    | done        |
-| 6   | Business profile & onboarding     | Slice 1    | done        |
-| 7   | Customers                         | Slice 1    | done        |
-| 8   | Products & categories             | Slice 2    | done        |
-| 9   | Orders (CRUD + status workflow)   | Slice 2    | done        |
-| 10  | Payments                          | Slice 2    | in-progress |
-| 11  | Inventory management              | Slice 4    | planned     |
-| 12  | Delivery & shipping               | Slice 4    | planned     |
-| 13  | Expenses & profit calculation     | Slice 4    | planned     |
-| 14  | Dashboard                         | Slice 4    | planned     |
-| 15  | Reports                           | Slice 5    | planned     |
-| 16  | Search & filters                  | Slice 5    | planned     |
-| 17  | Notifications                     | Slice 5    | planned     |
-| 18  | Invoice generation                | Slice 5    | planned     |
-| 19  | OAuth provider login              | Slice 3    | planned     |
-| 20  | Marketing site                    | Launch     | planned     |
-| 21  | Product variant archiving         | Slice 2    | planned     |
-| 22  | Business timezone                 | Slice 1    | done        |
-| 23  | Team & staff invites              | Slice 1    | done        |
+| #   | Feature                           | Phase      | Status  |
+| --- | --------------------------------- | ---------- | ------- |
+| 1   | Stack & architecture              | Foundation | done    |
+| 2   | Data model                        | Foundation | done    |
+| 3   | Coding standards & tooling        | Foundation | done    |
+| 4   | Design system & UI foundation     | Foundation | done    |
+| 5   | Authentication & tenant isolation | Slice 1    | done    |
+| 6   | Business profile & onboarding     | Slice 1    | done    |
+| 7   | Customers                         | Slice 1    | done    |
+| 8   | Products & categories             | Slice 2    | done    |
+| 9   | Orders (CRUD + status workflow)   | Slice 2    | done    |
+| 10  | Payments                          | Slice 2    | done    |
+| 11  | Inventory management              | Slice 4    | planned |
+| 12  | Delivery & shipping               | Slice 4    | planned |
+| 13  | Expenses & profit calculation     | Slice 4    | planned |
+| 14  | Dashboard                         | Slice 4    | planned |
+| 15  | Reports                           | Slice 5    | planned |
+| 16  | Search & filters                  | Slice 5    | planned |
+| 17  | Notifications                     | Slice 5    | planned |
+| 18  | Invoice generation                | Slice 5    | planned |
+| 19  | OAuth provider login              | Slice 3    | planned |
+| 20  | Marketing site                    | Launch     | planned |
+| 21  | Product variant archiving         | Slice 2    | planned |
+| 22  | Business timezone                 | Slice 1    | done    |
+| 23  | Team & staff invites              | Slice 1    | done    |
 
 ## Foundations
 
@@ -218,7 +218,7 @@ Order creation from customer/product selection, status states, order history, so
 - [x] Review it (fresh model): `/check review orders` — See [2026-10-24-feat-orders.md](../reviews/2026-10-24-feat-orders.md)
 - [x] Document it: `/document orders` — See [2026-10-25-feat-orders.md](../PRs/2026-10-25-feat-orders.md)
 
-### 10. Payments · in-progress
+### 10. Payments · done
 
 Payment methods (cash, cash on delivery, bKash, Nagad, bank transfer, debit or credit card, PayPal, and other; bKash and Nagad are Bangladesh only), partial and full payments, due tracking, payment records. Order creation also captures the first payment and its method, so the money taken at the sale is recorded against the order it pays for.
 **Done when:** user can capture a first payment and its method while creating an order, add later payments against the same order, and see the correct paid and due amounts.
@@ -234,8 +234,8 @@ Payment methods (cash, cash on delivery, bKash, Nagad, bank transfer, debit or c
         Code in `packages/contracts/src/payment.ts`, `backend/src/domain/order-payments.ts`, `backend/src/application/services/payment.service.ts`, `backend/src/presentation/controllers/payment.controller.ts`, `frontend/src/components/payments/`, `frontend/src/app/payments/page.tsx`
 - [x] Verify it: `/check verify payments` · all 22 acceptance criteria and 48 checks verified at runtime on 2026-11-27 against the live frontend proxy, Express API, and PostgreSQL (fresh and seeded migrations with corrupt timezone fallback, live schema checks, 151 contract, 629 backend, and 34 frontend test files, lint, typecheck, format, production build, 20 API checks, and 21 desktop and mobile browser flows). See [verify.md](../specs/0010-payments/verify.md).
 - [x] Test it: `/test payments` · 154 contract, 635 backend, and 416 frontend Vitest tests pass; 6 payments E2E runs pass on desktop and mobile; lint, typecheck, and format checks clean.
-- [x] Review it (fresh model): `/check review payments` · earlier passes on MiniMax M2.7 ([2026-11-28](../reviews/2026-11-28-feat-payments.md)) and Claude Sonnet 4.6 ([2026-11-28 b](../reviews/2026-11-28-feat-payments-b.md)); latest pass on minimax-m3.1-flash over Gemini 4 Neon on 2026-11-28 approved with nits (5 minors, 3 nits, see [2026-11-28 c](../reviews/2026-11-28-feat-payments-c.md)), and all chosen fixes are applied and verified.
-- [ ] Document it: `/document payments`
+- [x] Review it (fresh model): `/check review payments` · earlier pass on MiniMax M2.7 over Gemini 4 Neon ([2026-11-28](../reviews/2026-11-28-feat-payments.md)); pass on Claude Sonnet 4.6 over Gemini 4 Neon on 2026-11-28 requested changes, 1 major (`::int` overflow in ledger summary), 4 minors, 4 nits, see [2026-11-28 b](../reviews/2026-11-28-feat-payments-b.md); latest pass on GLM-5.3-Flash over Gemini 4 Neon on 2026-11-29 approved with nits, 2 minors and 3 nits, see [2026-11-29 c](../reviews/2026-11-29-feat-payments-c.md).
+- [x] Document it: `/document payments` · PR description drafted on 2026-11-29.
 
 ### 21. Product variant archiving · needs a decision
 
