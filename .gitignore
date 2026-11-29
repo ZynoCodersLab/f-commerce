@@ -5,3 +5,7 @@ skills-lock.json
 .env
 dist/
 test-results/
+docs/reports/
+docs/reviews/
+docs/follow-ups.md
+docs/PRs/
