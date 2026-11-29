@@ -1,4 +1,4 @@
-import type { ProductStockStatus, OrderStatusType } from '@f-commerce/contracts';
+import type { ProductDto, ProductStockStatus, OrderStatusType } from '@f-commerce/contracts';
 import { ORDER_ACTIVE_STATUSES } from './order-form';
 import { DEFAULT_TIME_ZONE, getDateTimeFormatter, normalizeTimeZone } from './timezone';
 
@@ -78,6 +78,73 @@ export function isOverdue(
   return deliveryDeadline < today;
 }
 
-export function combinationLabel(combination: Record<string, string>): string {
+export function combinationLabel(
+  combination: Record<string, string>,
+  options?: { name: string }[],
+): string {
+  if (options && options.length > 0) {
+    const ordered = options
+      .map((option) => combination[option.name])
+      .filter((value): value is string => typeof value === 'string' && value !== '');
+    if (ordered.length > 0) return ordered.join(' / ');
+  }
   return Object.values(combination).join(' / ');
+}
+
+/**
+ * Shared variant count label per spec 0011 AC-15:
+ * - "1 variant" or "{n} variants" counting active rows
+ * - appends " · {m} archived" when archived matrix plus set aside rows exist
+ * - null for a non-variant product (zero active rows), even when set aside rows exist
+ */
+export function formatVariantCount(
+  product: Pick<ProductDto, 'variants' | 'setAsideVariants'>,
+): string | null {
+  const activeCount = product.variants.filter((variant) => variant.archivedAt === null).length;
+  if (activeCount === 0) return null;
+
+  const archivedCount =
+    product.variants.filter((variant) => variant.archivedAt !== null).length +
+    product.setAsideVariants.length;
+  const base = activeCount === 1 ? '1 variant' : `${activeCount} variants`;
+  return archivedCount > 0 ? `${base} · ${archivedCount} archived` : base;
+}
+
+/**
+ * AC-13 frontend twin of the backend set aside restore hint helper.
+ */
+export function buildSetAsideRestoreHint(
+  combination: Record<string, string>,
+  options: { name: string; values: string[] }[],
+): string {
+  const combinationEntries = Object.entries(combination);
+  const combinationKeySet = new Set(combinationEntries.map(([name]) => name.toLowerCase()));
+
+  for (const option of options) {
+    if (!combinationKeySet.has(option.name.toLowerCase())) {
+      return `This variant was set aside before ${option.name} was added, so it can't come back`;
+    }
+  }
+
+  const optionsByLowerName = new Map(options.map((option) => [option.name.toLowerCase(), option]));
+
+  const clauses: string[] = [];
+  for (const [optName, optValue] of combinationEntries) {
+    const matchedOption = optionsByLowerName.get(optName.toLowerCase());
+    if (!matchedOption) {
+      clauses.push(`Add the ${optName} option back first`);
+      continue;
+    }
+    const hasValue = matchedOption.values.some(
+      (candidate) => candidate.toLowerCase() === optValue.toLowerCase(),
+    );
+    if (!hasValue) {
+      clauses.push(`Add ${optValue} back to ${matchedOption.name} first`);
+    }
+  }
+
+  if (clauses.length === 0) {
+    return 'Add the missing option values back first';
+  }
+  return clauses.join('; ');
 }

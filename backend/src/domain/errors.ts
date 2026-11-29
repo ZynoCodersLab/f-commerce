@@ -235,6 +235,17 @@ export class DuplicateOrderError extends ConflictError {
   }
 }
 
+export class VariantArchivedError extends ConflictError {
+  constructor(
+    public readonly productId: string,
+    public readonly variantId: string,
+    public readonly variantLabel: string,
+    message: string = `${variantLabel} is archived and cannot be added to an order`,
+  ) {
+    super(message);
+  }
+}
+
 // --- Team and invitation errors ---
 
 export class InviteNotFoundError extends NotFoundError {

@@ -87,6 +87,7 @@ function makeOrder(overrides: Partial<OrderDto> = {}): OrderDto {
         variantId: null,
         productName: product.name,
         variantLabel: null,
+        variantArchived: false,
         price: product.price,
         cost: 1500,
         quantity: 2,

@@ -20,6 +20,7 @@ export interface OrderCatalogVariant {
   price: number | null;
   cost: number | null;
   combination: Record<string, string>;
+  archivedAt: Date | null;
 }
 
 /** The product and variant pair that identifies one merged order line. */
@@ -93,6 +94,12 @@ export interface OrderUpdateOptions {
   noOp?: boolean;
   /** Deferred check (such as `CUSTOMER_ARCHIVED`) run under the lock after `ORDER_CHANGED`. */
   assertBeforeWrite?: () => void;
+  /**
+   * Unmerged new line references (entries sent without `lineId`) that must be
+   * validated under `FOR SHARE` product locks inside the edit transaction
+   * (AC-9, AC-11).
+   */
+  newLineRefs?: OrderPair[];
 }
 
 export interface OrderAuditEntry {

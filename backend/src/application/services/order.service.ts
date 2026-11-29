@@ -45,7 +45,9 @@ import {
   OrderChangedError,
   OrderLockedError,
   ValidationError,
+  VariantArchivedError,
 } from '../../domain/errors.js';
+import { formatVariantLabel } from '../../domain/variant-archiving.js';
 
 export interface OrderActor {
   businessId: string;
@@ -77,14 +79,7 @@ function variantLabel(
   variant: OrderCatalogVariant | undefined,
 ): string | null {
   if (!variant) return null;
-  const ordered = product.options
-    .map((option) => variant.combination[option.name])
-    .filter((value): value is string => typeof value === 'string' && value !== '');
-  if (ordered.length > 0) return ordered.join(' / ');
-  const fallback = Object.values(variant.combination).filter(
-    (value): value is string => typeof value === 'string' && value !== '',
-  );
-  return fallback.length > 0 ? fallback.join(' / ') : null;
+  return formatVariantLabel(product.options, variant.combination);
 }
 
 /** Merge lines that share a product and variant, keeping first occurrence order. */
@@ -393,6 +388,10 @@ export class OrderService {
       changes.total = totals.total;
     }
 
+    const newLineRefs = (input.items ?? [])
+      .filter((entry) => entry.lineId === undefined)
+      .map((entry) => ({ productId: entry.productId, variantId: entry.variantId ?? null }));
+
     const noOp = changedFields.length === 0 && deferredCustomerError === null;
     const updated = await this.repository.update(
       order.id,
@@ -412,6 +411,7 @@ export class OrderService {
       {
         computedTotal: totals.total,
         noOp,
+        newLineRefs,
         assertBeforeWrite: deferredCustomerError
           ? () => {
               throw deferredCustomerError;
@@ -501,7 +501,7 @@ export class OrderService {
     quantity: number,
     unitPrice: number | undefined,
     catalog: CatalogMaps,
-  ): ResolvedLine {
+  ): { line: ResolvedLine; archivedError: VariantArchivedError | null } {
     const product = catalog.productById.get(productId);
     if (!product || product.isArchived) throw new ValidationError(['items']);
 
@@ -510,30 +510,49 @@ export class OrderService {
       throw new ValidationError(['items']);
     }
 
+    const label = variantLabel(product, variant);
+    const archivedError =
+      variant !== undefined && variant.archivedAt !== null
+        ? new VariantArchivedError(product.id, variant.id, label ?? 'Variant')
+        : null;
+
     return {
-      productId: product.id,
-      variantId,
-      productNameSnapshot: product.name,
-      variantLabelSnapshot: variantLabel(product, variant),
-      priceSnapshot: unitPrice ?? variant?.price ?? product.price,
-      costSnapshot: variant?.cost ?? product.cost ?? 0,
-      quantity,
+      line: {
+        productId: product.id,
+        variantId,
+        productNameSnapshot: product.name,
+        variantLabelSnapshot: label,
+        priceSnapshot: unitPrice ?? variant?.price ?? product.price,
+        costSnapshot: variant?.cost ?? product.cost ?? 0,
+        quantity,
+      },
+      archivedError,
     };
   }
 
   private async resolveCreateLines(items: OrderItemInput[]): Promise<OrderWriteItem[]> {
     const catalog = await this.loadCatalog(items);
-    return mergeLines(
-      items.map((item) =>
-        this.resolveCatalogLine(
-          item.productId,
-          item.variantId ?? null,
-          item.quantity,
-          item.unitPrice,
-          catalog,
-        ),
-      ),
-    );
+    const resolvedLines: ResolvedLine[] = [];
+    let firstArchivedError: VariantArchivedError | null = null;
+
+    for (const item of items) {
+      const { line, archivedError } = this.resolveCatalogLine(
+        item.productId,
+        item.variantId ?? null,
+        item.quantity,
+        item.unitPrice,
+        catalog,
+      );
+      if (archivedError && !firstArchivedError) {
+        firstArchivedError = archivedError;
+      }
+      resolvedLines.push(line);
+    }
+
+    // All 400 item checks run before 409 VARIANT_ARCHIVED (AC-9).
+    if (firstArchivedError) throw firstArchivedError;
+
+    return mergeLines(resolvedLines);
   }
 
   private async resolveEditLines(
@@ -545,18 +564,21 @@ export class OrderService {
     const newLineInputs = inputs.filter((input) => input.lineId === undefined);
     const catalog = await this.loadCatalog(newLineInputs);
     const entries: ResolvedLine[] = [];
+    let firstArchivedError: VariantArchivedError | null = null;
 
     for (const input of inputs) {
       if (input.lineId === undefined) {
-        entries.push(
-          this.resolveCatalogLine(
-            input.productId,
-            input.variantId ?? null,
-            input.quantity,
-            input.unitPrice,
-            catalog,
-          ),
+        const { line, archivedError } = this.resolveCatalogLine(
+          input.productId,
+          input.variantId ?? null,
+          input.quantity,
+          input.unitPrice,
+          catalog,
         );
+        if (archivedError && !firstArchivedError) {
+          firstArchivedError = archivedError;
+        }
+        entries.push(line);
         continue;
       }
 
@@ -583,6 +605,9 @@ export class OrderService {
         quantity: input.quantity,
       });
     }
+
+    // All 400 item and lineId checks run before 409 VARIANT_ARCHIVED (AC-9).
+    if (firstArchivedError) throw firstArchivedError;
 
     return mergeLines(entries);
   }

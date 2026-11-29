@@ -96,6 +96,8 @@ export interface OrderItem extends TenantEntity {
   variantId?: string;
   productNameSnapshot: string; // Snapshot of name at time of order
   variantLabelSnapshot?: string; // Snapshot of the variant label at time of order
+  /** True when variantId is set and that variant currently has archived_at set. */
+  variantArchived?: boolean;
   priceSnapshot: number; // Snapshot of price at time of order
   costSnapshot: number; // Snapshot of cost at time of order
   quantity: number;

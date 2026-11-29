@@ -40,7 +40,10 @@ import {
   NotFoundError,
   OrderChangedError,
   OrderLockedError,
+  ValidationError,
+  VariantArchivedError,
 } from '../../../../domain/errors.js';
+import { formatVariantLabel } from '../../../../domain/variant-archiving.js';
 import {
   IOrderRepository,
   OrderAuditEntry,
@@ -102,7 +105,7 @@ function toOrder(row: typeof orders.$inferSelect): Order {
   };
 }
 
-function toItem(row: typeof orderItems.$inferSelect): OrderItem {
+function toItem(row: typeof orderItems.$inferSelect, variantArchived: boolean): OrderItem {
   return {
     id: row.id,
     orderId: row.orderId,
@@ -110,6 +113,7 @@ function toItem(row: typeof orderItems.$inferSelect): OrderItem {
     variantId: row.variantId ?? undefined,
     productNameSnapshot: row.productNameSnapshot,
     variantLabelSnapshot: row.variantLabelSnapshot ?? undefined,
+    variantArchived,
     priceSnapshot: row.priceSnapshot,
     costSnapshot: row.costSnapshot,
     quantity: row.quantity,
@@ -119,6 +123,30 @@ function toItem(row: typeof orderItems.$inferSelect): OrderItem {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+}
+
+async function selectOrderItems(
+  executor: Pick<DbTransaction, 'select'>,
+  businessId: string,
+  orderId: string,
+): Promise<OrderItem[]> {
+  const rows = await executor
+    .select({
+      item: orderItems,
+      variantArchived: sql<boolean>`(${productVariants.archivedAt} IS NOT NULL)`,
+    })
+    .from(orderItems)
+    .leftJoin(
+      productVariants,
+      and(
+        eq(productVariants.id, orderItems.variantId),
+        eq(productVariants.businessId, orderItems.businessId),
+      ),
+    )
+    .where(and(eq(orderItems.orderId, orderId), eq(orderItems.businessId, businessId)))
+    .orderBy(asc(orderItems.position), asc(orderItems.createdAt), asc(orderItems.id));
+
+  return rows.map((row) => toItem(row.item, Boolean(row.variantArchived)));
 }
 
 function toHistory(row: typeof orderStatusHistory.$inferSelect): OrderStatusHistory {
@@ -400,9 +428,95 @@ export class DrizzleOrderRepository implements IOrderRepository {
         price: productVariants.price,
         cost: productVariants.cost,
         combination: productVariants.combination,
+        archivedAt: productVariants.archivedAt,
       })
       .from(productVariants)
       .where(and(eq(productVariants.businessId, businessId), inArray(productVariants.id, valid)));
+  }
+
+  /**
+   * Lock every referenced product row FOR SHARE in ascending id order inside
+   * the order transaction, then verify that every new line's product is active
+   * and every referenced variant exists, belongs to its product, and is active
+   * (AC-9, AC-11). All 400 checks run before 409 VARIANT_ARCHIVED.
+   */
+  private async lockAndVerifyCatalogRefs(
+    tx: DbTransaction,
+    businessId: string,
+    newRefs: OrderPair[],
+    extraLockProductIds: string[] = [],
+  ): Promise<void> {
+    const productIds = Array.from(
+      new Set([...newRefs.map((ref) => ref.productId), ...extraLockProductIds]),
+    )
+      .filter((productId) => isUuid(productId))
+      .sort((left, right) => left.localeCompare(right));
+
+    const lockedProducts =
+      productIds.length === 0
+        ? []
+        : await tx
+            .select({
+              id: products.id,
+              isArchived: products.isArchived,
+              options: products.options,
+            })
+            .from(products)
+            .where(and(eq(products.businessId, businessId), inArray(products.id, productIds)))
+            .orderBy(asc(products.id))
+            .for('share');
+
+    if (newRefs.length === 0) return;
+
+    const productById = new Map(lockedProducts.map((row) => [row.id, row]));
+    const variantIds = Array.from(
+      new Set(
+        newRefs
+          .map((ref) => ref.variantId)
+          .filter((variantId): variantId is string => variantId !== null && isUuid(variantId)),
+      ),
+    );
+
+    const variantRows =
+      variantIds.length === 0
+        ? []
+        : await tx
+            .select({
+              id: productVariants.id,
+              productId: productVariants.productId,
+              combination: productVariants.combination,
+              archivedAt: productVariants.archivedAt,
+            })
+            .from(productVariants)
+            .where(
+              and(
+                eq(productVariants.businessId, businessId),
+                inArray(productVariants.id, variantIds),
+              ),
+            );
+    const variantById = new Map(variantRows.map((row) => [row.id, row]));
+
+    let firstArchivedError: VariantArchivedError | null = null;
+    for (const ref of newRefs) {
+      const product = productById.get(ref.productId);
+      if (!product || product.isArchived) {
+        throw new ValidationError(['items']);
+      }
+      if (ref.variantId !== null) {
+        const variant = variantById.get(ref.variantId);
+        if (!variant || variant.productId !== product.id) {
+          throw new ValidationError(['items']);
+        }
+        if (variant.archivedAt !== null && !firstArchivedError) {
+          const label = formatVariantLabel(product.options, variant.combination) ?? 'Variant';
+          firstArchivedError = new VariantArchivedError(product.id, variant.id, label);
+        }
+      }
+    }
+
+    if (firstArchivedError) {
+      throw firstArchivedError;
+    }
   }
 
   async findActorName(userId: string): Promise<string | null> {
@@ -432,6 +546,15 @@ export class DrizzleOrderRepository implements IOrderRepository {
     if (!businessId) throw new Error('No business context');
 
     return await getDb().transaction(async (tx) => {
+      // Lock referenced product rows FOR SHARE in ascending id order and check
+      // active product/variant state before taking an order number or inserting
+      // lines (AC-9, AC-11).
+      await this.lockAndVerifyCatalogRefs(
+        tx,
+        businessId,
+        items.map((item) => ({ productId: item.productId, variantId: item.variantId })),
+      );
+
       const now = new Date();
       const counter = await tx
         .insert(businessOrderCounters)
@@ -475,10 +598,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
       const order = toOrder(orderRows[0]);
 
-      const insertedItems = await tx
-        .insert(orderItems)
-        .values(itemValues(businessId, order.id, items))
-        .returning();
+      await tx.insert(orderItems).values(itemValues(businessId, order.id, items));
 
       const historyRows = await tx
         .insert(orderStatusHistory)
@@ -542,9 +662,10 @@ export class DrizzleOrderRepository implements IOrderRepository {
         });
       }
 
+      const createdItems = await selectOrderItems(tx, businessId, order.id);
       return {
         order,
-        items: insertedItems.map(toItem),
+        items: createdItems,
         history: [toHistory(historyRows[0])],
         payments: insertedPayment ? [toPayment(insertedPayment)] : [],
       };
@@ -577,6 +698,16 @@ export class DrizzleOrderRepository implements IOrderRepository {
         throw new OrderLockedError();
       }
 
+      // Lock referenced product rows FOR SHARE after locking the order row and
+      // re-verify any new lines inside the transaction before TOTAL_BELOW_PAID
+      // and ORDER_CHANGED (AC-9, AC-11).
+      await this.lockAndVerifyCatalogRefs(
+        tx,
+        businessId,
+        options?.newLineRefs ?? [],
+        items ? items.map((item) => item.productId) : [],
+      );
+
       const nextTotal = options?.computedTotal ?? changes.total ?? lockedOrder.total;
       assertTotalCoversPaid(nextTotal, lockedOrder.paidAmount);
 
@@ -587,12 +718,8 @@ export class DrizzleOrderRepository implements IOrderRepository {
       options?.assertBeforeWrite?.();
 
       if (options?.noOp) {
-        const [itemRows, historyRows, paymentRows] = await Promise.all([
-          tx
-            .select()
-            .from(orderItems)
-            .where(and(eq(orderItems.orderId, id), eq(orderItems.businessId, businessId)))
-            .orderBy(asc(orderItems.position), asc(orderItems.createdAt), asc(orderItems.id)),
+        const [detailItems, historyRows, paymentRows] = await Promise.all([
+          selectOrderItems(tx, businessId, id),
           tx
             .select()
             .from(orderStatusHistory)
@@ -612,7 +739,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
         return {
           order: toOrder(lockedOrder),
-          items: itemRows.map(toItem),
+          items: detailItems,
           history: historyRows.map(toHistory),
           payments: paymentRows.map(toPayment),
         };
@@ -635,7 +762,6 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
       if (updated.length === 0) return null;
 
-      let itemRows: (typeof orderItems.$inferSelect)[] = [];
       if (items !== null) {
         const keptIds = items
           .map((item) => item.id)
@@ -686,18 +812,6 @@ export class DrizzleOrderRepository implements IOrderRepository {
         if (newItems.length > 0) {
           await tx.insert(orderItems).values(itemValues(businessId, id, newItems));
         }
-
-        itemRows = await tx
-          .select()
-          .from(orderItems)
-          .where(and(eq(orderItems.orderId, id), eq(orderItems.businessId, businessId)))
-          .orderBy(asc(orderItems.position), asc(orderItems.createdAt), asc(orderItems.id));
-      } else {
-        itemRows = await tx
-          .select()
-          .from(orderItems)
-          .where(and(eq(orderItems.orderId, id), eq(orderItems.businessId, businessId)))
-          .orderBy(asc(orderItems.position), asc(orderItems.createdAt), asc(orderItems.id));
       }
 
       await tx.insert(auditLogs).values({
@@ -709,7 +823,8 @@ export class DrizzleOrderRepository implements IOrderRepository {
         metadata: audit.metadata ?? null,
       });
 
-      const [historyRows, paymentRows] = await Promise.all([
+      const [detailItems, historyRows, paymentRows] = await Promise.all([
+        selectOrderItems(tx, businessId, id),
         tx
           .select()
           .from(orderStatusHistory)
@@ -726,7 +841,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
       return {
         order: toOrder(updated[0]),
-        items: itemRows.map(toItem),
+        items: detailItems,
         history: historyRows.map(toHistory),
         payments: paymentRows.map(toPayment),
       };
@@ -794,12 +909,8 @@ export class DrizzleOrderRepository implements IOrderRepository {
         await this.applyStockMoves(tx, businessId, id, stockMoves);
       }
 
-      const [itemRows, historyRows, paymentRows] = await Promise.all([
-        tx
-          .select()
-          .from(orderItems)
-          .where(and(eq(orderItems.orderId, id), eq(orderItems.businessId, businessId)))
-          .orderBy(asc(orderItems.position), asc(orderItems.createdAt), asc(orderItems.id)),
+      const [detailItems, historyRows, paymentRows] = await Promise.all([
+        selectOrderItems(tx, businessId, id),
         tx
           .select()
           .from(orderStatusHistory)
@@ -816,7 +927,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
       return {
         order: toOrder(updated[0]),
-        items: itemRows.map(toItem),
+        items: detailItems,
         history: historyRows.map(toHistory),
         payments: paymentRows.map(toPayment),
       };
@@ -825,12 +936,8 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
   private async readDetail(row: typeof orders.$inferSelect): Promise<OrderDetail> {
     const businessId = row.businessId;
-    const [itemRows, historyRows, paymentRows] = await Promise.all([
-      getDb()
-        .select()
-        .from(orderItems)
-        .where(and(eq(orderItems.orderId, row.id), eq(orderItems.businessId, businessId)))
-        .orderBy(asc(orderItems.position), asc(orderItems.createdAt), asc(orderItems.id)),
+    const [detailItems, historyRows, paymentRows] = await Promise.all([
+      selectOrderItems(getDb(), businessId, row.id),
       getDb()
         .select()
         .from(orderStatusHistory)
@@ -850,7 +957,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
     return {
       order: toOrder(row),
-      items: itemRows.map(toItem),
+      items: detailItems,
       history: historyRows.map(toHistory),
       payments: paymentRows.map(toPayment),
     };
@@ -860,7 +967,9 @@ export class DrizzleOrderRepository implements IOrderRepository {
    * Move stock for every line of a confirmed order inside the status
    * transaction. A sale decrements the stocked level; a restoration credits
    * the same level back by the same amount, so a round trip always nets zero.
-   * The level is the variant when the line names one, otherwise the product.
+   * Locks referenced product rows in ascending id order before updating
+   * variants or products so concurrent product edits cannot deadlock (AC-11).
+   * Applies even when the variant is archived or set aside (AC-4).
    */
   private async applyStockMoves(
     tx: DbTransaction,
@@ -868,7 +977,27 @@ export class DrizzleOrderRepository implements IOrderRepository {
     orderId: string,
     moves: OrderStockMove[],
   ): Promise<void> {
-    for (const move of moves) {
+    const sortedMoves = [...moves].sort((left, right) => {
+      const productDiff = left.productId.localeCompare(right.productId);
+      if (productDiff !== 0) return productDiff;
+      return (left.variantId ?? '').localeCompare(right.variantId ?? '');
+    });
+
+    const productIds = Array.from(new Set(sortedMoves.map((move) => move.productId)))
+      .filter((productId) => isUuid(productId))
+      .sort((left, right) => left.localeCompare(right));
+
+    if (productIds.length > 0) {
+      const updatesProductDirectly = sortedMoves.some((move) => move.variantId === null);
+      await tx
+        .select({ id: products.id })
+        .from(products)
+        .where(and(eq(products.businessId, businessId), inArray(products.id, productIds)))
+        .orderBy(asc(products.id))
+        .for(updatesProductDirectly ? 'no key update' : 'share');
+    }
+
+    for (const move of sortedMoves) {
       const delta = move.kind === 'sale' ? -move.quantity : move.quantity;
 
       // Stock lives at exactly one level per product: on the variant when the

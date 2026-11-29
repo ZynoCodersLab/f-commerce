@@ -26,6 +26,9 @@ export interface OrderErrorBody {
   dueAmount?: number;
   paidAmount?: number;
   total?: number;
+  productId?: string;
+  variantId?: string;
+  variantLabel?: string;
 }
 
 /** A failed order request with the server's machine-readable details. */
@@ -87,6 +90,9 @@ async function parseResponse<T>(response: Response): Promise<T> {
       dueAmount: typeof record.dueAmount === 'number' ? record.dueAmount : undefined,
       paidAmount: typeof record.paidAmount === 'number' ? record.paidAmount : undefined,
       total: typeof record.total === 'number' ? record.total : undefined,
+      productId: typeof record.productId === 'string' ? record.productId : undefined,
+      variantId: typeof record.variantId === 'string' ? record.variantId : undefined,
+      variantLabel: typeof record.variantLabel === 'string' ? record.variantLabel : undefined,
     };
 
     throw new OrderApiError(

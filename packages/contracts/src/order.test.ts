@@ -390,6 +390,7 @@ describe('order response contracts', () => {
           variantId: null,
           productName: 'Cotton shirt',
           variantLabel: null,
+          variantArchived: false,
           price: 2500,
           cost: 1500,
           quantity: 1,

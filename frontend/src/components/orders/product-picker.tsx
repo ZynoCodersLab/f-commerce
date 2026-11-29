@@ -5,17 +5,24 @@ import { Package, Plus, Search } from 'lucide-react';
 import type { ProductDto } from '@f-commerce/contracts';
 import { Alert, Button, Field, Input, Spinner } from '@/components/ui/primitives';
 import { listProducts } from '@/lib/catalog-client';
-import { formatMoney } from '@/lib/catalog-format';
+import { formatMoney, formatVariantCount } from '@/lib/catalog-format';
 
 interface ProductPickerProps {
   currency: string;
   disabled?: boolean;
+  /** Increment to force a catalog refresh (for example after VARIANT_ARCHIVED). */
+  refreshKey?: number;
   /** Return false when every variant of the product is already on the order. */
   onAdd: (product: ProductDto) => boolean;
 }
 
 /** Search the live catalog and add one product line at a time. */
-export function ProductPicker({ currency, disabled = false, onAdd }: ProductPickerProps) {
+export function ProductPicker({
+  currency,
+  disabled = false,
+  refreshKey = 0,
+  onAdd,
+}: ProductPickerProps) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [products, setProducts] = useState<ProductDto[]>([]);
@@ -53,7 +60,7 @@ export function ProductPicker({ currency, disabled = false, onAdd }: ProductPick
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery]);
+  }, [debouncedQuery, refreshKey]);
 
   const clearSearch = () => {
     setQuery('');
@@ -121,9 +128,10 @@ export function ProductPicker({ currency, disabled = false, onAdd }: ProductPick
                   <p className="truncate font-semibold text-ink">{product.name}</p>
                   <p className="mt-1 font-mono text-xs text-muted">
                     {product.sku ?? 'No SKU'} · {formatMoney(product.price, currency)}
-                    {product.variants.length > 0
-                      ? ` · ${product.variants.length} variant${product.variants.length === 1 ? '' : 's'}`
-                      : ' · single item'}
+                    {(() => {
+                      const variantCount = formatVariantCount(product);
+                      return variantCount !== null ? ` · ${variantCount}` : '';
+                    })()}
                   </p>
                 </div>
               </div>

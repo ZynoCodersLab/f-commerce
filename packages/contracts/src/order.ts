@@ -51,6 +51,7 @@ export const OrderErrorCode = {
   INVALID_STATUS_TRANSITION: 'INVALID_STATUS_TRANSITION',
   DUPLICATE_ORDER: 'DUPLICATE_ORDER',
   TOTAL_BELOW_PAID: 'TOTAL_BELOW_PAID',
+  VARIANT_ARCHIVED: 'VARIANT_ARCHIVED',
 } as const;
 
 export type OrderAuditActionType = (typeof OrderAuditAction)[keyof typeof OrderAuditAction];
@@ -154,6 +155,7 @@ export const OrderItemSchema = z.object({
   variantId: z.string().nullable(),
   productName: z.string(),
   variantLabel: z.string().nullable(),
+  variantArchived: z.boolean(),
   price: z.number().int(),
   cost: z.number().int(),
   quantity: z.number().int(),
@@ -234,6 +236,14 @@ export const DuplicateOrderErrorSchema = z.object({
   existingOrder: DuplicateOrderExistingSchema,
 });
 
+export const VariantArchivedErrorSchema = z.object({
+  error: z.literal(OrderErrorCode.VARIANT_ARCHIVED),
+  message: z.string(),
+  productId: z.string(),
+  variantId: z.string(),
+  variantLabel: z.string(),
+});
+
 export type OrderItemInput = z.infer<typeof OrderItemInputSchema>;
 export type OrderItemUpdateInput = z.infer<typeof OrderItemUpdateInputSchema>;
 export type OrderCreateRequest = z.infer<typeof OrderCreateSchema>;
@@ -246,3 +256,4 @@ export type OrderSummaryDto = z.infer<typeof OrderSummarySchema>;
 export type OrderPageDto = z.infer<typeof OrderPageSchema>;
 export type DuplicateOrderExisting = z.infer<typeof DuplicateOrderExistingSchema>;
 export type DuplicateOrderError = z.infer<typeof DuplicateOrderErrorSchema>;
+export type VariantArchivedError = z.infer<typeof VariantArchivedErrorSchema>;

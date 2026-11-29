@@ -35,6 +35,21 @@ export function countActiveVariants(variants: { archivedAt?: Date | null }[]): n
   return count;
 }
 
+/** Format a variant's display label in the product's option order, with fallback. */
+export function formatVariantLabel(
+  options: { name: string }[],
+  combination: Record<string, string>,
+): string | null {
+  const ordered = options
+    .map((option) => combination[option.name])
+    .filter((value): value is string => typeof value === 'string' && value !== '');
+  if (ordered.length > 0) return ordered.join(' / ');
+  const fallback = Object.values(combination).filter(
+    (value): value is string => typeof value === 'string' && value !== '',
+  );
+  return fallback.length > 0 ? fallback.join(' / ') : null;
+}
+
 /**
  * AC-13 & AC-3 shared hint rules for a set aside variant that cannot be
  * restored directly until the product's options include its combination again.

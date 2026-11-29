@@ -80,6 +80,8 @@ export interface OrderLineState {
   variantId: string | null;
   productName: string;
   variantLabel: string | null;
+  /** True when a saved line's variant is currently archived or set aside. */
+  variantArchived?: boolean;
   quantity: string;
   unitPrice: string;
   /** Catalog price used when no variant is selected. */
