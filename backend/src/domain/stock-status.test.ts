@@ -48,4 +48,25 @@ describe('variant helpers', () => {
     ]);
     expect(sumVariantStock(variants)).toBe(12);
   });
+
+  // covers spec 0011 AC-4: archived and set aside variants excluded from product stock
+  it('excludes archived variants from product status and sum while deriving their own status', () => {
+    const archivedAt = new Date('2026-11-30T00:00:00.000Z');
+    const variants = [
+      { stockCount: 20, archivedAt },
+      { stockCount: 0, archivedAt: null },
+    ];
+
+    expect(deriveProductStockStatus(99, 5, variants)).toBe(StockStatus.OUT_OF_STOCK);
+    expect(sumVariantStock(variants)).toBe(0);
+    expect(deriveVariantStatuses(variants, 5).map((entry) => entry.status)).toEqual([
+      StockStatus.IN_STOCK,
+      StockStatus.OUT_OF_STOCK,
+    ]);
+
+    // When no active variants exist (only archived/set aside rows), falls back to product stockCount
+    expect(deriveProductStockStatus(8, 5, [{ stockCount: 0, archivedAt }])).toBe(
+      StockStatus.IN_STOCK,
+    );
+  });
 });

@@ -23,6 +23,12 @@ export interface ProductVariant {
   stockCount: number;
   /** null clears a stored image on update; omitted preserves it. */
   imageUrl?: string | null;
+  /** Non-null when archived or set aside. */
+  archivedAt?: Date | null;
+  /** Null when set aside outside the matrix. */
+  position?: number | null;
+  /** True when at least one order line references this variant. */
+  hasOrders?: boolean;
 }
 
 export interface Category extends TenantEntity {
@@ -43,6 +49,8 @@ export interface Product extends TenantEntity {
   images: string[];
   options: ProductOption[];
   variants: ProductVariant[];
+  /** Ordered variants dropped from the matrix; archived with null position. */
+  setAsideVariants?: ProductVariant[];
   isArchived: boolean;
   archivedAt?: Date;
   version: number;

@@ -13,16 +13,17 @@ export function deriveStockStatus(stockCount: number, lowStockThreshold: number)
 }
 
 /**
- * Derived stock status for a variant product:
- * - outOfStock when every variant is out
- * - lowStock when at least one variant is low and none are in stock
- * - inStock when at least one variant is in stock
+ * Derived stock status for a variant product, counting only active variants:
+ * - outOfStock when every active variant is out
+ * - lowStock when at least one active variant is low and none are in stock
+ * - inStock when at least one active variant is in stock
  */
 export function deriveVariantProductStatus(
-  variants: { stockCount: number }[],
+  variants: { stockCount: number; archivedAt?: Date | null }[],
   lowStockThreshold: number,
 ): StockStatus {
-  const statuses = variants.map((v) => deriveStockStatus(v.stockCount, lowStockThreshold));
+  const active = variants.filter((variant) => variant.archivedAt == null);
+  const statuses = active.map((v) => deriveStockStatus(v.stockCount, lowStockThreshold));
 
   const hasInStock = statuses.some((s) => s === StockStatus.IN_STOCK);
   const allOutOfStock = statuses.every((s) => s === StockStatus.OUT_OF_STOCK);
@@ -33,24 +34,25 @@ export function deriveVariantProductStatus(
 }
 
 /**
- * Aggregate stock status for a product, considering whether it has variants.
- * For non-variant products, uses the product-level stockCount.
- * For variant products, aggregates per-variant statuses against the product
- * threshold.
+ * Aggregate stock status for a product, considering whether it has active variants.
+ * A product counts as variant based only when it has at least one active variant;
+ * otherwise it uses the product-level stockCount (AC-4).
  */
 export function deriveProductStockStatus(
   stockCount: number,
   lowStockThreshold: number,
-  variants: { stockCount: number }[],
+  variants: { stockCount: number; archivedAt?: Date | null }[],
 ): StockStatus {
-  if (variants.length === 0) {
+  const active = variants.filter((variant) => variant.archivedAt == null);
+  if (active.length === 0) {
     return deriveStockStatus(stockCount, lowStockThreshold);
   }
-  return deriveVariantProductStatus(variants, lowStockThreshold);
+  return deriveVariantProductStatus(active, lowStockThreshold);
 }
 
 /**
- * Compute per-variant stock statuses for display.
+ * Compute per-variant stock statuses for display (every variant derives its own
+ * status from its own count regardless of archive state).
  */
 export function deriveVariantStatuses(
   variants: { stockCount: number }[],
@@ -64,8 +66,12 @@ export function deriveVariantStatuses(
 }
 
 /**
- * Sum of variant stock counts, used for availableStock on variant products.
+ * Sum of active variant stock counts, used for availableStock on variant products.
  */
-export function sumVariantStock(variants: { stockCount: number }[]): number {
-  return variants.reduce((sum, v) => sum + Math.max(0, v.stockCount), 0);
+export function sumVariantStock(
+  variants: { stockCount: number; archivedAt?: Date | null }[],
+): number {
+  return variants
+    .filter((variant) => variant.archivedAt == null)
+    .reduce((sum, v) => sum + Math.max(0, v.stockCount), 0);
 }

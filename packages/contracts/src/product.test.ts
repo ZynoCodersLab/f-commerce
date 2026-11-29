@@ -3,10 +3,12 @@ import {
   CategoryCreateSchema,
   imageUrlSchema,
   ProductCreateSchema,
+  ProductErrorCode,
   ProductListQuerySchema,
   ProductSchema,
   ProductUpdateSchema,
   ProductVersionSchema,
+  VariantStateRequestSchema,
 } from './index.js';
 
 const CATEGORY_ID = '11111111-1111-4111-8111-111111111111';
@@ -173,6 +175,7 @@ describe('product contracts', () => {
       images: [],
       options: [],
       variants: [],
+      setAsideVariants: [],
       isArchived: false,
       archivedAt: null,
       version: 1,
@@ -190,5 +193,60 @@ describe('product contracts', () => {
     const parsed = CategoryCreateSchema.parse({ name: '  Clothing ', description: '  ' });
     expect(parsed.name).toBe('Clothing');
     expect(parsed.description).toBeUndefined();
+  });
+
+  // covers spec 0011 AC-1, AC-2, AC-3, AC-8: variant state request and variant response fields
+  it('validates variant state request and variant archive fields on products', () => {
+    expect(VariantStateRequestSchema.safeParse({ version: 1 }).success).toBe(true);
+    expect(VariantStateRequestSchema.safeParse({ version: 0 }).success).toBe(false);
+    expect(VariantStateRequestSchema.safeParse({}).success).toBe(false);
+    expect(ProductErrorCode.VARIANT_ARCHIVED).toBe('VARIANT_ARCHIVED');
+    expect(ProductErrorCode.VARIANT_NOT_ARCHIVED).toBe('VARIANT_NOT_ARCHIVED');
+    expect(ProductErrorCode.VARIANT_NOT_IN_MATRIX).toBe('VARIANT_NOT_IN_MATRIX');
+    expect(ProductErrorCode.LAST_ACTIVE_VARIANT).toBe('LAST_ACTIVE_VARIANT');
+
+    const variant = {
+      id: 'var-1',
+      combination: { Color: 'Red' },
+      sku: 'RED-1',
+      price: null,
+      cost: null,
+      stockCount: 4,
+      imageUrl: null,
+      stockStatus: 'lowStock',
+      archivedAt: '2026-11-30T00:00:00.000Z',
+      hasOrders: true,
+    };
+    const product = {
+      id: 'product-1',
+      name: 'Tee',
+      description: null,
+      categoryId: CATEGORY_ID,
+      categoryName: 'Shirts',
+      sku: null,
+      price: 100,
+      cost: null,
+      stockCount: 0,
+      lowStockThreshold: 5,
+      availableStock: 0,
+      stockStatus: 'outOfStock',
+      images: [],
+      options: [{ name: 'Color', values: ['Red'] }],
+      variants: [{ ...variant, archivedAt: null, hasOrders: false }],
+      setAsideVariants: [variant],
+      isArchived: false,
+      archivedAt: null,
+      version: 2,
+      createdAt: '2026-10-20T10:00:00.000Z',
+      updatedAt: '2026-10-20T10:00:00.000Z',
+    };
+
+    expect(ProductSchema.safeParse(product).success).toBe(true);
+    expect(
+      ProductSchema.safeParse({
+        ...product,
+        setAsideVariants: [{ ...variant, archivedAt: 'not-a-date' }],
+      }).success,
+    ).toBe(false);
   });
 });

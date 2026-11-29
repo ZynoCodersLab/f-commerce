@@ -17,9 +17,11 @@ import {
   ProductImageWriteResult,
   ProductRecord,
   ProductUpdateData,
+  VariantTransitionResult,
 } from '../../domain/repositories/product.repository.js';
 import type { ProductImageStorage, UploadedProductImage } from '../ports/product-image-storage.js';
 import { validateVariantMatrix } from '../../domain/variant-matrix.js';
+import { buildSetAsideRestoreHint, isActiveVariant } from '../../domain/variant-archiving.js';
 import {
   deriveProductStockStatus,
   deriveVariantStatuses,
@@ -32,12 +34,16 @@ import {
 } from '../../domain/product-cursor.js';
 import {
   DuplicateSkuError,
+  LastActiveVariantError,
   ProductArchivedError,
   ProductChangedError,
   ProductInUseError,
   ProductNotFoundError,
   ProductNotArchivedError,
+  ProductVariantArchivedError,
   ValidationError,
+  VariantNotArchivedError,
+  VariantNotInMatrixError,
 } from '../../domain/errors.js';
 import { detectImageType } from '../../domain/image-type.js';
 import { isProductImageType, MAX_PRODUCT_IMAGE_BYTES } from '../../domain/product-image.js';
@@ -45,21 +51,43 @@ import { isUniqueViolation } from './database-errors.js';
 
 const MAX_IMAGES = 5;
 const AUDIT_ENTITY_TYPE = 'PRODUCT';
+const VARIANT_AUDIT_ENTITY_TYPE = 'PRODUCT_VARIANT';
 
 export interface ProductActor {
   businessId: string;
   userId: string;
 }
 
+function toVariantDto(
+  variant: ProductVariant,
+  stockStatus: ProductDto['stockStatus'],
+): ProductDto['variants'][number] {
+  return {
+    id: variant.id,
+    combination: variant.combination,
+    sku: variant.sku ?? null,
+    price: variant.price ?? null,
+    cost: variant.cost ?? null,
+    stockCount: variant.stockCount,
+    imageUrl: variant.imageUrl ?? null,
+    stockStatus,
+    archivedAt: variant.archivedAt ? variant.archivedAt.toISOString() : null,
+    hasOrders: Boolean(variant.hasOrders),
+  };
+}
+
 function toDto(product: Product, categoryName: string | null): ProductDto {
+  const activeVariants = product.variants.filter(isActiveVariant);
   const variantStatuses = deriveVariantStatuses(product.variants, product.lowStockThreshold);
+  const setAsideVariants = product.setAsideVariants ?? [];
+  const setAsideStatuses = deriveVariantStatuses(setAsideVariants, product.lowStockThreshold);
   const stockStatus = deriveProductStockStatus(
     product.stockCount,
     product.lowStockThreshold,
-    product.variants,
+    activeVariants,
   );
   const availableStock =
-    product.variants.length > 0 ? sumVariantStock(product.variants) : product.stockCount;
+    activeVariants.length > 0 ? sumVariantStock(activeVariants) : product.stockCount;
 
   return {
     id: product.id,
@@ -76,16 +104,12 @@ function toDto(product: Product, categoryName: string | null): ProductDto {
     stockStatus: stockStatus as ProductDto['stockStatus'],
     images: product.images,
     options: product.options,
-    variants: product.variants.map((variant, index) => ({
-      id: variant.id,
-      combination: variant.combination,
-      sku: variant.sku ?? null,
-      price: variant.price ?? null,
-      cost: variant.cost ?? null,
-      stockCount: variant.stockCount,
-      imageUrl: variant.imageUrl ?? null,
-      stockStatus: variantStatuses[index].status as ProductDto['stockStatus'],
-    })),
+    variants: product.variants.map((variant, index) =>
+      toVariantDto(variant, variantStatuses[index].status as ProductDto['stockStatus']),
+    ),
+    setAsideVariants: setAsideVariants.map((variant, index) =>
+      toVariantDto(variant, setAsideStatuses[index].status as ProductDto['stockStatus']),
+    ),
     isArchived: product.isArchived,
     archivedAt: product.archivedAt ? product.archivedAt.toISOString() : null,
     version: product.version,
@@ -457,6 +481,69 @@ export class ProductService {
     }
     if (result === 'stale') {
       throw new ProductChangedError();
+    }
+  }
+
+  /** Verify product and variant exist in this business before validating body (AC-2, AC-3). */
+  async ensureVariantExists(productId: string, variantId: string): Promise<void> {
+    const exists = await this.repository.variantExists(productId, variantId);
+    if (!exists) {
+      throw new ProductNotFoundError();
+    }
+  }
+
+  async archiveVariant(
+    productId: string,
+    variantId: string,
+    version: number,
+    actor: ProductActor,
+  ): Promise<ProductDto> {
+    const result = await this.repository.archiveVariantWithAudit(productId, variantId, version, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      action: 'VARIANT_ARCHIVED',
+      entityType: VARIANT_AUDIT_ENTITY_TYPE,
+      entityId: variantId,
+    });
+    return this.variantTransitionToDto(result);
+  }
+
+  async restoreVariant(
+    productId: string,
+    variantId: string,
+    version: number,
+    actor: ProductActor,
+  ): Promise<ProductDto> {
+    const result = await this.repository.restoreVariantWithAudit(productId, variantId, version, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      action: 'VARIANT_RESTORED',
+      entityType: VARIANT_AUDIT_ENTITY_TYPE,
+      entityId: variantId,
+    });
+    return this.variantTransitionToDto(result);
+  }
+
+  private variantTransitionToDto(result: VariantTransitionResult): ProductDto {
+    switch (result.status) {
+      case 'ok':
+        return toDto(result.product, result.categoryName);
+      case 'notFound':
+        throw new ProductNotFoundError();
+      case 'productArchived':
+        throw new ProductArchivedError();
+      case 'variantArchived':
+        throw new ProductVariantArchivedError();
+      case 'variantNotArchived':
+        throw new VariantNotArchivedError();
+      case 'variantNotInMatrix':
+        throw new VariantNotInMatrixError(
+          buildSetAsideRestoreHint(result.variant.combination, result.options),
+        );
+      case 'changed':
+        throw new ProductChangedError();
+      case 'lastActive':
+        throw new LastActiveVariantError();
     }
   }
 

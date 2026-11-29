@@ -228,7 +228,7 @@ function buildCrossProduct(options: OptionShape[]): Record<string, string>[] {
 }
 
 /** Stable identity for a combination that ignores option and value casing. */
-function combinationKey(combination: Record<string, string>): string {
+export function combinationKey(combination: Record<string, string>): string {
   return JSON.stringify(
     Object.entries(combination)
       .map(([name, value]) => [name.toLowerCase(), value.toLowerCase()])

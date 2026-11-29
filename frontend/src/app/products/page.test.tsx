@@ -45,6 +45,7 @@ function makeProduct(overrides: Partial<ProductDto> = {}): ProductDto {
     images: [],
     options: [],
     variants: [],
+    setAsideVariants: [],
     isArchived: false,
     archivedAt: null,
     version: 1,
@@ -398,6 +399,8 @@ describe('ProductsPage', () => {
               stockCount: 0,
               imageUrl: null,
               stockStatus: 'outOfStock',
+              archivedAt: null,
+              hasOrders: false,
             },
             {
               combination: { Size: 'M' },
@@ -407,6 +410,8 @@ describe('ProductsPage', () => {
               stockCount: 0,
               imageUrl: null,
               stockStatus: 'outOfStock',
+              archivedAt: null,
+              hasOrders: false,
             },
           ],
         });

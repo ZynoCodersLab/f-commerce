@@ -10,31 +10,31 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 
 ## At a glance
 
-| #   | Feature                           | Phase      | Status  |
-| --- | --------------------------------- | ---------- | ------- |
-| 1   | Stack & architecture              | Foundation | done    |
-| 2   | Data model                        | Foundation | done    |
-| 3   | Coding standards & tooling        | Foundation | done    |
-| 4   | Design system & UI foundation     | Foundation | done    |
-| 5   | Authentication & tenant isolation | Slice 1    | done    |
-| 6   | Business profile & onboarding     | Slice 1    | done    |
-| 7   | Customers                         | Slice 1    | done    |
-| 8   | Products & categories             | Slice 2    | done    |
-| 9   | Orders (CRUD + status workflow)   | Slice 2    | done    |
-| 10  | Payments                          | Slice 2    | done    |
-| 11  | Inventory management              | Slice 4    | planned |
-| 12  | Delivery & shipping               | Slice 4    | planned |
-| 13  | Expenses & profit calculation     | Slice 4    | planned |
-| 14  | Dashboard                         | Slice 4    | planned |
-| 15  | Reports                           | Slice 5    | planned |
-| 16  | Search & filters                  | Slice 5    | planned |
-| 17  | Notifications                     | Slice 5    | planned |
-| 18  | Invoice generation                | Slice 5    | planned |
-| 19  | OAuth provider login              | Slice 3    | planned |
-| 20  | Marketing site                    | Launch     | planned |
-| 21  | Product variant archiving         | Slice 2    | planned |
-| 22  | Business timezone                 | Slice 1    | done    |
-| 23  | Team & staff invites              | Slice 1    | done    |
+| #   | Feature                           | Phase      | Status      |
+| --- | --------------------------------- | ---------- | ----------- |
+| 1   | Stack & architecture              | Foundation | done        |
+| 2   | Data model                        | Foundation | done        |
+| 3   | Coding standards & tooling        | Foundation | done        |
+| 4   | Design system & UI foundation     | Foundation | done        |
+| 5   | Authentication & tenant isolation | Slice 1    | done        |
+| 6   | Business profile & onboarding     | Slice 1    | done        |
+| 7   | Customers                         | Slice 1    | done        |
+| 8   | Products & categories             | Slice 2    | done        |
+| 9   | Orders (CRUD + status workflow)   | Slice 2    | done        |
+| 10  | Payments                          | Slice 2    | done        |
+| 11  | Inventory management              | Slice 4    | planned     |
+| 12  | Delivery & shipping               | Slice 4    | planned     |
+| 13  | Expenses & profit calculation     | Slice 4    | planned     |
+| 14  | Dashboard                         | Slice 4    | planned     |
+| 15  | Reports                           | Slice 5    | planned     |
+| 16  | Search & filters                  | Slice 5    | planned     |
+| 17  | Notifications                     | Slice 5    | planned     |
+| 18  | Invoice generation                | Slice 5    | planned     |
+| 19  | OAuth provider login              | Slice 3    | planned     |
+| 20  | Marketing site                    | Launch     | planned     |
+| 21  | Product variant archiving         | Slice 2    | in-progress |
+| 22  | Business timezone                 | Slice 1    | done        |
+| 23  | Team & staff invites              | Slice 1    | done        |
 
 ## Foundations
 
@@ -237,12 +237,22 @@ Payment methods (cash, cash on delivery, bKash, Nagad, bank transfer, debit or c
 - [x] Review it (fresh model): `/check review payments` · earlier pass on MiniMax M2.7 over Gemini 4 Neon ([2026-11-28](../reviews/2026-11-28-feat-payments.md)); pass on Claude Sonnet 4.6 over Gemini 4 Neon on 2026-11-28 requested changes, 1 major (`::int` overflow in ledger summary), 4 minors, 4 nits, see [2026-11-28 b](../reviews/2026-11-28-feat-payments-b.md); latest pass on GLM-5.3-Flash over Gemini 4 Neon on 2026-11-29 approved with nits, 2 minors and 3 nits, see [2026-11-29 c](../reviews/2026-11-29-feat-payments-c.md).
 - [x] Document it: `/document payments` · PR description drafted on 2026-11-29.
 
-### 21. Product variant archiving · needs a decision
+### 21. Product variant archiving · in-progress
 
 Let a seller retire a variant without deleting it, so past order lines keep a live reference and a later restock or restore can find it again.
 **Done when:** an archived variant leaves the new order and product pickers, stays readable on old orders through its stored label, and can be restored with its identity and SKU intact.
 
-- [ ] Design it (spec): `/architect product variant archiving`
+- [x] Design it (spec): `/architect product variant archiving`
+      Spec [0011](../specs/0011-product-variant-archiving/index.md)
+- [ ] Build it: `/develop product variant archiving`
+  - [x] Thin archive thread: migration, contracts, domain rules, archive and restore endpoints, active stock sums, and detail controls (AC-1, AC-2, AC-3, AC-4, AC-8, AC-12, AC-16, AC-18)
+  - [ ] Orders and locking: `FOR SHARE` product locks, `VARIANT_ARCHIVED` check, order line badges, picker filtering, and form error alert (AC-9, AC-10, AC-11, AC-15, AC-17)
+  - [ ] Set aside on product edit: matrix versus set aside save, effective SKU checks, batched `hasOrders`, Set aside section, edit warning, and shared count labels (AC-5, AC-6, AC-7, AC-8, AC-11, AC-13, AC-14, AC-15, AC-16)
+  - [ ] Harden and test: concurrency loops, role and tenant matrix, audit rollback, migration checks, accessibility, and desktop and mobile browser flows (AC-1 to AC-19)
+- [ ] Verify it: `/check verify product variant archiving`
+- [ ] Test it: `/test product variant archiving`
+- [ ] Review it (fresh model): `/check review product variant archiving`
+- [ ] Document it: `/document product variant archiving`
 
 ## Slice 3: OAuth login
 
@@ -353,6 +363,7 @@ Out of scope for the current build pass, kept so the plan stays honest.
 
 - **Subscription billing**: integrate Stripe/checkout once MVP proves fit
 - **Online payment collection (from spec 0010)**: online payment links through bKash, SSLCommerz, or Stripe for buyers to pay orders directly, deferred until the manual ledger proves fit; when added, it should write ledger entries through the same domain rules
+- **Option and value renames that keep variant identity (from spec 0011)**: rename an option name or value in place without treating the change as a remove plus an add, deferred until sellers hit stranded set aside variants in practice
 - **Courier API integrations**: live tracking once core workflow is stable
 - **Social channel APIs**: Facebook/WhatsApp order import via future integrations
 - **Advanced analytics**: AI insights after basic reporting works

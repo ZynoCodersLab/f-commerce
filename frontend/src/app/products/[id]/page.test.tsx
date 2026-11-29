@@ -46,6 +46,7 @@ function makeProduct(overrides: Partial<ProductDto> = {}): ProductDto {
     options: [{ name: 'Size', values: ['S', 'M'] }],
     variants: [
       {
+        id: 'variant-s',
         combination: { Size: 'S' },
         sku: 'SHIRT-S',
         price: null,
@@ -53,8 +54,11 @@ function makeProduct(overrides: Partial<ProductDto> = {}): ProductDto {
         stockCount: 2,
         imageUrl: variantImage,
         stockStatus: 'lowStock',
+        archivedAt: null,
+        hasOrders: false,
       },
       {
+        id: 'variant-m',
         combination: { Size: 'M' },
         sku: 'SHIRT-M',
         price: 1500,
@@ -62,8 +66,11 @@ function makeProduct(overrides: Partial<ProductDto> = {}): ProductDto {
         stockCount: 1,
         imageUrl: null,
         stockStatus: 'lowStock',
+        archivedAt: null,
+        hasOrders: false,
       },
     ],
+    setAsideVariants: [],
     isArchived: false,
     archivedAt: null,
     version: 1,

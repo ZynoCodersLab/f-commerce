@@ -140,6 +140,32 @@ export class DuplicateSkuError extends ConflictError {
   }
 }
 
+export class ProductVariantArchivedError extends ConflictError {
+  constructor(message: string = 'This variant is already archived') {
+    super(message);
+  }
+}
+
+export class VariantNotArchivedError extends ConflictError {
+  constructor(message: string = 'This variant is not archived') {
+    super(message);
+  }
+}
+
+export class VariantNotInMatrixError extends ConflictError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class LastActiveVariantError extends ConflictError {
+  constructor(
+    message: string = 'Cannot archive the last active variant. Archive the product instead',
+  ) {
+    super(message);
+  }
+}
+
 // --- Category errors ---
 
 export class CategoryNotFoundError extends NotFoundError {

@@ -19,7 +19,9 @@ import {
   ProductSearchResult,
   ProductUpdateData,
   SkuOwner,
+  VariantTransitionResult,
 } from '../../../../domain/repositories/product.repository.js';
+import { countActiveVariants } from '../../../../domain/variant-archiving.js';
 import { DuplicateSkuError } from '../../../../domain/errors.js';
 import { isForeignKeyViolation } from '../../../../application/services/database-errors.js';
 import { buildProductSearchCondition } from './product-search.js';
@@ -43,7 +45,7 @@ function skusOf(productSku: string | null | undefined, variants: { sku?: string 
   ];
 }
 
-function toProductVariant(row: VariantRow): ProductVariant {
+function toProductVariant(row: VariantRow, orderedVariantIds: Set<string>): ProductVariant {
   return {
     id: row.id,
     combination: row.combination,
@@ -52,10 +54,28 @@ function toProductVariant(row: VariantRow): ProductVariant {
     cost: row.cost ?? undefined,
     stockCount: row.stockCount,
     imageUrl: row.imageUrl ?? undefined,
+    archivedAt: row.archivedAt ?? null,
+    position: row.position ?? null,
+    hasOrders: orderedVariantIds.has(row.id),
   };
 }
 
-function toProduct(row: ProductRow, variants: VariantRow[]): Product {
+function toProduct(
+  row: ProductRow,
+  variantRows: VariantRow[],
+  orderedVariantIds: Set<string>,
+): Product {
+  const matrixRows = variantRows
+    .filter((variant) => variant.position !== null)
+    .sort((left, right) => (left.position ?? 0) - (right.position ?? 0));
+  const setAsideRows = variantRows
+    .filter((variant) => variant.position === null)
+    .sort((left, right) => {
+      const timeDiff = (right.archivedAt?.getTime() ?? 0) - (left.archivedAt?.getTime() ?? 0);
+      if (timeDiff !== 0) return timeDiff;
+      return left.id.localeCompare(right.id);
+    });
+
   return {
     id: row.id,
     businessId: row.businessId,
@@ -69,7 +89,8 @@ function toProduct(row: ProductRow, variants: VariantRow[]): Product {
     lowStockThreshold: row.lowStockThreshold,
     images: row.images,
     options: row.options,
-    variants: variants.map(toProductVariant),
+    variants: matrixRows.map((variant) => toProductVariant(variant, orderedVariantIds)),
+    setAsideVariants: setAsideRows.map((variant) => toProductVariant(variant, orderedVariantIds)),
     isArchived: row.isArchived,
     archivedAt: row.archivedAt ?? undefined,
     version: row.version,
@@ -78,27 +99,29 @@ function toProduct(row: ProductRow, variants: VariantRow[]): Product {
   };
 }
 
-/** A correlated EXISTS against the variants of the current product row. */
-function variantExists(businessId: string, extra?: SQL): SQL {
-  return sql`exists (select 1 from ${productVariants} where ${productVariants.businessId} = ${businessId} and ${productVariants.productId} = ${products.id}${extra ? sql` and ${extra}` : sql``})`;
+/** A correlated EXISTS against the active variants of the current product row. */
+function activeVariantExists(businessId: string, extra?: SQL): SQL {
+  return sql`exists (select 1 from ${productVariants} where ${productVariants.businessId} = ${businessId} and ${productVariants.productId} = ${products.id} and ${productVariants.archivedAt} is null${extra ? sql` and ${extra}` : sql``})`;
 }
 
 /**
- * SQL condition for the derived stock status per AC-6. Evaluated before paging
- * so a filtered page cannot be short or wrong.
+ * SQL condition for the derived stock status per AC-6 (0006) and AC-4 (0011).
+ * Only active variants (archived_at IS NULL) count toward stock and whether the
+ * product is variant based. Evaluated before paging so a filtered page cannot
+ * be short or wrong.
  */
 function stockStatusCondition(status: StockStatus, businessId: string): SQL {
-  const hasVariants = variantExists(businessId);
+  const hasVariants = activeVariantExists(businessId);
   const noVariants = sql`not (${hasVariants})`;
-  const hasInStock = variantExists(
+  const hasInStock = activeVariantExists(
     businessId,
     sql`${productVariants.stockCount} > ${products.lowStockThreshold}`,
   );
-  const hasLowStock = variantExists(
+  const hasLowStock = activeVariantExists(
     businessId,
     sql`${productVariants.stockCount} > 0 and ${productVariants.stockCount} <= ${products.lowStockThreshold}`,
   );
-  const allVariantsOut = sql`not (${variantExists(businessId, sql`${productVariants.stockCount} > 0`)})`;
+  const allVariantsOut = sql`not (${activeVariantExists(businessId, sql`${productVariants.stockCount} > 0`)})`;
 
   switch (status) {
     case StockStatus.OUT_OF_STOCK:
@@ -130,9 +153,14 @@ export class DrizzleProductRepository implements IProductRepository {
       .from(productVariants)
       .where(and(eq(productVariants.productId, id), eq(productVariants.businessId, businessId)))
       .orderBy(asc(productVariants.position));
+    const orderedIds = await this.findOrderedVariantIds(
+      getDb(),
+      businessId,
+      variantRows.map((variant) => variant.id),
+    );
 
     return {
-      product: toProduct(rows[0].product, variantRows),
+      product: toProduct(rows[0].product, variantRows, orderedIds),
       categoryName: rows[0].categoryName ?? null,
     };
   }
@@ -193,7 +221,7 @@ export class DrizzleProductRepository implements IProductRepository {
         .where(eq(productVariants.productId, product.id))
         .orderBy(asc(productVariants.position));
 
-      return toProduct(product, variantRows);
+      return toProduct(product, variantRows, new Set());
     });
   }
 
@@ -382,8 +410,13 @@ export class DrizzleProductRepository implements IProductRepository {
         .from(productVariants)
         .where(eq(productVariants.productId, id))
         .orderBy(asc(productVariants.position));
+      const orderedIds = await this.findOrderedVariantIds(
+        tx,
+        businessId,
+        variantRows.map((variant) => variant.id),
+      );
 
-      return toProduct(product, variantRows);
+      return toProduct(product, variantRows, orderedIds);
     });
   }
 
@@ -454,10 +487,15 @@ export class DrizzleProductRepository implements IProductRepository {
       if (list) list.push(variant);
       else variantsByProduct.set(variant.productId, [variant]);
     }
+    const orderedIds = await this.findOrderedVariantIds(
+      getDb(),
+      businessId,
+      variantRows.map((variant) => variant.id),
+    );
 
     return {
       items: page.map((row) => ({
-        product: toProduct(row.product, variantsByProduct.get(row.product.id) ?? []),
+        product: toProduct(row.product, variantsByProduct.get(row.product.id) ?? [], orderedIds),
         categoryName: row.categoryName ?? null,
       })),
       hasMore,
@@ -526,7 +564,7 @@ export class DrizzleProductRepository implements IProductRepository {
         variantId: productVariants.id,
         productId: productVariants.productId,
         sku: productVariants.sku,
-        archived: products.isArchived,
+        archived: sql<boolean>`(${products.isArchived} OR ${productVariants.archivedAt} IS NOT NULL)`,
       })
       .from(productVariants)
       .innerJoin(
@@ -744,6 +782,19 @@ export class DrizzleProductRepository implements IProductRepository {
     });
   }
 
+  private async findOrderedVariantIds(
+    executor: Pick<DbTransaction, 'selectDistinct'>,
+    businessId: string,
+    variantIds: string[],
+  ): Promise<Set<string>> {
+    if (variantIds.length === 0) return new Set();
+    const rows = await executor
+      .selectDistinct({ variantId: orderItems.variantId })
+      .from(orderItems)
+      .where(and(eq(orderItems.businessId, businessId), inArray(orderItems.variantId, variantIds)));
+    return new Set(rows.map((row) => row.variantId).filter((id): id is string => id !== null));
+  }
+
   private async withVariants(
     tx: DbTransaction,
     product: ProductRow,
@@ -756,7 +807,12 @@ export class DrizzleProductRepository implements IProductRepository {
         and(eq(productVariants.productId, product.id), eq(productVariants.businessId, businessId)),
       )
       .orderBy(asc(productVariants.position));
-    return toProduct(product, variantRows);
+    const orderedIds = await this.findOrderedVariantIds(
+      tx,
+      businessId,
+      variantRows.map((variant) => variant.id),
+    );
+    return toProduct(product, variantRows, orderedIds);
   }
 
   async archiveWithAudit(
@@ -871,8 +927,187 @@ export class DrizzleProductRepository implements IProductRepository {
         .from(productVariants)
         .where(and(eq(productVariants.productId, id), eq(productVariants.businessId, businessId)))
         .orderBy(asc(productVariants.position));
+      const orderedIds = await this.findOrderedVariantIds(
+        tx,
+        businessId,
+        variantRows.map((variant) => variant.id),
+      );
 
-      return toProduct(updated[0], variantRows);
+      return toProduct(updated[0], variantRows, orderedIds);
+    });
+  }
+
+  async variantExists(productId: string, variantId: string): Promise<boolean> {
+    const businessId = getTenantId();
+    if (!businessId || !isUuid(productId) || !isUuid(variantId)) return false;
+
+    const rows = await getDb()
+      .select({ id: productVariants.id })
+      .from(productVariants)
+      .where(
+        and(
+          eq(productVariants.id, variantId),
+          eq(productVariants.productId, productId),
+          eq(productVariants.businessId, businessId),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  async archiveVariantWithAudit(
+    productId: string,
+    variantId: string,
+    expectedVersion: number,
+    audit: ProductAuditEntry,
+  ): Promise<VariantTransitionResult> {
+    const businessId = getTenantId();
+    if (!businessId || !isUuid(productId) || !isUuid(variantId)) {
+      return { status: 'notFound' };
+    }
+
+    return await getDb().transaction(async (tx) => {
+      const locked = await tx
+        .select()
+        .from(products)
+        .where(and(eq(products.id, productId), eq(products.businessId, businessId)))
+        .for('update');
+      if (locked.length === 0) return { status: 'notFound' };
+      const product = locked[0];
+
+      const variantRows = await tx
+        .select()
+        .from(productVariants)
+        .where(
+          and(eq(productVariants.productId, productId), eq(productVariants.businessId, businessId)),
+        );
+      const target = variantRows.find((variant) => variant.id === variantId);
+      if (!target) return { status: 'notFound' };
+
+      if (product.isArchived) return { status: 'productArchived' };
+      if (target.archivedAt !== null) return { status: 'variantArchived' };
+      if (product.version !== expectedVersion) return { status: 'changed' };
+      if (countActiveVariants(variantRows) <= 1) return { status: 'lastActive' };
+
+      const now = new Date();
+      await tx
+        .update(productVariants)
+        .set({ archivedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(productVariants.id, variantId),
+            eq(productVariants.productId, productId),
+            eq(productVariants.businessId, businessId),
+          ),
+        );
+
+      const updated = await tx
+        .update(products)
+        .set({ version: expectedVersion + 1, updatedAt: now })
+        .where(and(eq(products.id, productId), eq(products.businessId, businessId)))
+        .returning();
+
+      await tx.insert(auditLogs).values({
+        businessId: audit.businessId,
+        userId: audit.userId,
+        action: audit.action,
+        entityType: audit.entityType,
+        entityId: audit.entityId,
+      });
+
+      const categoryRows = await tx
+        .select({ name: categories.name })
+        .from(categories)
+        .where(and(eq(categories.id, product.categoryId), eq(categories.businessId, businessId)))
+        .limit(1);
+
+      const refreshed = await this.withVariants(tx, updated[0], businessId);
+      return {
+        status: 'ok',
+        product: refreshed,
+        categoryName: categoryRows[0]?.name ?? null,
+      };
+    });
+  }
+
+  async restoreVariantWithAudit(
+    productId: string,
+    variantId: string,
+    expectedVersion: number,
+    audit: ProductAuditEntry,
+  ): Promise<VariantTransitionResult> {
+    const businessId = getTenantId();
+    if (!businessId || !isUuid(productId) || !isUuid(variantId)) {
+      return { status: 'notFound' };
+    }
+
+    return await getDb().transaction(async (tx) => {
+      const locked = await tx
+        .select()
+        .from(products)
+        .where(and(eq(products.id, productId), eq(products.businessId, businessId)))
+        .for('update');
+      if (locked.length === 0) return { status: 'notFound' };
+      const product = locked[0];
+
+      const variantRows = await tx
+        .select()
+        .from(productVariants)
+        .where(
+          and(eq(productVariants.productId, productId), eq(productVariants.businessId, businessId)),
+        );
+      const target = variantRows.find((variant) => variant.id === variantId);
+      if (!target) return { status: 'notFound' };
+
+      if (product.isArchived) return { status: 'productArchived' };
+      if (target.archivedAt === null) return { status: 'variantNotArchived' };
+      if (target.position === null) {
+        return {
+          status: 'variantNotInMatrix',
+          variant: toProductVariant(target, new Set()),
+          options: product.options,
+        };
+      }
+      if (product.version !== expectedVersion) return { status: 'changed' };
+
+      const now = new Date();
+      await tx
+        .update(productVariants)
+        .set({ archivedAt: null, updatedAt: now })
+        .where(
+          and(
+            eq(productVariants.id, variantId),
+            eq(productVariants.productId, productId),
+            eq(productVariants.businessId, businessId),
+          ),
+        );
+
+      const updated = await tx
+        .update(products)
+        .set({ version: expectedVersion + 1, updatedAt: now })
+        .where(and(eq(products.id, productId), eq(products.businessId, businessId)))
+        .returning();
+
+      await tx.insert(auditLogs).values({
+        businessId: audit.businessId,
+        userId: audit.userId,
+        action: audit.action,
+        entityType: audit.entityType,
+        entityId: audit.entityId,
+      });
+
+      const categoryRows = await tx
+        .select({ name: categories.name })
+        .from(categories)
+        .where(and(eq(categories.id, product.categoryId), eq(categories.businessId, businessId)))
+        .limit(1);
+
+      const refreshed = await this.withVariants(tx, updated[0], businessId);
+      return {
+        status: 'ok',
+        product: refreshed,
+        categoryName: categoryRows[0]?.name ?? null,
+      };
     });
   }
 }

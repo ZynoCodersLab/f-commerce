@@ -30,10 +30,12 @@ import { useRequireAuth } from '@/lib/auth-guard';
 import {
   CatalogApiError,
   archiveProduct,
+  archiveVariant,
   deleteProduct,
   getProduct,
   removeProductImage,
   restoreProduct,
+  restoreVariant,
   updateProduct,
   uploadProductImages,
   uploadVariantImage,
@@ -168,6 +170,8 @@ export default function ProductDetailPage() {
   const [imageError, setImageError] = useState<string | null>(null);
   const [imageBusy, setImageBusy] = useState(false);
   const [variantImageBusy, setVariantImageBusy] = useState<number | null>(null);
+  const [variantActionBusy, setVariantActionBusy] = useState<string | null>(null);
+  const [variantActionError, setVariantActionError] = useState<string | null>(null);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -367,6 +371,45 @@ export default function ProductDetailPage() {
       }
     } finally {
       setActionBusy(null);
+    }
+  };
+
+  const runVariantTransition = async (variantId: string, kind: 'archive' | 'restore') => {
+    if (!product) return;
+    setVariantActionBusy(variantId);
+    setVariantActionError(null);
+    setNotice(null);
+
+    try {
+      const updated =
+        kind === 'archive'
+          ? await archiveVariant(product.id, variantId, product.version)
+          : await restoreVariant(product.id, variantId, product.version);
+      setProduct(updated);
+      setNotice(kind === 'archive' ? 'Variant archived' : 'Variant restored');
+    } catch (error) {
+      if (isTimeoutError(error)) {
+        setVariantActionError(
+          'The request timed out. Reloading the latest product to confirm the change.',
+        );
+        await reloadProduct();
+      } else if (error instanceof CatalogApiError && error.code === 'LAST_ACTIVE_VARIANT') {
+        setVariantActionError(error.message);
+      } else if (
+        error instanceof CatalogApiError &&
+        (error.code === 'PRODUCT_CHANGED' ||
+          error.code === 'PRODUCT_ARCHIVED' ||
+          error.code === 'VARIANT_ARCHIVED' ||
+          error.code === 'VARIANT_NOT_ARCHIVED' ||
+          error.code === 'VARIANT_NOT_IN_MATRIX')
+      ) {
+        setVariantActionError(`${error.message} The latest product has been loaded.`);
+        await reloadProduct();
+      } else {
+        setVariantActionError(catalogMessage(error));
+      }
+    } finally {
+      setVariantActionBusy(null);
     }
   };
 
@@ -900,6 +943,12 @@ export default function ProductDetailPage() {
             )}
           </div>
 
+          {variantActionError && (
+            <div className="mt-4">
+              <Alert variant="danger">{variantActionError}</Alert>
+            </div>
+          )}
+
           {product.variants.length === 0 ? (
             <div className="mt-4">
               <EmptyState>
@@ -933,90 +982,192 @@ export default function ProductDetailPage() {
                       <th className="px-3 py-3 font-semibold" scope="col">
                         Image
                       </th>
+                      {!product.isArchived && (
+                        <th className="px-3 py-3 font-semibold" scope="col">
+                          Actions
+                        </th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {product.variants.map((variant, index) => (
-                      <tr className="text-body" key={combinationKey(variant.combination)}>
-                        <td className="px-3 py-4">
-                          <p className="font-semibold text-ink">
-                            {combinationLabel(variant.combination)}
-                          </p>
-                          <p className="mt-1 font-mono text-xs text-muted">Variant {index + 1}</p>
-                        </td>
-                        <td className="px-3 py-4 font-mono">{variant.sku ?? '—'}</td>
-                        <td className="px-3 py-4 font-mono">
-                          {formatMoney(variant.price ?? product.price, currency)}
-                          {variant.price === null && (
-                            <span className="mt-1 block font-sans text-xs text-muted">
-                              Product price
-                            </span>
+                    {product.variants.map((variant, index) => {
+                      const label = combinationLabel(variant.combination);
+                      const isVariantArchived = variant.archivedAt !== null;
+                      const variantId = variant.id;
+                      const isBusy = variantId !== undefined && variantActionBusy === variantId;
+
+                      return (
+                        <tr
+                          className={
+                            isVariantArchived ? 'bg-surface-muted text-muted' : 'text-body'
+                          }
+                          key={combinationKey(variant.combination)}
+                        >
+                          <td className="px-3 py-4">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p
+                                className={
+                                  isVariantArchived
+                                    ? 'font-semibold text-body'
+                                    : 'font-semibold text-ink'
+                                }
+                              >
+                                {label}
+                              </p>
+                              {isVariantArchived && (
+                                <Badge className="bg-warning-soft text-warning">Archived</Badge>
+                              )}
+                            </div>
+                            <p className="mt-1 font-mono text-xs text-muted">Variant {index + 1}</p>
+                          </td>
+                          <td className="px-3 py-4 font-mono">{variant.sku ?? '—'}</td>
+                          <td className="px-3 py-4 font-mono">
+                            {formatMoney(variant.price ?? product.price, currency)}
+                            {variant.price === null && (
+                              <span className="mt-1 block font-sans text-xs text-muted">
+                                Product price
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-4">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono">{variant.stockCount}</span>
+                              <StockBadge status={variant.stockStatus} />
+                            </div>
+                          </td>
+                          <td className="px-3 py-4">
+                            <VariantImageControl
+                              archived={product.isArchived}
+                              busy={variantImageBusy === index}
+                              index={index}
+                              onUpload={(variantIndex, file) =>
+                                void uploadVariant(variantIndex, file)
+                              }
+                              onRemove={(variantIndex) => void removeVariantImage(variantIndex)}
+                              productName={product.name}
+                              variant={variant}
+                            />
+                          </td>
+                          {!product.isArchived && (
+                            <td className="px-3 py-4">
+                              {variantId ? (
+                                isVariantArchived ? (
+                                  <Button
+                                    aria-label={`Restore ${label}`}
+                                    disabled={variantActionBusy !== null}
+                                    onClick={() => void runVariantTransition(variantId, 'restore')}
+                                    type="button"
+                                    variant="secondary"
+                                  >
+                                    <RotateCcw aria-hidden="true" size={16} />
+                                    {isBusy ? 'Restoring…' : 'Restore'}
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    aria-label={`Archive ${label}`}
+                                    disabled={variantActionBusy !== null}
+                                    onClick={() => void runVariantTransition(variantId, 'archive')}
+                                    type="button"
+                                    variant="secondary"
+                                  >
+                                    <Archive aria-hidden="true" size={16} />
+                                    {isBusy ? 'Archiving…' : 'Archive'}
+                                  </Button>
+                                )
+                              ) : null}
+                            </td>
                           )}
-                        </td>
-                        <td className="px-3 py-4">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono">{variant.stockCount}</span>
-                            <StockBadge status={variant.stockStatus} />
-                          </div>
-                        </td>
-                        <td className="px-3 py-4">
-                          <VariantImageControl
-                            archived={product.isArchived}
-                            busy={variantImageBusy === index}
-                            index={index}
-                            onUpload={(variantIndex, file) =>
-                              void uploadVariant(variantIndex, file)
-                            }
-                            onRemove={(variantIndex) => void removeVariantImage(variantIndex)}
-                            productName={product.name}
-                            variant={variant}
-                          />
-                        </td>
-                      </tr>
-                    ))}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
 
               <div className="mt-4 grid gap-3 md:hidden">
-                {product.variants.map((variant, index) => (
-                  <RecordCard key={combinationKey(variant.combination)}>
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="font-semibold text-ink">
-                          {combinationLabel(variant.combination)}
-                        </p>
-                        <p className="mt-1 font-mono text-xs text-muted">
-                          {variant.sku ?? 'No SKU'} · Variant {index + 1}
-                        </p>
+                {product.variants.map((variant, index) => {
+                  const label = combinationLabel(variant.combination);
+                  const isVariantArchived = variant.archivedAt !== null;
+                  const variantId = variant.id;
+                  const isBusy = variantId !== undefined && variantActionBusy === variantId;
+
+                  return (
+                    <RecordCard key={combinationKey(variant.combination)} muted={isVariantArchived}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p
+                              className={
+                                isVariantArchived
+                                  ? 'font-semibold text-body'
+                                  : 'font-semibold text-ink'
+                              }
+                            >
+                              {label}
+                            </p>
+                            {isVariantArchived && (
+                              <Badge className="bg-warning-soft text-warning">Archived</Badge>
+                            )}
+                          </div>
+                          <p className="mt-1 font-mono text-xs text-muted">
+                            {variant.sku ?? 'No SKU'} · Variant {index + 1}
+                          </p>
+                        </div>
+                        <StockBadge status={variant.stockStatus} />
                       </div>
-                      <StockBadge status={variant.stockStatus} />
-                    </div>
-                    <div className="grid grid-cols-2 gap-3 border-t border-border pt-3 text-sm">
-                      <div>
-                        <p className="text-muted">Stock</p>
-                        <p className="mt-1 font-mono text-ink">{variant.stockCount}</p>
+                      <div className="grid grid-cols-2 gap-3 border-t border-border pt-3 text-sm">
+                        <div>
+                          <p className="text-muted">Stock</p>
+                          <p className="mt-1 font-mono text-ink">{variant.stockCount}</p>
+                        </div>
+                        <div>
+                          <p className="text-muted">Price</p>
+                          <p className="mt-1 font-mono text-ink">
+                            {formatMoney(variant.price ?? product.price, currency)}
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-muted">Price</p>
-                        <p className="mt-1 font-mono text-ink">
-                          {formatMoney(variant.price ?? product.price, currency)}
-                        </p>
+                      <div className="border-t border-border pt-3">
+                        <VariantImageControl
+                          archived={product.isArchived}
+                          busy={variantImageBusy === index}
+                          index={index}
+                          onUpload={(variantIndex, file) => void uploadVariant(variantIndex, file)}
+                          onRemove={(variantIndex) => void removeVariantImage(variantIndex)}
+                          productName={product.name}
+                          variant={variant}
+                        />
                       </div>
-                    </div>
-                    <div className="border-t border-border pt-3">
-                      <VariantImageControl
-                        archived={product.isArchived}
-                        busy={variantImageBusy === index}
-                        index={index}
-                        onUpload={(variantIndex, file) => void uploadVariant(variantIndex, file)}
-                        onRemove={(variantIndex) => void removeVariantImage(variantIndex)}
-                        productName={product.name}
-                        variant={variant}
-                      />
-                    </div>
-                  </RecordCard>
-                ))}
+                      {!product.isArchived && variantId && (
+                        <div className="border-t border-border pt-3">
+                          {isVariantArchived ? (
+                            <Button
+                              aria-label={`Restore ${label}`}
+                              disabled={variantActionBusy !== null}
+                              onClick={() => void runVariantTransition(variantId, 'restore')}
+                              type="button"
+                              variant="secondary"
+                            >
+                              <RotateCcw aria-hidden="true" size={16} />
+                              {isBusy ? 'Restoring…' : 'Restore'}
+                            </Button>
+                          ) : (
+                            <Button
+                              aria-label={`Archive ${label}`}
+                              disabled={variantActionBusy !== null}
+                              onClick={() => void runVariantTransition(variantId, 'archive')}
+                              type="button"
+                              variant="secondary"
+                            >
+                              <Archive aria-hidden="true" size={16} />
+                              {isBusy ? 'Archiving…' : 'Archive'}
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </RecordCard>
+                  );
+                })}
               </div>
             </>
           )}

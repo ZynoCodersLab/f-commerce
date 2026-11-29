@@ -148,6 +148,32 @@ export async function restoreProduct(id: string, version: number): Promise<Produ
   return parseResponse<ProductDto>(response);
 }
 
+export async function archiveVariant(
+  productId: string,
+  variantId: string,
+  version: number,
+): Promise<ProductDto> {
+  const response = await apiFetch(`/api/products/${productId}/variants/${variantId}/archive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version }),
+  });
+  return parseResponse<ProductDto>(response);
+}
+
+export async function restoreVariant(
+  productId: string,
+  variantId: string,
+  version: number,
+): Promise<ProductDto> {
+  const response = await apiFetch(`/api/products/${productId}/variants/${variantId}/restore`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version }),
+  });
+  return parseResponse<ProductDto>(response);
+}
+
 export async function deleteProduct(id: string, version: number): Promise<void> {
   const response = await apiFetch(`/api/products/${id}`, {
     method: 'DELETE',

@@ -235,9 +235,11 @@ export function DataTable<Row extends { id: string }>({
   );
 }
 
-export function RecordCard({ children }: { children: ReactNode }) {
+export function RecordCard({ children, muted = false }: { children: ReactNode; muted?: boolean }) {
   return (
-    <article className="grid gap-4 rounded-lg border border-border bg-surface p-4 md:hidden">
+    <article
+      className={`grid gap-4 rounded-lg border border-border p-4 md:hidden ${muted ? 'bg-surface-muted' : 'bg-surface'}`}
+    >
       {children}
     </article>
   );

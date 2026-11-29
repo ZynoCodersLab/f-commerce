@@ -243,3 +243,4 @@ Notes: Images can also be set by PATCH with Cloudinary URLs already uploaded, th
 - [ ] Row 11 (inventory) will build transaction history on top of product stockCount or variant stockCount, so consider locking or version checks when inventory movements land
 - [ ] Row 16 (search) may add contains search with a trigram or full text index if prefix search proves limiting
 - [ ] Consider a partial unique index that releases an archived product sku for reuse only if product policy changes, the current spec keeps archived skus reserved so restore never collides
+- [ ] Row 21 (product variant archiving) adds per variant archive, restore, and set aside rows for ordered combinations dropped from the matrix, designed in [0011](../0011-product-variant-archiving/index.md)

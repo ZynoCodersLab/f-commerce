@@ -49,6 +49,7 @@ const product: ProductDto = {
   images: [],
   options: [],
   variants: [],
+  setAsideVariants: [],
   isArchived: false,
   archivedAt: null,
   version: 1,
