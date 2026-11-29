@@ -575,4 +575,126 @@ describe('ProductsPage', () => {
     );
     expect(within(dialog).queryByText(/relation/)).not.toBeInTheDocument();
   });
+
+  // covers spec 0011 AC-15: shared variant count label and no variant count for non-variant products
+  it('shows the shared variant count label and omits it for non-variant products even with set-aside rows', async () => {
+    installedFetch((url) => {
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, {
+          success: true,
+          data: {
+            items: [
+              makeProduct({
+                id: 'product-var',
+                name: 'Polo',
+                options: [{ name: 'Size', values: ['S', 'M'] }],
+                variants: [
+                  {
+                    id: 'v-s',
+                    combination: { Size: 'S' },
+                    sku: 'POLO-S',
+                    price: null,
+                    cost: null,
+                    stockCount: 5,
+                    imageUrl: null,
+                    stockStatus: 'inStock',
+                    archivedAt: null,
+                    hasOrders: false,
+                  },
+                  {
+                    id: 'v-m',
+                    combination: { Size: 'M' },
+                    sku: 'POLO-M',
+                    price: null,
+                    cost: null,
+                    stockCount: 5,
+                    imageUrl: null,
+                    stockStatus: 'inStock',
+                    archivedAt: '2026-10-20T10:00:00.000Z',
+                    hasOrders: true,
+                  },
+                ],
+                setAsideVariants: [],
+              }),
+              makeProduct({
+                id: 'product-simple',
+                name: 'Plain Mug',
+                options: [],
+                variants: [],
+                setAsideVariants: [
+                  {
+                    id: 'v-old',
+                    combination: { Size: 'L' },
+                    sku: 'MUG-L',
+                    price: null,
+                    cost: null,
+                    stockCount: 1,
+                    imageUrl: null,
+                    stockStatus: 'lowStock',
+                    archivedAt: '2026-10-20T10:00:00.000Z',
+                    hasOrders: true,
+                  },
+                ],
+              }),
+            ],
+            nextCursor: null,
+          },
+        });
+      }
+      if (url === '/api/categories') {
+        return jsonResponse(200, { success: true, data: [category] });
+      }
+      if (url === '/api/business/me') {
+        return jsonResponse(200, { success: true, data: { currency: 'BDT' } });
+      }
+      return undefined;
+    });
+
+    renderPage();
+    expect(await screen.findAllByText('1 variant · 1 archived')).not.toHaveLength(0);
+    expect(screen.queryByText('Single')).not.toBeInTheDocument();
+  });
+
+  // covers spec 0011 AC-7: archived variant SKU clash says "belongs to an archived variant"
+  it('names an archived variant when DUPLICATE_SKU carries existingVariantId and archived true', async () => {
+    const user = userEvent.setup();
+    installedFetch((url, init) => {
+      if (url === '/api/products' && init?.method === 'POST') {
+        return jsonResponse(409, {
+          error: 'DUPLICATE_SKU',
+          message: 'That SKU is already used by another variant.',
+          existingProductId: 'product-9',
+          existingVariantId: 'variant-9',
+          archived: true,
+        });
+      }
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, { success: true, data: { items: [], nextCursor: null } });
+      }
+      if (url === '/api/categories') {
+        return jsonResponse(200, { success: true, data: [category] });
+      }
+      if (url === '/api/business/me') {
+        return jsonResponse(200, { success: true, data: { currency: 'BDT' } });
+      }
+      return undefined;
+    });
+
+    renderPage();
+    await screen.findByText('No products yet');
+    await user.click(screen.getAllByRole('button', { name: /add product/i })[0]);
+    const dialog = await screen.findByRole('dialog', { name: 'Add product' });
+
+    await user.type(within(dialog).getByLabelText('Product name'), 'New tee');
+    await user.type(within(dialog).getByLabelText('Price'), '500');
+    await user.type(within(dialog).getByLabelText('SKU'), 'USED-VAR');
+    await user.click(within(dialog).getByRole('button', { name: 'Save product' }));
+
+    expect(
+      await within(dialog).findByText('That SKU belongs to an archived variant'),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByText('Restore that variant or choose a different SKU.'),
+    ).toBeVisible();
+  });
 });

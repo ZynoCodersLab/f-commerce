@@ -1,4 +1,4 @@
-import type { ProductDto, ProductStockStatus, OrderStatusType } from '@f-commerce/contracts';
+import type { ProductStockStatus, OrderStatusType } from '@f-commerce/contracts';
 import { ORDER_ACTIVE_STATUSES } from './order-form';
 import { DEFAULT_TIME_ZONE, getDateTimeFormatter, normalizeTimeZone } from './timezone';
 
@@ -97,9 +97,10 @@ export function combinationLabel(
  * - appends " · {m} archived" when archived matrix plus set aside rows exist
  * - null for a non-variant product (zero active rows), even when set aside rows exist
  */
-export function formatVariantCount(
-  product: Pick<ProductDto, 'variants' | 'setAsideVariants'>,
-): string | null {
+export function formatVariantCount(product: {
+  variants: readonly { archivedAt: string | null }[];
+  setAsideVariants: readonly { archivedAt: string | null }[];
+}): string | null {
   const activeCount = product.variants.filter((variant) => variant.archivedAt === null).length;
   if (activeCount === 0) return null;
 

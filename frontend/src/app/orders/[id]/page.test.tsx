@@ -840,4 +840,71 @@ describe('OrderDetailPage', () => {
     expect(await screen.findByText('Cannot record a payment on a closed order.')).toBeVisible();
     expect(screen.queryByText('Payment recorded.')).not.toBeInTheDocument();
   });
+
+  // covers spec 0011 AC-15 and AC-17: Archived badge on archived variant lines, none on legacy null variantId
+  it('shows an Archived badge for archived variant lines on detail and edit, and none for legacy deleted lines', async () => {
+    const user = userEvent.setup();
+    const order = makeOrder({
+      items: [
+        {
+          id: LINE_ID,
+          productId: PRODUCT_ID,
+          variantId: '55555555-5555-4555-8555-555555555555',
+          productName: 'Cotton Polo',
+          variantLabel: 'Red / XL',
+          variantArchived: true,
+          price: 1200,
+          cost: 600,
+          quantity: 1,
+          subtotal: 1200,
+          position: 0,
+        },
+        {
+          id: '66666666-6666-4666-8666-666666666666',
+          productId: PRODUCT_ID,
+          variantId: null,
+          productName: 'Legacy Tee',
+          variantLabel: 'Old Blue',
+          variantArchived: false,
+          price: 800,
+          cost: 400,
+          quantity: 1,
+          subtotal: 800,
+          position: 1,
+        },
+      ],
+    });
+
+    installedFetch((url) => {
+      if (url === '/api/orders/order-1') {
+        return jsonResponse(200, { success: true, data: order });
+      }
+      if (url.startsWith('/api/customers?')) {
+        return jsonResponse(200, { success: true, data: { items: [], nextCursor: null } });
+      }
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, { success: true, data: { items: [], nextCursor: null } });
+      }
+      return metadata(url);
+    });
+
+    renderPage();
+    await screen.findByRole('heading', { name: 'ORD-0001' });
+
+    // Exactly one line (Red / XL) shows the Archived badge; Old Blue (variantId: null) does not
+    expect(screen.getAllByText('Red / XL').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Old Blue').length).toBeGreaterThan(0);
+    // Detail renders desktop table + mobile card for the single archived item
+    const archivedBadges = screen.getAllByText('Archived');
+    expect(archivedBadges.length).toBeGreaterThan(0);
+    for (const label of screen.getAllByText('Old Blue')) {
+      expect(within(label.parentElement!).queryByText('Archived')).not.toBeInTheDocument();
+    }
+
+    // Open edit mode -> archived saved line keeps its label and shows Archived badge
+    await user.click(screen.getByRole('button', { name: 'Edit order' }));
+    expect(await screen.findByRole('heading', { name: 'Edit ORD-0001' })).toBeVisible();
+    const cottonHeading = screen.getByRole('heading', { name: 'Cotton Polo' });
+    expect(within(cottonHeading.parentElement!).getByText('Archived')).toBeVisible();
+  });
 });

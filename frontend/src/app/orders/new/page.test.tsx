@@ -582,4 +582,118 @@ describe('NewOrderPage', () => {
       ),
     ).toBe(false);
   });
+
+  // covers spec 0011 AC-15: picker excludes archived variants, shows shared count, and handles 409 VARIANT_ARCHIVED
+  it('hides archived variants in the picker and surfaces 409 VARIANT_ARCHIVED with catalog reload', async () => {
+    const user = userEvent.setup();
+    const ACTIVE_VAR_ID = '33333333-3333-4333-8333-333333333331';
+    const ARCHIVED_VAR_ID = '33333333-3333-4333-8333-333333333332';
+    const SECOND_ACTIVE_ID = '33333333-3333-4333-8333-333333333333';
+    let catalogReloaded = false;
+
+    const variantProduct: ProductDto = {
+      ...product,
+      name: 'Polo Tee',
+      options: [{ name: 'Size', values: ['S', 'M', 'XL'] }],
+      variants: [
+        {
+          id: ACTIVE_VAR_ID,
+          combination: { Size: 'S' },
+          sku: 'POLO-S',
+          price: 1200,
+          cost: 600,
+          stockCount: 8,
+          imageUrl: null,
+          stockStatus: 'inStock',
+          archivedAt: null,
+          hasOrders: false,
+        },
+        {
+          id: SECOND_ACTIVE_ID,
+          combination: { Size: 'M' },
+          sku: 'POLO-M',
+          price: 1250,
+          cost: 600,
+          stockCount: 6,
+          imageUrl: null,
+          stockStatus: 'inStock',
+          archivedAt: null,
+          hasOrders: false,
+        },
+        {
+          id: ARCHIVED_VAR_ID,
+          combination: { Size: 'XL' },
+          sku: 'POLO-XL',
+          price: 1400,
+          cost: 700,
+          stockCount: 5,
+          imageUrl: null,
+          stockStatus: 'inStock',
+          archivedAt: '2026-10-20T10:00:00.000Z',
+          hasOrders: true,
+        },
+      ],
+      setAsideVariants: [],
+    };
+
+    installedFetch((url, init) => {
+      if (url === '/api/business/me') {
+        return jsonResponse(200, { success: true, data: { currency: 'BDT' } });
+      }
+      if (url.startsWith('/api/customers?')) {
+        return jsonResponse(200, { success: true, data: { items: [customer], nextCursor: null } });
+      }
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, {
+          success: true,
+          data: { items: [variantProduct], nextCursor: null },
+        });
+      }
+      if (url === `/api/products/${variantProduct.id}`) {
+        catalogReloaded = true;
+        return jsonResponse(200, {
+          success: true,
+          data: {
+            ...variantProduct,
+            variants: variantProduct.variants.map((v) =>
+              v.id === ACTIVE_VAR_ID ? { ...v, archivedAt: '2026-10-21T10:00:00.000Z' } : v,
+            ),
+          },
+        });
+      }
+      if (url === '/api/orders' && init?.method === 'POST') {
+        return jsonResponse(409, {
+          error: 'VARIANT_ARCHIVED',
+          message: 'S was archived.',
+          productId: variantProduct.id,
+          variantId: ACTIVE_VAR_ID,
+          variantLabel: 'S',
+        });
+      }
+      return undefined;
+    });
+
+    renderPage();
+    await screen.findByRole('heading', { name: 'Create order' });
+
+    await user.type(screen.getByRole('searchbox', { name: /find the customer/i }), 'Nusrat');
+    await user.click(await screen.findByRole('button', { name: /Nusrat Jahan/ }));
+
+    await user.type(screen.getByRole('searchbox', { name: /add a product/i }), 'Polo');
+    expect(await screen.findByText(/2 variants · 1 archived/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+
+    // Variant dropdown only includes active S and M, never archived XL
+    const variantSelect = await screen.findByLabelText('Variant');
+    const optionLabels = Array.from(variantSelect.querySelectorAll('option')).map((o) =>
+      o.textContent?.trim(),
+    );
+    expect(optionLabels).toEqual(['No variant', 'S · 1,200 BDT', 'M · 1,250 BDT']);
+
+    await user.click(screen.getByRole('button', { name: 'Create order' }));
+
+    expect(await screen.findByText('S was archived. Pick another variant.')).toBeVisible();
+    await waitFor(() => expect(catalogReloaded).toBe(true));
+    expect(await screen.findByText('S (archived)')).toBeInTheDocument();
+  });
 });

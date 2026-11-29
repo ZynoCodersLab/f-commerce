@@ -379,4 +379,171 @@ describe('ProductDetailPage', () => {
     expect(await screen.findByText(/timed out/i)).toBeVisible();
     expect(await screen.findByRole('button', { name: 'Restore product' })).toBeVisible();
   });
+
+  // covers spec 0011 AC-12, AC-15, AC-19: archive/restore variant buttons, LAST_ACTIVE_VARIANT, and accessible names
+  it('archives and restores a variant, updates header count, and surfaces LAST_ACTIVE_VARIANT', async () => {
+    const user = userEvent.setup();
+    let current = makeProduct();
+    const fetchMock = installFetch((url, init) => {
+      if (url === '/api/products/product-1/variants/variant-s/archive' && init?.method === 'POST') {
+        current = makeProduct({
+          version: 2,
+          availableStock: 1,
+          variants: [
+            { ...current.variants[0], archivedAt: '2026-10-25T10:00:00.000Z' },
+            current.variants[1],
+          ],
+        });
+        return jsonResponse(200, { success: true, data: current });
+      }
+      if (url === '/api/products/product-1/variants/variant-m/archive' && init?.method === 'POST') {
+        return jsonResponse(409, {
+          error: 'LAST_ACTIVE_VARIANT',
+          message: 'Cannot archive the last active variant. Archive the product instead',
+        });
+      }
+      if (url === '/api/products/product-1/variants/variant-s/restore' && init?.method === 'POST') {
+        current = makeProduct({ version: 3 });
+        return jsonResponse(200, { success: true, data: current });
+      }
+      if (url === '/api/products/product-1') {
+        return jsonResponse(200, { success: true, data: current });
+      }
+      return standardMetadata()(url);
+    });
+
+    renderPage();
+    await screen.findByRole('heading', { name: 'Oxford shirt' });
+    expect(screen.getByText('2 variants')).toBeVisible();
+
+    await user.click(screen.getAllByRole('button', { name: 'Archive S' })[0]);
+    expect(await screen.findByText('Variant archived')).toBeVisible();
+    expect(screen.getByText('1 variant · 1 archived')).toBeVisible();
+    expect(screen.getAllByText('Archived').length).toBeGreaterThan(0);
+
+    // Trying to archive M hits LAST_ACTIVE_VARIANT without reloading
+    await user.click(screen.getAllByRole('button', { name: 'Archive M' })[0]);
+    expect(
+      await screen.findByText(
+        'Cannot archive the last active variant. Archive the product instead',
+      ),
+    ).toBeVisible();
+
+    // Restore S
+    await user.click(screen.getAllByRole('button', { name: 'Restore S' })[0]);
+    expect(await screen.findByText('Variant restored')).toBeVisible();
+    expect(screen.getByText('2 variants')).toBeVisible();
+
+    const archiveCall = fetchMock.mock.calls.find(([input]) =>
+      String(input).endsWith('/variants/variant-s/archive'),
+    );
+    expect(JSON.parse(String((archiveCall?.[1] as RequestInit).body))).toEqual({ version: 1 });
+  });
+
+  // covers spec 0011 AC-13, AC-19: collapsible Set aside variants section with aria-expanded and aria-describedby hint
+  it('renders a collapsed Set aside variants section with timezone date and disabled Restore tied to its hint', async () => {
+    const user = userEvent.setup();
+    const withSetAside = makeProduct({
+      options: [{ name: 'Size', values: ['S', 'M'] }],
+      setAsideVariants: [
+        {
+          id: 'variant-xl',
+          combination: { Size: 'XL' },
+          sku: 'SHIRT-XL',
+          price: 1600,
+          cost: 800,
+          stockCount: 4,
+          imageUrl: null,
+          stockStatus: 'lowStock',
+          archivedAt: '2026-10-25T20:00:00.000Z',
+          hasOrders: true,
+        },
+      ],
+    });
+    installFetch((url) => {
+      if (url === '/api/products/product-1') {
+        return jsonResponse(200, { success: true, data: withSetAside });
+      }
+      if (url === '/api/business/me') {
+        return jsonResponse(200, {
+          success: true,
+          data: { currency: 'BDT', timezone: 'Asia/Dhaka' },
+        });
+      }
+      if (url === '/api/categories') {
+        return jsonResponse(200, { success: true, data: [category] });
+      }
+      return undefined;
+    });
+
+    renderPage();
+    await screen.findByRole('heading', { name: 'Oxford shirt' });
+    expect(screen.getByText('2 variants · 1 archived')).toBeVisible();
+
+    const toggle = screen.getByRole('button', { name: /Set aside variants \(1\)/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('SHIRT-XL')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/SHIRT-XL/)).toBeVisible();
+    // 2026-10-25T20:00:00Z is Oct 26, 2026 in Asia/Dhaka
+    expect(screen.getByText(/Oct 26, 2026/)).toBeVisible();
+
+    const restoreBtn = screen.getByRole('button', { name: 'Restore XL' });
+    expect(restoreBtn).toBeDisabled();
+    const hintId = restoreBtn.getAttribute('aria-describedby');
+    expect(hintId).toBeTruthy();
+    expect(document.getElementById(hintId!)).toHaveTextContent('Add XL back to Size first');
+  });
+
+  // covers spec 0011 AC-14: edit sheet shows dropped-variant warning and read-only returning set-aside row
+  it('shows the dropped-variant warning and read-only returning set-aside row in the edit form', async () => {
+    const user = userEvent.setup();
+    const prod = makeProduct({
+      variants: [
+        { ...makeProduct().variants[0], hasOrders: true },
+        { ...makeProduct().variants[1], hasOrders: false },
+      ],
+      setAsideVariants: [
+        {
+          id: 'variant-xl',
+          combination: { Size: 'XL' },
+          sku: 'SHIRT-XL',
+          price: 1600,
+          cost: 800,
+          stockCount: 7,
+          imageUrl: null,
+          stockStatus: 'inStock',
+          archivedAt: '2026-10-25T10:00:00.000Z',
+          hasOrders: true,
+        },
+      ],
+    });
+    installFetch((url) => {
+      if (url === '/api/products/product-1') {
+        return jsonResponse(200, { success: true, data: prod });
+      }
+      return standardMetadata()(url);
+    });
+
+    renderPage();
+    await screen.findByRole('heading', { name: 'Oxford shirt' });
+    await user.click(screen.getByRole('button', { name: 'Edit product' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit product' });
+
+    const valuesInput = within(dialog).getByLabelText('Values');
+    await user.clear(valuesInput);
+    await user.type(valuesInput, 'XL');
+
+    expect(
+      within(dialog).getByText('1 variant with past orders will be set aside, 1 will be deleted'),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByText('Comes back archived with its saved SKU and stock'),
+    ).toBeVisible();
+    const returningSku = within(dialog).getByLabelText('Variant SKU');
+    expect(returningSku).toHaveValue('SHIRT-XL');
+    expect(returningSku).toBeDisabled();
+  });
 });

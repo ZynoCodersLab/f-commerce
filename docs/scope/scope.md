@@ -244,11 +244,12 @@ Let a seller retire a variant without deleting it, so past order lines keep a li
 
 - [x] Design it (spec): `/architect product variant archiving`
       Spec [0011](../specs/0011-product-variant-archiving/index.md)
-- [ ] Build it: `/develop product variant archiving`
+- [x] Build it: `/develop product variant archiving`
   - [x] Thin archive thread: migration, contracts, domain rules, archive and restore endpoints, active stock sums, and detail controls (AC-1, AC-2, AC-3, AC-4, AC-8, AC-12, AC-16, AC-18)
   - [x] Orders and locking: `FOR SHARE` product locks, `VARIANT_ARCHIVED` check, order line badges, picker filtering, and form error alert (AC-9, AC-10, AC-11, AC-15, AC-17)
   - [x] Set aside on product edit: matrix versus set aside save, effective SKU checks, batched `hasOrders`, Set aside section, edit warning, and shared count labels (AC-5, AC-6, AC-7, AC-8, AC-11, AC-13, AC-14, AC-15, AC-16)
-  - [ ] Harden and test: concurrency loops, role and tenant matrix, audit rollback, migration checks, accessibility, and desktop and mobile browser flows (AC-1 to AC-19)
+  - [x] Harden and test: concurrency loops, role and tenant matrix, audit rollback, migration checks, accessibility, and desktop and mobile browser flows (AC-1 to AC-19)
+        Code in `packages/contracts/src/product.ts`, `packages/contracts/src/order.ts`, `backend/drizzle/migrations/0012_variant_archiving.sql`, `backend/src/domain/variant-archiving.ts`, `backend/src/application/services/product.service.ts`, `backend/src/infrastructure/database/drizzle/repositories/product.repository.ts`, `backend/src/infrastructure/database/drizzle/repositories/order.repository.ts`, `frontend/src/app/products/[id]/page.tsx`, `frontend/src/components/catalog/product-form.tsx`, `frontend/src/components/orders/order-form.tsx`
 - [ ] Verify it: `/check verify product variant archiving`
 - [ ] Test it: `/test product variant archiving`
 - [ ] Review it (fresh model): `/check review product variant archiving`

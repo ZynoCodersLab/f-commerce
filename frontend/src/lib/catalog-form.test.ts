@@ -4,6 +4,7 @@ import {
   MAX_PRODUCT_IMAGE_BYTES,
   buildCombinations,
   combinationKey,
+  computeDroppedVariantsWarning,
   emptyProductForm,
   formFromProduct,
   reconcileVariants,
@@ -240,5 +241,98 @@ describe('validateImageSelection', () => {
     expect(validateImageSelection(Uint8Array.from([0x47, 0x49, 0x46]), 3)).toMatch(/JPG/);
     expect(validateImageSelection(new Uint8Array(), 0)).toMatch(/non-empty/);
     expect(validateImageSelection(PNG, MAX_PRODUCT_IMAGE_BYTES + 1)).toMatch(/2 MB/);
+  });
+});
+
+describe('variant archiving edit helpers (spec 0011 AC-14)', () => {
+  it('prefills a returning set-aside variant read-only with its stored SKU and stock and sends them in toUpdateInput', () => {
+    const setAside = [
+      {
+        id: 'var-red-xl',
+        combination: { Color: 'Red', Size: 'XL' },
+        sku: 'SAVED-RED-XL',
+        price: 1400,
+        cost: 700,
+        stockCount: 9,
+        imageUrl: 'https://res.cloudinary.com/demo/red-xl.png',
+        stockStatus: 'inStock' as const,
+        archivedAt: '2026-10-20T10:00:00.000Z',
+        hasOrders: true,
+      },
+    ];
+
+    const reconciled = reconcileVariants(
+      [
+        { Color: 'red', Size: 'xl' },
+        { Color: 'Blue', Size: 'XL' },
+      ],
+      [],
+      setAside,
+      [],
+    );
+
+    expect(reconciled[0]).toMatchObject({
+      sku: 'SAVED-RED-XL',
+      price: '1400',
+      cost: '700',
+      stockCount: '9',
+      imageUrl: 'https://res.cloudinary.com/demo/red-xl.png',
+      archivedAt: '2026-10-20T10:00:00.000Z',
+      returningFromSetAside: true,
+    });
+    expect(reconciled[1].returningFromSetAside).toBeUndefined();
+
+    const payload = toUpdateInput(
+      { ...emptyProductForm('c1'), name: 'Polo', price: '1000' },
+      [
+        { name: 'Color', valuesText: 'Red, Blue' },
+        { name: 'Size', valuesText: 'XL' },
+      ],
+      reconciled,
+      2,
+      setAside,
+    );
+    expect(payload.variants?.[0]).toMatchObject({
+      sku: 'SAVED-RED-XL',
+      price: 1400,
+      cost: 700,
+      stockCount: 9,
+      imageUrl: 'https://res.cloudinary.com/demo/red-xl.png',
+    });
+  });
+
+  it('formats dropped-variant warnings with exact singular, plural, and omitted zero parts', () => {
+    const stored = [
+      { ...product.variants[0], combination: { Size: 'S' }, hasOrders: true },
+      { ...product.variants[0], combination: { Size: 'M' }, hasOrders: true },
+      { ...product.variants[1], combination: { Size: 'L' }, hasOrders: false },
+      { ...product.variants[1], combination: { Size: 'XL' }, hasOrders: false },
+      { ...product.variants[1], combination: { Size: 'XXL' }, hasOrders: false },
+    ];
+
+    expect(
+      computeDroppedVariantsWarning(
+        stored.map((v) => v.combination),
+        stored,
+      ),
+    ).toBeNull();
+    expect(computeDroppedVariantsWarning([], stored)).toBe(
+      '2 variants with past orders will be set aside, 3 will be deleted',
+    );
+    expect(
+      computeDroppedVariantsWarning(
+        [{ Size: 'M' }, { Size: 'L' }, { Size: 'XL' }, { Size: 'XXL' }],
+        stored,
+      ),
+    ).toBe('1 variant with past orders will be set aside');
+    expect(
+      computeDroppedVariantsWarning(
+        [{ Size: 'S' }, { Size: 'M' }, { Size: 'XL' }, { Size: 'XXL' }],
+        stored,
+      ),
+    ).toBe('1 variant will be deleted');
+    expect(
+      computeDroppedVariantsWarning([{ Size: 'M' }, { Size: 'XL' }, { Size: 'XXL' }], stored),
+    ).toBe('1 variant with past orders will be set aside, 1 will be deleted');
   });
 });
