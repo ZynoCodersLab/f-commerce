@@ -1,7 +1,7 @@
 node_modules
-.claude/settings.local.json
-.claude/settings-openrouter.local.json
-.claude/*.local.json
+.claude/
+.agents/
+skills-lock.json
 .env
 dist/
 test-results/
