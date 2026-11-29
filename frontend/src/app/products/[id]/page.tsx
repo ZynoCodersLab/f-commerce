@@ -4,7 +4,16 @@ import { useCallback, useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Archive, Pencil, RotateCcw, Trash2, Upload } from 'lucide-react';
+import {
+  ArrowLeft,
+  Archive,
+  ChevronDown,
+  ChevronRight,
+  Pencil,
+  RotateCcw,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import type { CategoryDto, ProductDto, VariantDto } from '@f-commerce/contracts';
 import { ProductUpdateSchema } from '@f-commerce/contracts';
 import { AppShell } from '@/components/shell/shell';
@@ -47,11 +56,18 @@ import {
   fieldErrorsFromServer,
   type DuplicateSkuNotice,
 } from '@/lib/catalog-errors';
-import { combinationLabel, formatDateTime, formatMoney } from '@/lib/catalog-format';
+import {
+  buildSetAsideRestoreHint,
+  combinationLabel,
+  formatDateTime,
+  formatMoney,
+  formatVariantCount,
+} from '@/lib/catalog-format';
 import {
   MAX_PRODUCT_IMAGES,
   buildCombinations,
   combinationKey,
+  computeDroppedVariantsWarning,
   formFromProduct,
   toUpdateInput,
   validateImageFile,
@@ -63,6 +79,7 @@ import { listCategories } from '@/lib/catalog-client';
 
 function VariantImageControl({
   productName,
+  options,
   variant,
   index,
   archived,
@@ -71,6 +88,7 @@ function VariantImageControl({
   onRemove,
 }: {
   productName: string;
+  options: ProductDto['options'];
   variant: VariantDto;
   index: number;
   archived: boolean;
@@ -78,7 +96,7 @@ function VariantImageControl({
   onUpload: (index: number, file: File) => void;
   onRemove: (index: number) => void;
 }) {
-  const label = combinationLabel(variant.combination);
+  const label = combinationLabel(variant.combination, options);
 
   return (
     <div className="flex items-center gap-3">
@@ -172,6 +190,7 @@ export default function ProductDetailPage() {
   const [variantImageBusy, setVariantImageBusy] = useState<number | null>(null);
   const [variantActionBusy, setVariantActionBusy] = useState<string | null>(null);
   const [variantActionError, setVariantActionError] = useState<string | null>(null);
+  const [setAsideOpen, setSetAsideOpen] = useState(false);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -294,7 +313,14 @@ export default function ProductDetailPage() {
     }
 
     const parsed = ProductUpdateSchema.safeParse(
-      toUpdateInput(form, options, variants, product.version),
+      toUpdateInput(
+        form,
+        options,
+        variants,
+        product.version,
+        product.setAsideVariants,
+        product.variants,
+      ),
     );
     if (!parsed.success) {
       setFieldErrors(fieldErrorsFromIssues(parsed.error.issues));
@@ -651,6 +677,12 @@ export default function ProductDetailPage() {
   }
 
   const remainingImages = MAX_PRODUCT_IMAGES - product.images.length;
+  const variantCountLabel = formatVariantCount(product);
+  const editMatrix = buildCombinations(options);
+  const droppedVariantsWarning =
+    editOpen && editMatrix.error === null
+      ? computeDroppedVariantsWarning(editMatrix.combinations, product.variants)
+      : null;
 
   return (
     <AppShell>
@@ -676,7 +708,7 @@ export default function ProductDetailPage() {
               </h1>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <StockBadge status={product.stockStatus} />
-                {product.variants.length > 0 && <Badge>{product.variants.length} variants</Badge>}
+                {variantCountLabel !== null && <Badge>{variantCountLabel}</Badge>}
                 {product.isArchived && (
                   <Badge className="bg-warning-soft text-warning">Archived</Badge>
                 )}
@@ -991,7 +1023,7 @@ export default function ProductDetailPage() {
                   </thead>
                   <tbody className="divide-y divide-border">
                     {product.variants.map((variant, index) => {
-                      const label = combinationLabel(variant.combination);
+                      const label = combinationLabel(variant.combination, product.options);
                       const isVariantArchived = variant.archivedAt !== null;
                       const variantId = variant.id;
                       const isBusy = variantId !== undefined && variantActionBusy === variantId;
@@ -1044,6 +1076,7 @@ export default function ProductDetailPage() {
                                 void uploadVariant(variantIndex, file)
                               }
                               onRemove={(variantIndex) => void removeVariantImage(variantIndex)}
+                              options={product.options}
                               productName={product.name}
                               variant={variant}
                             />
@@ -1086,7 +1119,7 @@ export default function ProductDetailPage() {
 
               <div className="mt-4 grid gap-3 md:hidden">
                 {product.variants.map((variant, index) => {
-                  const label = combinationLabel(variant.combination);
+                  const label = combinationLabel(variant.combination, product.options);
                   const isVariantArchived = variant.archivedAt !== null;
                   const variantId = variant.id;
                   const isBusy = variantId !== undefined && variantActionBusy === variantId;
@@ -1134,6 +1167,7 @@ export default function ProductDetailPage() {
                           index={index}
                           onUpload={(variantIndex, file) => void uploadVariant(variantIndex, file)}
                           onRemove={(variantIndex) => void removeVariantImage(variantIndex)}
+                          options={product.options}
                           productName={product.name}
                           variant={variant}
                         />
@@ -1171,6 +1205,79 @@ export default function ProductDetailPage() {
               </div>
             </>
           )}
+
+          {product.setAsideVariants.length > 0 && (
+            <div className="mt-6 border-t border-border pt-4">
+              <button
+                aria-controls="set-aside-variants-panel"
+                aria-expanded={setAsideOpen}
+                className="inline-flex min-h-11 items-center gap-2 rounded-md px-2 text-sm font-semibold text-ink hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+                onClick={() => setSetAsideOpen((current) => !current)}
+                type="button"
+              >
+                {setAsideOpen ? (
+                  <ChevronDown aria-hidden="true" size={16} />
+                ) : (
+                  <ChevronRight aria-hidden="true" size={16} />
+                )}
+                Set aside variants ({product.setAsideVariants.length})
+              </button>
+
+              {setAsideOpen && (
+                <div className="mt-3 grid gap-3" id="set-aside-variants-panel">
+                  <p className="text-sm text-body">
+                    These combinations were removed from the option matrix after appearing on past
+                    orders. They stay archived and keep their SKUs.
+                  </p>
+                  <ul className="grid gap-3">
+                    {product.setAsideVariants.map((variant, index) => {
+                      const label = combinationLabel(variant.combination, product.options);
+                      const hint = buildSetAsideRestoreHint(variant.combination, product.options);
+                      const hintId = `set-aside-hint-${variant.id ?? index}`;
+                      return (
+                        <li
+                          className="grid gap-3 rounded-md border border-border bg-surface-muted p-4 sm:flex sm:items-start sm:justify-between"
+                          key={variant.id ?? combinationKey(variant.combination)}
+                        >
+                          <div className="min-w-0 grid gap-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-body">{label}</span>
+                              <Badge className="bg-warning-soft text-warning">Archived</Badge>
+                            </div>
+                            <p className="font-mono text-xs text-muted">
+                              {variant.sku ?? 'No SKU'}
+                              {' · '}
+                              Archived{' '}
+                              {variant.archivedAt
+                                ? formatDateTime(variant.archivedAt, timezone)
+                                : '—'}
+                            </p>
+                            <p className="text-xs text-body" id={hintId}>
+                              {hint}
+                            </p>
+                          </div>
+                          {!product.isArchived && (
+                            <div className="shrink-0">
+                              <Button
+                                aria-describedby={hintId}
+                                aria-label={`Restore ${label}`}
+                                disabled
+                                type="button"
+                                variant="secondary"
+                              >
+                                <RotateCcw aria-hidden="true" size={16} />
+                                Restore
+                              </Button>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
         </Card>
       </div>
 
@@ -1200,7 +1307,9 @@ export default function ProductDetailPage() {
               <div className="grid gap-3">
                 <p className="font-semibold text-ink">
                   {duplicate.archived
-                    ? 'That SKU belongs to an archived product'
+                    ? duplicate.existingVariantId !== null
+                      ? 'That SKU belongs to an archived variant'
+                      : 'That SKU belongs to an archived product'
                     : 'That SKU is already in use'}
                 </p>
                 <p>{duplicate.message}</p>
@@ -1212,7 +1321,9 @@ export default function ProductDetailPage() {
                 </Link>
                 {duplicate.archived && (
                   <p className="text-sm">
-                    Restore that product before reusing its SKU, or choose a different SKU.
+                    {duplicate.existingVariantId !== null
+                      ? 'Restore that variant or choose a different SKU.'
+                      : 'Restore that product before reusing its SKU, or choose a different SKU.'}
                   </p>
                 )}
               </div>
@@ -1230,8 +1341,14 @@ export default function ProductDetailPage() {
             onOptionsChange={setOptions}
             onVariantsChange={setVariants}
             options={options}
+            setAsideVariants={product.setAsideVariants}
+            storedMatrixVariants={product.variants}
             variants={variants}
           />
+
+          {droppedVariantsWarning !== null && (
+            <Alert variant="warning">{droppedVariantsWarning}</Alert>
+          )}
 
           <div className="flex flex-wrap gap-3">
             <Button disabled={savingEdit || categories.length === 0} type="submit">

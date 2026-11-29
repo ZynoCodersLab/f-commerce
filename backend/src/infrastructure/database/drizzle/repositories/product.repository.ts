@@ -21,22 +21,18 @@ import {
   SkuOwner,
   VariantTransitionResult,
 } from '../../../../domain/repositories/product.repository.js';
-import { countActiveVariants } from '../../../../domain/variant-archiving.js';
-import { DuplicateSkuError } from '../../../../domain/errors.js';
+import {
+  assertMatrixHasActiveVariant,
+  countActiveVariants,
+} from '../../../../domain/variant-archiving.js';
+import { DuplicateSkuError, ProductArchivedError } from '../../../../domain/errors.js';
+import { combinationKey } from '../../../../domain/variant-matrix.js';
 import { isForeignKeyViolation } from '../../../../application/services/database-errors.js';
 import { buildProductSearchCondition } from './product-search.js';
 
 type ProductRow = typeof products.$inferSelect;
 type VariantRow = typeof productVariants.$inferSelect;
 type DbTransaction = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
-
-/** Stable key for a variant combination, independent of key order and case. */
-function combinationKey(combination: Record<string, string>): string {
-  return Object.keys(combination)
-    .sort()
-    .map((key) => `${key.toLowerCase()}\u0000${combination[key].toLowerCase()}`)
-    .join('\u0001');
-}
 
 function skusOf(productSku: string | null | undefined, variants: { sku?: string }[]): string[] {
   return [
@@ -231,16 +227,335 @@ export class DrizzleProductRepository implements IProductRepository {
     changes: ProductUpdateData,
     nextVersion: number,
     lockSkus: string[],
+    auditActor: { businessId: string; userId: string },
   ): Promise<Product | null> {
     const businessId = getTenantId();
     if (!businessId || !isUuid(id)) return null;
 
     return await getDb().transaction(async (tx) => {
-      await this.lockAndCheckSkus(tx, businessId, lockSkus, id);
+      await this.lockSkus(tx, businessId, lockSkus);
+
+      const lockedRows = await tx
+        .select()
+        .from(products)
+        .where(and(eq(products.id, id), eq(products.businessId, businessId)))
+        .for('update');
+      if (lockedRows.length === 0) return null;
+
+      const currentProduct = lockedRows[0];
+      if (currentProduct.isArchived) {
+        throw new ProductArchivedError();
+      }
+      if (currentProduct.version !== expectedVersion) {
+        return null;
+      }
+
+      const now = new Date();
+      const existing = await tx
+        .select()
+        .from(productVariants)
+        .where(and(eq(productVariants.productId, id), eq(productVariants.businessId, businessId)))
+        .orderBy(asc(productVariants.position));
+
+      const targetProductSku = changes.sku !== undefined ? changes.sku : currentProduct.sku;
+
+      if (changes.variants !== undefined) {
+        const matrixExisting = existing.filter((variant) => variant.position !== null);
+        const setAsideExisting = existing.filter((variant) => variant.position === null);
+
+        const matrixByKey = new Map(
+          matrixExisting.map((variant) => [combinationKey(variant.combination), variant]),
+        );
+        const setAsideByKey = new Map(
+          setAsideExisting.map((variant) => [combinationKey(variant.combination), variant]),
+        );
+
+        const incoming = changes.variants;
+        const incomingKeys = new Set(
+          incoming.map((variant) => combinationKey(variant.combination)),
+        );
+
+        const retainedMatrix: {
+          row: VariantRow;
+          variant: ProductVariant;
+          position: number;
+        }[] = [];
+        const returningSetAside: {
+          row: VariantRow;
+          combination: Record<string, string>;
+          position: number;
+        }[] = [];
+        const newRows: (typeof productVariants.$inferInsert)[] = [];
+
+        let resultingActiveCount = 0;
+        for (const [position, variant] of incoming.entries()) {
+          const key = combinationKey(variant.combination);
+          const matrixMatch = matrixByKey.get(key);
+          if (matrixMatch) {
+            retainedMatrix.push({ row: matrixMatch, variant, position });
+            if (matrixMatch.archivedAt === null) {
+              resultingActiveCount += 1;
+            }
+            continue;
+          }
+
+          const setAsideMatch = setAsideByKey.get(key);
+          if (setAsideMatch) {
+            // Returning set aside rows stay archived and keep their stored SKU,
+            // price, cost, stockCount, and imageUrl (AC-5).
+            returningSetAside.push({
+              row: setAsideMatch,
+              combination: variant.combination,
+              position,
+            });
+            continue;
+          }
+
+          resultingActiveCount += 1;
+          newRows.push({
+            businessId,
+            productId: id,
+            combination: variant.combination,
+            sku: variant.sku ?? null,
+            price: variant.price ?? null,
+            cost: variant.cost ?? null,
+            stockCount: variant.stockCount,
+            imageUrl: variant.imageUrl ?? null,
+            position,
+          });
+        }
+
+        // AC-6: confirm the resulting non-empty matrix keeps at least one active variant under the lock.
+        assertMatrixHasActiveVariant(incoming.length, resultingActiveCount);
+
+        const droppedMatrix = matrixExisting.filter(
+          (variant) => !incomingKeys.has(combinationKey(variant.combination)),
+        );
+        const untouchedSetAside = setAsideExisting.filter(
+          (variant) => !incomingKeys.has(combinationKey(variant.combination)),
+        );
+
+        const orderedDroppedIds = await this.findOrderedVariantIds(
+          tx,
+          businessId,
+          droppedMatrix.map((variant) => variant.id),
+        );
+        const toSetAside = droppedMatrix.filter((variant) => orderedDroppedIds.has(variant.id));
+        const toDeleteIds = droppedMatrix
+          .filter((variant) => !orderedDroppedIds.has(variant.id))
+          .map((variant) => variant.id);
+
+        // AC-7: check SKUs held by untouched set aside rows, newly set aside
+        // rows, and returning set aside rows (using their stored SKUs) against
+        // targetProductSku and all other incoming rows before writing anything.
+        const reservedInProduct = new Map<string, string>();
+        for (const row of untouchedSetAside) {
+          if (row.sku) reservedInProduct.set(row.sku, row.id);
+        }
+        for (const row of toSetAside) {
+          if (row.sku) reservedInProduct.set(row.sku, row.id);
+        }
+        for (const entry of returningSetAside) {
+          if (entry.row.sku) reservedInProduct.set(entry.row.sku, entry.row.id);
+        }
+
+        if (targetProductSku) {
+          const ownerVariantId = reservedInProduct.get(targetProductSku);
+          if (ownerVariantId) {
+            throw new DuplicateSkuError(id, ownerVariantId, true);
+          }
+        }
+        for (const entry of retainedMatrix) {
+          if (entry.variant.sku) {
+            const ownerVariantId = reservedInProduct.get(entry.variant.sku);
+            if (ownerVariantId) {
+              throw new DuplicateSkuError(id, ownerVariantId, true);
+            }
+          }
+        }
+        for (const row of newRows) {
+          if (row.sku) {
+            const ownerVariantId = reservedInProduct.get(row.sku);
+            if (ownerVariantId) {
+              throw new DuplicateSkuError(id, ownerVariantId, true);
+            }
+          }
+        }
+
+        const externalTargetSkus = [
+          ...(targetProductSku ? [targetProductSku] : []),
+          ...retainedMatrix.flatMap((entry) => (entry.variant.sku ? [entry.variant.sku] : [])),
+          ...newRows.flatMap((row) => (row.sku ? [row.sku] : [])),
+          ...returningSetAside.flatMap((entry) => (entry.row.sku ? [entry.row.sku] : [])),
+        ];
+        const externalOwners = await this.findSkuOwnersWith(tx, businessId, externalTargetSkus, id);
+        for (const owner of externalOwners.values()) {
+          throw new DuplicateSkuError(owner.productId, owner.variantId, owner.archived);
+        }
+
+        // Step A: hard delete never-ordered dropped matrix rows.
+        if (toDeleteIds.length > 0) {
+          await tx
+            .delete(productVariants)
+            .where(
+              and(
+                eq(productVariants.productId, id),
+                eq(productVariants.businessId, businessId),
+                inArray(productVariants.id, toDeleteIds),
+              ),
+            );
+        }
+
+        // Step B: set aside ordered dropped matrix rows (position = null,
+        // archived_at = coalesce(archived_at, now)) and write one audit row per
+        // set aside variant (AC-5, AC-16).
+        if (toSetAside.length > 0) {
+          const setAsideIds = toSetAside.map((variant) => variant.id);
+          await tx
+            .update(productVariants)
+            .set({
+              position: null,
+              archivedAt: sql`coalesce(${productVariants.archivedAt}, ${now})`,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(productVariants.productId, id),
+                eq(productVariants.businessId, businessId),
+                inArray(productVariants.id, setAsideIds),
+              ),
+            );
+
+          await tx.insert(auditLogs).values(
+            toSetAside.map((variant) => ({
+              businessId: auditActor.businessId,
+              userId: auditActor.userId,
+              action: 'VARIANT_SET_ASIDE',
+              entityType: 'PRODUCT_VARIANT',
+              entityId: variant.id,
+            })),
+          );
+        }
+
+        // Step C: move retained matrix rows out of final position/SKU space so
+        // position and SKU swaps between retained rows cannot collide. Untouched
+        // and returning set aside rows keep position NULL / their stored SKUs.
+        if (retainedMatrix.length > 0) {
+          await tx
+            .update(productVariants)
+            .set({
+              sku: null,
+              position: sql`${productVariants.position} + 1000`,
+            })
+            .where(
+              and(
+                eq(productVariants.productId, id),
+                eq(productVariants.businessId, businessId),
+                inArray(
+                  productVariants.id,
+                  retainedMatrix.map((entry) => entry.row.id),
+                ),
+              ),
+            );
+        }
+
+        // Step D: bulk update retained matrix rows (preserving archived_at).
+        if (retainedMatrix.length > 0) {
+          const rows = retainedMatrix.map((entry) => {
+            const match = entry.row;
+            const variant = entry.variant;
+            const imageUrl =
+              variant.imageUrl !== undefined ? variant.imageUrl : (match.imageUrl ?? null);
+            const changed =
+              combinationKey(match.combination) !== combinationKey(variant.combination) ||
+              (match.sku ?? null) !== (variant.sku ?? null) ||
+              (match.price ?? null) !== (variant.price ?? null) ||
+              (match.cost ?? null) !== (variant.cost ?? null) ||
+              match.stockCount !== variant.stockCount ||
+              (match.imageUrl ?? null) !== imageUrl ||
+              match.position !== entry.position;
+
+            return sql`(
+              ${match.id}::uuid,
+              ${JSON.stringify(variant.combination)}::jsonb,
+              ${variant.sku ?? null}::text,
+              ${variant.price ?? null}::integer,
+              ${variant.cost ?? null}::integer,
+              ${variant.stockCount}::integer,
+              ${imageUrl}::text,
+              ${entry.position}::integer,
+              ${changed}::boolean
+            )`;
+          });
+
+          await tx.execute(sql`
+            update ${productVariants} as v
+            set
+              combination = data.combination,
+              sku = data.sku,
+              price = data.price,
+              cost = data.cost,
+              stock_count = data.stock_count,
+              image_url = data.image_url,
+              position = data.position,
+              updated_at = case when data.changed then ${now} else v.updated_at end
+            from (values ${sql.join(rows, sql`, `)})
+              as data(id, combination, sku, price, cost, stock_count, image_url, position, changed)
+            where v.id = data.id
+              and v.product_id = ${id}
+              and v.business_id = ${businessId}
+          `);
+        }
+
+        // Step E: bring returning set aside rows back into the matrix, updating
+        // only combination casing, position, and updatedAt (stored SKU, price,
+        // cost, stockCount, imageUrl, and archivedAt remain untouched).
+        if (returningSetAside.length > 0) {
+          const rows = returningSetAside.map(
+            (entry) => sql`(
+              ${entry.row.id}::uuid,
+              ${JSON.stringify(entry.combination)}::jsonb,
+              ${entry.position}::integer
+            )`,
+          );
+          await tx.execute(sql`
+            update ${productVariants} as v
+            set
+              combination = data.combination,
+              position = data.position,
+              updated_at = ${now}
+            from (values ${sql.join(rows, sql`, `)})
+              as data(id, combination, position)
+            where v.id = data.id
+              and v.product_id = ${id}
+              and v.business_id = ${businessId}
+          `);
+        }
+
+        // Step F: insert brand new active matrix rows.
+        if (newRows.length > 0) {
+          await tx.insert(productVariants).values(newRows);
+        }
+      } else if (targetProductSku) {
+        // Variants untouched, but product SKU may be changing: check set aside
+        // and matrix rows of this product and other products.
+        const selfConflict = existing.find((variant) => variant.sku === targetProductSku);
+        if (selfConflict) {
+          throw new DuplicateSkuError(
+            id,
+            selfConflict.id,
+            currentProduct.isArchived || selfConflict.archivedAt !== null,
+          );
+        }
+        const externalOwners = await this.findSkuOwnersWith(tx, businessId, [targetProductSku], id);
+        for (const owner of externalOwners.values()) {
+          throw new DuplicateSkuError(owner.productId, owner.variantId, owner.archived);
+        }
+      }
 
       const setParams: Record<string, unknown> = {
         version: nextVersion,
-        updatedAt: new Date(),
+        updatedAt: now,
       };
       for (const [field, value] of Object.entries(changes)) {
         if (field === 'variants') continue;
@@ -264,159 +579,8 @@ export class DrizzleProductRepository implements IProductRepository {
         .returning();
 
       if (updated.length === 0) return null;
-      const product = updated[0];
 
-      if (changes.variants !== undefined) {
-        const now = new Date();
-        const existing = await tx
-          .select()
-          .from(productVariants)
-          .where(and(eq(productVariants.productId, id), eq(productVariants.businessId, businessId)))
-          .orderBy(asc(productVariants.position));
-
-        const incoming = changes.variants;
-        const incomingKeys = new Set(
-          incoming.map((variant) => combinationKey(variant.combination)),
-        );
-        const retained = existing.filter((variant) =>
-          incomingKeys.has(combinationKey(variant.combination)),
-        );
-        const removedIds = existing
-          .filter((variant) => !incomingKeys.has(combinationKey(variant.combination)))
-          .map((variant) => variant.id);
-
-        if (removedIds.length > 0) {
-          await tx
-            .delete(productVariants)
-            .where(
-              and(
-                eq(productVariants.productId, id),
-                eq(productVariants.businessId, businessId),
-                inArray(productVariants.id, removedIds),
-              ),
-            );
-        }
-
-        // Move retained rows out of the final position range before assigning
-        // the new order, so a swap cannot trip the (product, position) index.
-        if (retained.length > 0) {
-          await tx
-            .update(productVariants)
-            .set({
-              // Clear variant SKUs for the same reason: two variants may swap
-              // their SKUs, and the unique index would reject the first write.
-              // updatedAt is restored by the bulk write below, so only rows
-              // whose final values change are marked as updated.
-              sku: null,
-              position: sql`${productVariants.position} + 1000`,
-            })
-            .where(
-              and(
-                eq(productVariants.productId, id),
-                eq(productVariants.businessId, businessId),
-                inArray(
-                  productVariants.id,
-                  retained.map((variant) => variant.id),
-                ),
-              ),
-            );
-        }
-
-        const retainedByKey = new Map(
-          retained.map((variant) => [combinationKey(variant.combination), variant]),
-        );
-
-        const retainedUpdates: {
-          id: string;
-          variant: ProductVariant;
-          imageUrl: string | null;
-          position: number;
-          changed: boolean;
-        }[] = [];
-        const newRows: (typeof productVariants.$inferInsert)[] = [];
-
-        for (const [position, variant] of incoming.entries()) {
-          const match = retainedByKey.get(combinationKey(variant.combination));
-          if (match) {
-            // Omitted means unchanged; an explicit null clears the image.
-            const imageUrl =
-              variant.imageUrl !== undefined ? variant.imageUrl : (match.imageUrl ?? null);
-            const changed =
-              combinationKey(match.combination) !== combinationKey(variant.combination) ||
-              (match.sku ?? null) !== (variant.sku ?? null) ||
-              (match.price ?? null) !== (variant.price ?? null) ||
-              (match.cost ?? null) !== (variant.cost ?? null) ||
-              match.stockCount !== variant.stockCount ||
-              (match.imageUrl ?? null) !== imageUrl ||
-              match.position !== position;
-            retainedUpdates.push({ id: match.id, variant, imageUrl, position, changed });
-          } else {
-            newRows.push({
-              businessId,
-              productId: id,
-              combination: variant.combination,
-              sku: variant.sku ?? null,
-              price: variant.price ?? null,
-              cost: variant.cost ?? null,
-              stockCount: variant.stockCount,
-              imageUrl: variant.imageUrl ?? null,
-              position,
-            });
-          }
-        }
-
-        // One statement for all retained rows; only rows whose final values
-        // differ get a new updatedAt.
-        if (retainedUpdates.length > 0) {
-          const rows = retainedUpdates.map(
-            (entry) => sql`(
-              ${entry.id}::uuid,
-              ${JSON.stringify(entry.variant.combination)}::jsonb,
-              ${entry.variant.sku ?? null}::text,
-              ${entry.variant.price ?? null}::integer,
-              ${entry.variant.cost ?? null}::integer,
-              ${entry.variant.stockCount}::integer,
-              ${entry.imageUrl}::text,
-              ${entry.position}::integer,
-              ${entry.changed}::boolean
-            )`,
-          );
-          await tx.execute(sql`
-            update ${productVariants} as v
-            set
-              combination = data.combination,
-              sku = data.sku,
-              price = data.price,
-              cost = data.cost,
-              stock_count = data.stock_count,
-              image_url = data.image_url,
-              position = data.position,
-              updated_at = case when data.changed then ${now} else v.updated_at end
-            from (values ${sql.join(rows, sql`, `)})
-              as data(id, combination, sku, price, cost, stock_count, image_url, position, changed)
-            where v.id = data.id
-              and v.product_id = ${id}
-              and v.business_id = ${businessId}
-          `);
-        }
-
-        if (newRows.length > 0) {
-          await tx.insert(productVariants).values(newRows);
-        }
-      }
-
-      const variantRows = await tx
-        .select()
-        .from(productVariants)
-        .where(eq(productVariants.productId, id))
-        .orderBy(asc(productVariants.position));
-      const orderedIds = await this.findOrderedVariantIds(
-        tx,
-        businessId,
-        variantRows.map((variant) => variant.id),
-      );
-
-      return toProduct(product, variantRows, orderedIds);
+      return await this.withVariants(tx, updated[0], businessId);
     });
   }
 

@@ -225,7 +225,7 @@ productRouter.patch('/:id', async (req: Request, res: Response) => {
       throw new ValidationError(invalidFields(parsed.error.issues));
     }
 
-    const updated = await productService.update(paramId(req), parsed.data);
+    const updated = await productService.update(paramId(req), parsed.data, actorFromContext(req));
     res.status(200).json({ success: true, data: updated, message: 'Product updated' });
   } catch (error) {
     sendError(res, error);

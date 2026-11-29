@@ -4,6 +4,7 @@ import { CatalogApiError } from './catalog-client';
 export interface DuplicateSkuNotice {
   message: string;
   existingProductId: string;
+  existingVariantId: string | null;
   archived: boolean;
 }
 
@@ -43,6 +44,7 @@ export function duplicateSkuFromError(error: unknown): DuplicateSkuNotice | null
   return {
     message: error.message,
     existingProductId,
+    existingVariantId: error.body.existingVariantId ?? null,
     archived: error.body.archived === true,
   };
 }

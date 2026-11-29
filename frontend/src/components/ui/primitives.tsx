@@ -455,11 +455,12 @@ export function Alert({
   variant = 'neutral',
 }: {
   children: ReactNode;
-  variant?: 'neutral' | 'danger' | 'success';
+  variant?: 'neutral' | 'danger' | 'warning' | 'success';
 }) {
   const styles = {
     neutral: 'border-border bg-surface-muted text-body',
     danger: 'border-danger/30 bg-danger-soft text-danger',
+    warning: 'border-warning/30 bg-warning-soft text-warning',
     success: 'border-success/30 bg-success-soft text-success',
   };
   return (

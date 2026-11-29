@@ -83,6 +83,8 @@ export interface IProductRepository {
     nextVersion: number,
     /** Current and target SKUs, so a released SKU cannot produce a false conflict. */
     lockSkus: string[],
+    /** Acting user and business for VARIANT_SET_ASIDE audit entries written during PATCH. */
+    auditActor: { businessId: string; userId: string },
   ): Promise<Product | null>;
   search(query: ProductSearchQuery): Promise<ProductSearchResult>;
   /** Look for every sku across products and variants in one batch. */

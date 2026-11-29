@@ -20,8 +20,12 @@ import {
   VariantTransitionResult,
 } from '../../domain/repositories/product.repository.js';
 import type { ProductImageStorage, UploadedProductImage } from '../ports/product-image-storage.js';
-import { validateVariantMatrix } from '../../domain/variant-matrix.js';
-import { buildSetAsideRestoreHint, isActiveVariant } from '../../domain/variant-archiving.js';
+import { combinationKey, validateVariantMatrix } from '../../domain/variant-matrix.js';
+import {
+  assertMatrixHasActiveVariant,
+  buildSetAsideRestoreHint,
+  isActiveVariant,
+} from '../../domain/variant-archiving.js';
 import {
   deriveProductStockStatus,
   deriveVariantStatuses,
@@ -282,7 +286,7 @@ export class ProductService {
     };
   }
 
-  async update(id: string, input: ProductUpdateRequest): Promise<ProductDto> {
+  async update(id: string, input: ProductUpdateRequest, actor: ProductActor): Promise<ProductDto> {
     const record = await this.getRecord(id);
     const product = record.product;
 
@@ -345,21 +349,103 @@ export class ProductService {
     }
 
     let targetOptions = product.options;
-    let targetVariants = product.variants;
     let matrixChanged = false;
 
-    // AC-9 orders the checks: SKU uniqueness before variant matrix validity.
-    // Lock the current SKUs too so a released value cannot look occupied while
-    // the releasing transaction is still open.
+    const setAsideVariants = product.setAsideVariants ?? [];
+    const setAsideByKey = new Map(
+      setAsideVariants.map((variant) => [combinationKey(variant.combination), variant]),
+    );
+    const matrixByKey = new Map(
+      product.variants.map((variant) => [combinationKey(variant.combination), variant]),
+    );
+
+    const safeCombinationKey = (combination: unknown): string | null => {
+      if (combination === null || typeof combination !== 'object' || Array.isArray(combination)) {
+        return null;
+      }
+      const entries = Object.entries(combination as Record<string, unknown>);
+      if (!entries.every(([, value]) => typeof value === 'string')) return null;
+      return combinationKey(combination as Record<string, string>);
+    };
+
+    // AC-9 (0006) orders SKU uniqueness before variant matrix validity, and
+    // AC-7 (0011) evaluates effective SKUs (stored SKU for returning set aside
+    // rows, incoming SKU for all other rows) while reserving set aside SKUs
+    // even inside the same product.
     const targetSku = changes.sku !== undefined ? changes.sku : product.sku;
     const nextVariants = input.variants ?? product.variants;
-    const currentLockSkus = skuList(product.sku, product.variants);
-    await this.assertSkuAvailability(targetSku, nextVariants, id, currentLockSkus);
+    const incomingKeys = new Set<string>();
 
+    const effectiveNextVariants: { sku?: string; isReturning: boolean }[] = [];
+    for (const variant of nextVariants) {
+      const key = safeCombinationKey(variant.combination);
+      if (key !== null) incomingKeys.add(key);
+      const returningMatch =
+        input.variants !== undefined && key !== null ? setAsideByKey.get(key) : undefined;
+      if (returningMatch) {
+        effectiveNextVariants.push({ sku: returningMatch.sku, isReturning: true });
+      } else {
+        effectiveNextVariants.push({ sku: variant.sku, isReturning: false });
+      }
+    }
+
+    const reservedInProduct = new Map<string, string>();
+    for (const row of setAsideVariants) {
+      if (row.sku && row.id) reservedInProduct.set(row.sku, row.id);
+    }
+    if (input.variants !== undefined) {
+      for (const row of product.variants) {
+        if (
+          row.sku &&
+          row.id &&
+          row.hasOrders &&
+          !incomingKeys.has(combinationKey(row.combination))
+        ) {
+          reservedInProduct.set(row.sku, row.id);
+        }
+      }
+    }
+
+    if (targetSku) {
+      const ownerVariantId = reservedInProduct.get(targetSku);
+      if (ownerVariantId) {
+        throw new DuplicateSkuError(id, ownerVariantId, true);
+      }
+    }
+    for (const variant of effectiveNextVariants) {
+      if (!variant.isReturning && variant.sku) {
+        const ownerVariantId = reservedInProduct.get(variant.sku);
+        if (ownerVariantId) {
+          throw new DuplicateSkuError(id, ownerVariantId, true);
+        }
+      }
+    }
+
+    const currentLockSkus = skuList(product.sku, [...product.variants, ...setAsideVariants]);
+    await this.assertSkuAvailability(targetSku, effectiveNextVariants, id, currentLockSkus);
+
+    let effectiveTargetVariants: { sku?: string }[] = effectiveNextVariants;
     if (input.options !== undefined || input.variants !== undefined) {
       const matrix = validateVariantMatrix(input.options ?? product.options, nextVariants);
       targetOptions = matrix.options;
-      targetVariants = matrix.variants;
+      effectiveTargetVariants = matrix.variants.map((variant) => {
+        const returningMatch = setAsideByKey.get(combinationKey(variant.combination));
+        return { sku: returningMatch ? returningMatch.sku : variant.sku };
+      });
+
+      // AC-6: a non-empty resulting matrix must hold at least one active variant.
+      let resultingActiveCount = 0;
+      for (const variant of matrix.variants) {
+        const key = combinationKey(variant.combination);
+        const matrixMatch = matrixByKey.get(key);
+        if (matrixMatch) {
+          if (isActiveVariant(matrixMatch)) resultingActiveCount += 1;
+        } else if (!setAsideByKey.has(key)) {
+          resultingActiveCount += 1;
+        }
+      }
+      assertMatrixHasActiveVariant(matrix.variants.length, resultingActiveCount);
+
       matrixChanged =
         !sameOptions(matrix.options, product.options) ||
         !sameVariants(matrix.variants, product.variants);
@@ -392,7 +478,8 @@ export class ProductService {
         product.version,
         changes,
         product.version + 1,
-        Array.from(new Set([...currentLockSkus, ...skuList(targetSku, targetVariants)])),
+        Array.from(new Set([...currentLockSkus, ...skuList(targetSku, effectiveTargetVariants)])),
+        actor,
       );
       if (!updated) {
         throw new ProductChangedError();
@@ -400,7 +487,7 @@ export class ProductService {
       return toDto(updated, categoryName);
     } catch (error) {
       if (isUniqueViolation(error)) {
-        await this.throwDuplicateFromIndex(skuList(targetSku, targetVariants), error, id);
+        await this.throwDuplicateFromIndex(skuList(targetSku, effectiveTargetVariants), error, id);
       }
       throw error;
     }

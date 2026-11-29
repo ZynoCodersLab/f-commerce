@@ -48,7 +48,7 @@ import {
   fieldErrorsFromServer,
   type DuplicateSkuNotice,
 } from '@/lib/catalog-errors';
-import { formatMoney } from '@/lib/catalog-format';
+import { formatMoney, formatVariantCount } from '@/lib/catalog-format';
 import {
   MAX_PRODUCT_IMAGES,
   buildCombinations,
@@ -458,11 +458,10 @@ export default function ProductsPage() {
     {
       key: 'variants' as const,
       label: 'Variants',
-      render: (row: ProductDto) => (
-        <span className="text-body">
-          {row.variants.length === 0 ? 'Single' : `${row.variants.length}`}
-        </span>
-      ),
+      render: (row: ProductDto) => {
+        const label = formatVariantCount(row);
+        return <span className="text-body">{label ?? '—'}</span>;
+      },
     },
     {
       key: 'version' as const,
@@ -707,48 +706,57 @@ export default function ProductsPage() {
           <Card className="overflow-hidden p-0">
             <DataTable columns={columns} rows={rows} />
             <div className="grid gap-3 p-4 md:hidden">
-              {rows.map((row) => (
-                <RecordCard key={row.id}>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <ProductThumbnail product={row} />
-                      <div className="min-w-0">
-                        <Link
-                          className="text-lg font-semibold text-ink hover:text-sky-strong"
-                          href={`/products/${row.id}`}
-                        >
-                          {row.name}
-                        </Link>
-                        <p className="mt-1 font-mono text-xs text-muted">
-                          {row.sku ?? 'No SKU'} · {row.categoryName ?? 'No category'}
+              {rows.map((row) => {
+                const variantCount = formatVariantCount(row);
+                return (
+                  <RecordCard key={row.id}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <ProductThumbnail product={row} />
+                        <div className="min-w-0">
+                          <Link
+                            className="text-lg font-semibold text-ink hover:text-sky-strong"
+                            href={`/products/${row.id}`}
+                          >
+                            {row.name}
+                          </Link>
+                          <p className="mt-1 font-mono text-xs text-muted">
+                            {row.sku ?? 'No SKU'} · {row.categoryName ?? 'No category'}
+                          </p>
+                        </div>
+                      </div>
+                      <StockBadge status={row.stockStatus} />
+                    </div>
+                    <div
+                      className={`grid gap-3 border-t border-border pt-3 text-sm ${
+                        variantCount !== null ? 'grid-cols-3' : 'grid-cols-2'
+                      }`}
+                    >
+                      <div>
+                        <p className="text-muted">Price</p>
+                        <p className="mt-1 font-mono text-ink">
+                          {formatMoney(row.price, currency)}
                         </p>
                       </div>
+                      <div>
+                        <p className="text-muted">Stock</p>
+                        <p className="mt-1 font-mono text-ink">{row.availableStock}</p>
+                      </div>
+                      {variantCount !== null && (
+                        <div>
+                          <p className="text-muted">Variants</p>
+                          <p className="mt-1 text-ink">{variantCount}</p>
+                        </div>
+                      )}
                     </div>
-                    <StockBadge status={row.stockStatus} />
-                  </div>
-                  <div className="grid grid-cols-3 gap-3 border-t border-border pt-3 text-sm">
-                    <div>
-                      <p className="text-muted">Price</p>
-                      <p className="mt-1 font-mono text-ink">{formatMoney(row.price, currency)}</p>
-                    </div>
-                    <div>
-                      <p className="text-muted">Stock</p>
-                      <p className="mt-1 font-mono text-ink">{row.availableStock}</p>
-                    </div>
-                    <div>
-                      <p className="text-muted">Variants</p>
-                      <p className="mt-1 text-ink">
-                        {row.variants.length === 0 ? 'Single' : row.variants.length}
+                    {row.isArchived && (
+                      <p className="border-t border-border pt-3 text-sm font-semibold text-muted">
+                        Archived
                       </p>
-                    </div>
-                  </div>
-                  {row.isArchived && (
-                    <p className="border-t border-border pt-3 text-sm font-semibold text-muted">
-                      Archived
-                    </p>
-                  )}
-                </RecordCard>
-              ))}
+                    )}
+                  </RecordCard>
+                );
+              })}
             </div>
           </Card>
         )}
@@ -812,7 +820,9 @@ export default function ProductsPage() {
               <div className="grid gap-3">
                 <p className="font-semibold text-ink">
                   {duplicate.archived
-                    ? 'That SKU belongs to an archived product'
+                    ? duplicate.existingVariantId !== null
+                      ? 'That SKU belongs to an archived variant'
+                      : 'That SKU belongs to an archived product'
                     : 'That SKU is already in use'}
                 </p>
                 <p>{duplicate.message}</p>
@@ -824,7 +834,9 @@ export default function ProductsPage() {
                 </Link>
                 {duplicate.archived && (
                   <p className="text-sm">
-                    Restore that product before reusing its SKU, or choose a different SKU.
+                    {duplicate.existingVariantId !== null
+                      ? 'Restore that variant or choose a different SKU.'
+                      : 'Restore that product before reusing its SKU, or choose a different SKU.'}
                   </p>
                 )}
               </div>

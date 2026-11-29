@@ -1,4 +1,9 @@
-import type { ProductCreateRequest, ProductDto, ProductUpdateRequest } from '@f-commerce/contracts';
+import type {
+  ProductCreateRequest,
+  ProductDto,
+  ProductUpdateRequest,
+  VariantDto,
+} from '@f-commerce/contracts';
 
 /** Shared limits mirrored from the contracts so the browser can fail fast. */
 export const MAX_PRODUCT_IMAGES = 5;
@@ -31,6 +36,12 @@ export interface VariantDraft {
   imageUrl?: string | null;
   /** A file picked in the create form, uploaded after the product exists. */
   imageFile?: File | null;
+  /** Non-null when this variant is archived or returning from set aside. */
+  archivedAt?: string | null;
+  /** True when past order lines reference this variant. */
+  hasOrders?: boolean;
+  /** True when matched from product.setAsideVariants during an edit (read only until save). */
+  returningFromSetAside?: boolean;
 }
 
 export interface OptionDraftResult {
@@ -168,24 +179,93 @@ export function combinationKey(combination: Record<string, string>): string {
   );
 }
 
+function draftFromVariantDto(
+  variant: VariantDto,
+  combination: Record<string, string>,
+  returningFromSetAside: boolean,
+): VariantDraft {
+  return {
+    combination,
+    sku: variant.sku ?? '',
+    price: variant.price === null ? '' : String(variant.price),
+    cost: variant.cost === null ? '' : String(variant.cost),
+    stockCount: String(variant.stockCount),
+    imageUrl: variant.imageUrl,
+    archivedAt: variant.archivedAt,
+    hasOrders: variant.hasOrders,
+    returningFromSetAside,
+  };
+}
+
 /**
  * Keep the values a seller already typed when the option matrix changes.
  * Existing rows are matched by a normalized combination, so reordering the
- * option rows or changing casing does not wipe the grid.
+ * option rows or changing casing does not wipe the grid. Set aside rows that
+ * reappear in the matrix are prefilled with their stored values read only
+ * until saved (AC-14).
  */
 export function reconcileVariants(
   combinations: Record<string, string>[],
   previous: VariantDraft[],
+  setAsideVariants: VariantDto[] = [],
+  storedMatrixVariants: VariantDto[] = [],
 ): VariantDraft[] {
   const existing = new Map(
     previous.map((variant) => [combinationKey(variant.combination), variant]),
   );
+  const setAsideByKey = new Map(
+    setAsideVariants.map((variant) => [combinationKey(variant.combination), variant]),
+  );
+  const storedMatrixByKey = new Map(
+    storedMatrixVariants.map((variant) => [combinationKey(variant.combination), variant]),
+  );
 
   return combinations.map((combination) => {
-    const match = existing.get(combinationKey(combination));
-    if (match) return { ...match, combination };
+    const key = combinationKey(combination);
+    const setAsideMatch = setAsideByKey.get(key);
+    if (setAsideMatch) {
+      return draftFromVariantDto(setAsideMatch, combination, true);
+    }
+    const match = existing.get(key);
+    if (match) return { ...match, combination, returningFromSetAside: false };
+    const storedMatrixMatch = storedMatrixByKey.get(key);
+    if (storedMatrixMatch) {
+      return draftFromVariantDto(storedMatrixMatch, combination, false);
+    }
     return emptyVariant(combination);
   });
+}
+
+/**
+ * Build the AC-14 inline warning when edited options drop stored matrix rows:
+ * - "2 variants with past orders will be set aside, 3 will be deleted"
+ * - omits zero-count parts and uses singular for 1
+ */
+export function computeDroppedVariantsWarning(
+  combinations: Record<string, string>[],
+  storedMatrixVariants: VariantDto[],
+): string | null {
+  if (storedMatrixVariants.length === 0) return null;
+  const nextKeys = new Set(combinations.map(combinationKey));
+  let setAsideCount = 0;
+  let deleteCount = 0;
+
+  for (const variant of storedMatrixVariants) {
+    if (!nextKeys.has(combinationKey(variant.combination))) {
+      if (variant.hasOrders) setAsideCount += 1;
+      else deleteCount += 1;
+    }
+  }
+
+  if (setAsideCount === 0 && deleteCount === 0) return null;
+  if (setAsideCount > 0 && deleteCount > 0) {
+    const setAsidePart = `${setAsideCount} ${setAsideCount === 1 ? 'variant' : 'variants'} with past orders will be set aside`;
+    return `${setAsidePart}, ${deleteCount} will be deleted`;
+  }
+  if (setAsideCount > 0) {
+    return `${setAsideCount} ${setAsideCount === 1 ? 'variant' : 'variants'} with past orders will be set aside`;
+  }
+  return `${deleteCount} ${deleteCount === 1 ? 'variant' : 'variants'} will be deleted`;
 }
 
 function numberOrUndefined(value: string): number | undefined {
@@ -199,11 +279,21 @@ function requiredNumber(value: string): number {
   return trimmed === '' ? Number.NaN : Number(trimmed);
 }
 
-function variantRequestRows(rows: OptionDraft[], variants: VariantDraft[]) {
+function variantRequestRows(
+  rows: OptionDraft[],
+  variants: VariantDraft[],
+  setAsideVariants: VariantDto[] = [],
+  storedMatrixVariants: VariantDto[] = [],
+) {
   const matrix = buildCombinations(rows);
   if (matrix.error !== null || matrix.combinations.length === 0) return [];
 
-  return reconcileVariants(matrix.combinations, variants).map((variant) => ({
+  return reconcileVariants(
+    matrix.combinations,
+    variants,
+    setAsideVariants,
+    storedMatrixVariants,
+  ).map((variant) => ({
     combination: variant.combination,
     sku: variant.sku.trim() === '' ? undefined : variant.sku,
     price: numberOrUndefined(variant.price),
@@ -243,6 +333,8 @@ export function toUpdateInput(
   optionRows: OptionDraft[],
   variants: VariantDraft[],
   version: number,
+  setAsideVariants: VariantDto[] = [],
+  storedMatrixVariants: VariantDto[] = [],
 ): ProductUpdateRequest {
   const parsedOptions = parseOptionRows(optionRows).options;
   const isVariant = parsedOptions.length > 0;
@@ -258,7 +350,9 @@ export function toUpdateInput(
     stockCount: isVariant ? undefined : (numberOrUndefined(form.stockCount) ?? 0),
     lowStockThreshold: numberOrUndefined(form.lowStockThreshold),
     options: parsedOptions,
-    variants: isVariant ? variantRequestRows(optionRows, variants) : [],
+    variants: isVariant
+      ? variantRequestRows(optionRows, variants, setAsideVariants, storedMatrixVariants)
+      : [],
   };
 }
 
@@ -290,6 +384,9 @@ export function formFromProduct(product: ProductDto): {
       cost: variant.cost === null ? '' : String(variant.cost),
       stockCount: String(variant.stockCount),
       imageUrl: variant.imageUrl,
+      archivedAt: variant.archivedAt,
+      hasOrders: variant.hasOrders,
+      returningFromSetAside: false,
     })),
   };
 }
