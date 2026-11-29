@@ -21,7 +21,7 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 | 7   | Customers                         | Slice 1    | done    |
 | 8   | Products & categories             | Slice 2    | done    |
 | 9   | Orders (CRUD + status workflow)   | Slice 2    | done    |
-| 10  | Payments                          | Slice 2    | planned |
+| 10  | Payments                          | Slice 2    | done    |
 | 11  | Inventory management              | Slice 4    | planned |
 | 12  | Delivery & shipping               | Slice 4    | planned |
 | 13  | Expenses & profit calculation     | Slice 4    | planned |
@@ -218,12 +218,24 @@ Order creation from customer/product selection, status states, order history, so
 - [x] Review it (fresh model): `/check review orders` — See [2026-10-24-feat-orders.md](../reviews/2026-10-24-feat-orders.md)
 - [x] Document it: `/document orders` — See [2026-10-25-feat-orders.md](../PRs/2026-10-25-feat-orders.md)
 
-### 10. Payments · needs a decision
+### 10. Payments · done
 
 Payment methods (cash, cash on delivery, bKash, Nagad, bank transfer, debit or credit card, PayPal, and other; bKash and Nagad are Bangladesh only), partial and full payments, due tracking, payment records. Order creation also captures the first payment and its method, so the money taken at the sale is recorded against the order it pays for.
 **Done when:** user can capture a first payment and its method while creating an order, add later payments against the same order, and see the correct paid and due amounts.
 
-- [ ] Design it (spec): `/architect payments`
+- [x] Design it (spec): `/architect payments`
+      Spec [0010](../specs/0010-payments/index.md)
+- [x] Build it: `/develop payments` (branch `feat/payments`, [spec](../specs/0010-payments/index.md), [verify](../specs/0010-payments/verify.md))
+  - [x] Thin payment thread: contracts, three step migration, domain balance, record payment API, and order detail Payments section (AC-3, AC-4, AC-7, AC-11, AC-12, AC-13, AC-14, AC-15, AC-22)
+  - [x] First payment at order create: initial payment contract, validation before duplicate check, and Payment received form section (AC-1, AC-2, AC-18)
+  - [x] Refunds, voids, live role, and closing: live role on business profile, owner only refund and void endpoints and dialogs, locked edit and status transactions (AC-5, AC-6, AC-8, AC-9, AC-16, AC-19)
+  - [x] Order list payment filter and business wide ledger: derived payment status SQL filter, `/orders` badge and filter, `GET /api/payments`, `/payments` screen, and nav link (AC-10, AC-17, AC-20, AC-21)
+  - [x] Harden and test: concurrency, idempotency, role and tenant matrix, migration backfill, accessibility, and full test matrix (AC-1 to AC-22)
+        Code in `packages/contracts/src/payment.ts`, `backend/src/domain/order-payments.ts`, `backend/src/application/services/payment.service.ts`, `backend/src/presentation/controllers/payment.controller.ts`, `frontend/src/components/payments/`, `frontend/src/app/payments/page.tsx`
+- [x] Verify it: `/check verify payments` · all 22 acceptance criteria and 48 checks verified at runtime on 2026-11-27 against the live frontend proxy, Express API, and PostgreSQL (fresh and seeded migrations with corrupt timezone fallback, live schema checks, 151 contract, 629 backend, and 34 frontend test files, lint, typecheck, format, production build, 20 API checks, and 21 desktop and mobile browser flows). See [verify.md](../specs/0010-payments/verify.md).
+- [x] Test it: `/test payments` · 154 contract, 635 backend, and 416 frontend Vitest tests pass; 6 payments E2E runs pass on desktop and mobile; lint, typecheck, and format checks clean.
+- [x] Review it (fresh model): `/check review payments` · earlier pass on MiniMax M2.7 over Gemini 4 Neon ([2026-11-28](../reviews/2026-11-28-feat-payments.md)); pass on Claude Sonnet 4.6 over Gemini 4 Neon on 2026-11-28 requested changes, 1 major (`::int` overflow in ledger summary), 4 minors, 4 nits, see [2026-11-28 b](../reviews/2026-11-28-feat-payments-b.md); latest pass on GLM-5.3-Flash over Gemini 4 Neon on 2026-11-29 approved with nits, 2 minors and 3 nits, see [2026-11-29 c](../reviews/2026-11-29-feat-payments-c.md).
+- [x] Document it: `/document payments` · PR description drafted on 2026-11-29.
 
 ### 21. Product variant archiving · needs a decision
 
@@ -340,6 +352,7 @@ Heads up: the backend scaffold smoke test currently times out while waiting for 
 Out of scope for the current build pass, kept so the plan stays honest.
 
 - **Subscription billing**: integrate Stripe/checkout once MVP proves fit
+- **Online payment collection (from spec 0010)**: online payment links through bKash, SSLCommerz, or Stripe for buyers to pay orders directly, deferred until the manual ledger proves fit; when added, it should write ledger entries through the same domain rules
 - **Courier API integrations**: live tracking once core workflow is stable
 - **Social channel APIs**: Facebook/WhatsApp order import via future integrations
 - **Advanced analytics**: AI insights after basic reporting works

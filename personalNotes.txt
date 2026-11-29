@@ -1,1 +1,5 @@
-next task: Fix the undefined ESLint rules in the frontend config
+You can merge as is, since there are no blockers and no majors. I would still fix one finding first.
+1. Fix the idempotency key lifetime before merge. It is labeled minor, but it is the only finding that can record money twice. Keep the key when a request times out, reuse it when the same dialog reopens, and clear it only after a confirmed response or a non timeout error. Add the timeout then reopen regression test the review says is missing. This is a contained change in frontend/src/components/payments/order-payments-section.tsx.
+2. Then settle the ledger query contract. Either make GET /api/payments validate with PaymentLedgerQuerySchema and have the service use its parsed output, or shrink the export so it matches the rules the API actually enforces. The first option is better if spec 0010 expects the contract to describe those rules. Add a test that runs a real query through the schema, not just the schema against itself.
+3. The controller helper nit can wait. Move sendOrderError and queryString into a shared presentation helper when you next touch that area.
+After the fixes, rerun the payments tests, lint, typecheck, and format check. A second full review is optional for changes this small.

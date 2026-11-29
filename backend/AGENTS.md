@@ -20,6 +20,8 @@ The backend is the Express API workspace. It currently exposes the health endpoi
 | `src/domain/business-audit.ts`                           | Profile diff and onboarding audit entry builders                                   |
 | `src/worker.ts`                                          | Invitation email worker process (BullMQ consumer, Resend delivery, shutdown)       |
 | `src/domain/timezone.ts`                                 | Server day rule: `DEFAULT_TIME_ZONE`, `isValidTimeZone`, `todayInTimeZone`         |
+| `src/domain/order-payments.ts`                           | Pure order balance, derived payment status, and write/void guard rules             |
+| `src/application/services/payment.service.ts`            | Payment, refund, void, idempotency, and ledger list orchestration                  |
 | `package.json`                                           | Backend scripts and dependencies                                                   |
 
 ## Commands
@@ -67,5 +69,7 @@ Migrations live in `backend/drizzle/migrations/`. `db:generate` derives them fro
 - Every authenticated business request re-checks the membership row in the database. Only `ACTIVE` memberships pass, and access tokens plus the refresh rebuild include `ACTIVE` memberships only, so a removed or demoted member loses access on the next request.
 - Email identity is case insensitive. Normalize through `normaliseEmail` in `src/domain/email.ts`; the database enforces `users_email_lower_unq` on `lower(email)`.
 - Invitation tokens are 32 random bytes, stored only as a SHA 256 hash, single use, and valid for seven days. Never log a token. The create and resend responses are the only place a raw token appears, and the invite routes send `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and `X-Robots-Tag: noindex`.
+- Order payments are an append only ledger (`PAYMENT` and `REFUND` entries, corrected only by single use voids). Every balance changing write (record payment, refund, void, order edit, status change) locks the order row with `SELECT ... FOR UPDATE` first and rewrites cached `paid_amount` and `due_amount` inside the same transaction; payment writes bump `updatedAt` without bumping `orders.version`, and `paymentStatus` plus `refundOwed` are derived on read (mirrored by SQL `CASE` in `DrizzleOrderRepository`).
+- `GET /api/business/me` returns the live database verified membership `role` (`OWNER` or `STAFF`) so the UI gates owner only actions from server state rather than JWT claims; owner only routes apply `requireBusinessRole` per route instead of stacking it on a parent router.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite._

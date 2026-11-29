@@ -137,7 +137,7 @@ test.describe('orders', () => {
     await page.getByLabel('Source').selectOption('FACEBOOK');
     await page.getByLabel('Delivery fee').fill('50');
     await page.getByLabel('Discount').fill('10');
-    await page.getByLabel('Notes').fill('Leave at the front desk.');
+    await page.getByLabel('Notes', { exact: true }).fill('Leave at the front desk.');
 
     // Live totals: 1,200 subtotal + 50 delivery - 10 discount (AC-4, AC-15).
     const summary = page.getByRole('heading', { name: 'Order total' }).locator('..');
@@ -174,7 +174,7 @@ test.describe('orders', () => {
     // Edit in place while the order is still editable (AC-9, AC-16).
     await page.getByRole('button', { name: 'Edit order' }).click();
     await expect(page.getByRole('heading', { name: 'Edit ORD-0001' })).toBeVisible();
-    await page.getByLabel('Notes').fill('Updated in E2E.');
+    await page.getByLabel('Notes', { exact: true }).fill('Updated in E2E.');
     await page.getByRole('button', { name: 'Save changes' }).click();
 
     await expect(page.getByText('Order updated.')).toBeVisible();
