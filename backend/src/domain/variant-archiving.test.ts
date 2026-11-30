@@ -6,6 +6,7 @@ import {
   assertVariantNotAlreadyArchived,
   buildSetAsideRestoreHint,
   countActiveVariants,
+  formatVariantLabel,
   isActiveVariant,
   isSetAsideVariant,
   variantLifecycleState,
@@ -90,5 +91,53 @@ describe('variant archiving domain rules', () => {
         { name: 'Fit', values: ['Slim'] },
       ]),
     ).toBe("This variant was set aside before Material was added, so it can't come back");
+  });
+
+  // covers spec 0011 AC-1, AC-2, AC-3, AC-6: guard boundaries and exact set-aside error messages
+  it('enforces lifecycle guard boundaries and attaches the AC-13 hint to VariantNotInMatrixError', () => {
+    expect(isSetAsideVariant({ archivedAt: null, position: null })).toBe(false);
+    expect(() => assertNotLastActiveVariant(0)).toThrow(LastActiveVariantError);
+
+    expect(() => assertMatrixHasActiveVariant(1, 0)).toThrow(
+      'A variant product must keep at least one active variant. Archive the product instead',
+    );
+    expect(() => assertMatrixHasActiveVariant(0, 1)).not.toThrow();
+
+    expect(() =>
+      assertVariantCanBeRestored(
+        { archivedAt, position: null, combination: { Color: 'Red', Size: 'XL' } },
+        [
+          { name: 'Color', values: ['Blue'] },
+          { name: 'Size', values: ['XL'] },
+        ],
+      ),
+    ).toThrow('Add Red back to Color first');
+  });
+
+  // covers spec 0011 AC-9, AC-13: formatVariantLabel follows option order and falls back cleanly
+  it('formats variant labels in option order and falls back to stored values when options changed', () => {
+    expect(
+      formatVariantLabel([{ name: 'Size' }, { name: 'Color' }], { Color: 'Red', Size: 'XL' }),
+    ).toBe('XL / Red');
+
+    expect(formatVariantLabel([], { Color: 'Red', Size: 'XL' })).toBe('Red / XL');
+    expect(formatVariantLabel([{ name: 'Material' }], { Color: 'Red', Size: 'XL' })).toBe(
+      'Red / XL',
+    );
+    expect(formatVariantLabel([{ name: 'Color' }], { Color: '', Size: 'XL' })).toBe('XL');
+    expect(formatVariantLabel([], {})).toBeNull();
+    expect(formatVariantLabel([], { Color: '' })).toBeNull();
+  });
+
+  // covers spec 0011 AC-13: case-insensitive option matching does not misclassify as gained option
+  it('handles case-insensitive option matching and empty fallback in buildSetAsideRestoreHint', () => {
+    expect(buildSetAsideRestoreHint({ color: 'Red' }, [{ name: 'COLOR', values: ['Blue'] }])).toBe(
+      'Add Red back to COLOR first',
+    );
+
+    expect(buildSetAsideRestoreHint({}, [])).toBe('Add the missing option values back first');
+    expect(buildSetAsideRestoreHint({ Color: 'Red' }, [{ name: 'Color', values: ['Red'] }])).toBe(
+      'Add the missing option values back first',
+    );
   });
 });

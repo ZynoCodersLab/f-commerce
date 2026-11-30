@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   deriveProductStockStatus,
   deriveStockStatus,
+  deriveVariantProductStatus,
   deriveVariantStatuses,
   sumVariantStock,
 } from './stock-status.js';
@@ -68,5 +69,38 @@ describe('variant helpers', () => {
     expect(deriveProductStockStatus(8, 5, [{ stockCount: 0, archivedAt }])).toBe(
       StockStatus.IN_STOCK,
     );
+  });
+
+  // covers spec 0011 AC-4: boundary cases for active-only stock aggregation and fallback
+  it('handles all-archived inputs, non-variant fallback thresholds, mixed statuses, and clamping', () => {
+    const archivedAt = new Date('2026-11-30T00:00:00.000Z');
+
+    expect(deriveVariantProductStatus([], 5)).toBe(StockStatus.OUT_OF_STOCK);
+    expect(deriveVariantProductStatus([{ stockCount: 15, archivedAt }], 5)).toBe(
+      StockStatus.OUT_OF_STOCK,
+    );
+
+    // Non-variant fallback with set-aside/archived rows only
+    expect(deriveProductStockStatus(0, 5, [{ stockCount: 10, archivedAt }])).toBe(
+      StockStatus.OUT_OF_STOCK,
+    );
+    expect(deriveProductStockStatus(3, 5, [{ stockCount: 10, archivedAt }])).toBe(
+      StockStatus.LOW_STOCK,
+    );
+
+    // Mixed archived in-stock + active low-stock -> LOW_STOCK
+    expect(
+      deriveProductStockStatus(0, 5, [
+        { stockCount: 50, archivedAt },
+        { stockCount: 3, archivedAt: null },
+      ]),
+    ).toBe(StockStatus.LOW_STOCK);
+
+    // Zero threshold and negative clamping
+    expect(deriveStockStatus(1, 0)).toBe(StockStatus.IN_STOCK);
+    expect(deriveStockStatus(0, 0)).toBe(StockStatus.OUT_OF_STOCK);
+    expect(
+      sumVariantStock([{ stockCount: -4 }, { stockCount: 7 }, { stockCount: 10, archivedAt }]),
+    ).toBe(7);
   });
 });

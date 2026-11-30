@@ -694,6 +694,133 @@ describe('NewOrderPage', () => {
 
     expect(await screen.findByText('S was archived. Pick another variant.')).toBeVisible();
     await waitFor(() => expect(catalogReloaded).toBe(true));
-    expect(await screen.findByText('S (archived)')).toBeInTheDocument();
+    const archivedOption = (await screen.findByText('S (archived)')) as HTMLOptionElement;
+    expect(archivedOption).toBeDisabled();
+    expect(
+      screen
+        .getAllByRole('alert')
+        .some((el) => el.textContent?.includes('S was archived. Pick another variant.')),
+    ).toBe(true);
+  });
+
+  // covers spec 0011 AC-9, AC-15, AC-19: switching to another active variant after 409 VARIANT_ARCHIVED clears the conflict and submits cleanly
+  it('marks only the conflicting line on 409 VARIANT_ARCHIVED and allows switching to an active variant to submit', async () => {
+    const user = userEvent.setup();
+    const ACTIVE_VAR_ID = '33333333-3333-4333-8333-333333333331';
+    const SECOND_ACTIVE_ID = '33333333-3333-4333-8333-333333333333';
+    const SIMPLE_PRODUCT_ID = '22222222-2222-4222-8222-222222222299';
+    const variantProduct: ProductDto = {
+      ...product,
+      name: 'Polo Tee',
+      options: [{ name: 'Size', values: ['S', 'M'] }],
+      variants: [
+        {
+          id: ACTIVE_VAR_ID,
+          combination: { Size: 'S' },
+          sku: 'POLO-S',
+          price: 1200,
+          cost: 600,
+          stockCount: 8,
+          imageUrl: null,
+          stockStatus: 'inStock',
+          archivedAt: null,
+          hasOrders: false,
+        },
+        {
+          id: SECOND_ACTIVE_ID,
+          combination: { Size: 'M' },
+          sku: 'POLO-M',
+          price: 1350,
+          cost: 600,
+          stockCount: 6,
+          imageUrl: null,
+          stockStatus: 'inStock',
+          archivedAt: null,
+          hasOrders: false,
+        },
+      ],
+      setAsideVariants: [],
+    };
+    const simpleProduct: ProductDto = {
+      ...product,
+      id: SIMPLE_PRODUCT_ID,
+      name: 'Canvas Bag',
+      sku: 'BAG-1',
+      options: [],
+      variants: [],
+      setAsideVariants: [],
+    };
+    let postCount = 0;
+    let submittedVariantId: string | undefined;
+
+    installedFetch((url, init) => {
+      if (url === '/api/business/me') {
+        return jsonResponse(200, { success: true, data: { currency: 'BDT' } });
+      }
+      if (url.startsWith('/api/customers?')) {
+        return jsonResponse(200, { success: true, data: { items: [customer], nextCursor: null } });
+      }
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, {
+          success: true,
+          data: { items: [variantProduct, simpleProduct], nextCursor: null },
+        });
+      }
+      if (url === `/api/products/${variantProduct.id}`) {
+        return jsonResponse(200, {
+          success: true,
+          data: {
+            ...variantProduct,
+            variants: variantProduct.variants.map((v) =>
+              v.id === ACTIVE_VAR_ID ? { ...v, archivedAt: '2026-10-21T10:00:00.000Z' } : v,
+            ),
+          },
+        });
+      }
+      if (url === '/api/orders' && init?.method === 'POST') {
+        postCount += 1;
+        if (postCount === 1) {
+          return jsonResponse(409, {
+            error: 'VARIANT_ARCHIVED',
+            message: 'S was archived.',
+            productId: variantProduct.id,
+            variantId: ACTIVE_VAR_ID,
+            variantLabel: 'S',
+          });
+        }
+        const body = JSON.parse(String(init.body)) as { items: { variantId?: string }[] };
+        submittedVariantId = body.items[0].variantId;
+        return jsonResponse(201, { success: true, data: { id: 'order-created-1' } });
+      }
+      return undefined;
+    });
+
+    renderPage();
+    await screen.findByRole('heading', { name: 'Create order' });
+    await user.type(screen.getByRole('searchbox', { name: /find the customer/i }), 'Nusrat');
+    await user.click(await screen.findByRole('button', { name: /Nusrat Jahan/ }));
+
+    await user.type(screen.getByRole('searchbox', { name: /add a product/i }), 'a');
+    const addButtons = await screen.findAllByRole('button', { name: 'Add' });
+    await user.click(addButtons[0]); // Polo Tee (defaults to S)
+    await user.click(addButtons[1]); // Canvas Bag (non-variant)
+
+    await user.click(screen.getByRole('button', { name: 'Create order' }));
+    expect(await screen.findByText('S was archived. Pick another variant.')).toBeVisible();
+    // Only one line alert renders (not on Canvas Bag)
+    expect(
+      screen.getAllByText('S was archived. Pick another variant or remove this line.'),
+    ).toHaveLength(1);
+
+    // Switch Polo Tee to active M -> clears archived conflict and submits cleanly
+    const variantSelect = screen.getByLabelText('Variant');
+    await user.selectOptions(variantSelect, SECOND_ACTIVE_ID);
+    expect(
+      screen.queryByText('S was archived. Pick another variant or remove this line.'),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Create order' }));
+    await waitFor(() => expect(postCount).toBe(2));
+    expect(submittedVariantId).toBe(SECOND_ACTIVE_ID);
   });
 });

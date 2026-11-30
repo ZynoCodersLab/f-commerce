@@ -653,6 +653,13 @@ describe('ProductsPage', () => {
     renderPage();
     expect(await screen.findAllByText('1 variant · 1 archived')).not.toHaveLength(0);
     expect(screen.queryByText('Single')).not.toBeInTheDocument();
+    const mugRow = screen
+      .getAllByText('Plain Mug')
+      .map((el) => el.closest('tr'))
+      .find((row): row is HTMLTableRowElement => row !== null);
+    expect(mugRow).toBeDefined();
+    expect(within(mugRow!).getByText('—')).toBeVisible();
+    expect(within(mugRow!).queryByText(/variant/i)).not.toBeInTheDocument();
   });
 
   // covers spec 0011 AC-7: archived variant SKU clash says "belongs to an archived variant"
@@ -696,5 +703,69 @@ describe('ProductsPage', () => {
     expect(
       within(dialog).getByText('Restore that variant or choose a different SKU.'),
     ).toBeVisible();
+  });
+
+  // covers spec 0011 AC-7: archived product SKU vs live SKU keep distinct duplicate messages
+  it('keeps distinct duplicate SKU messages for an archived product and a live product', async () => {
+    const user = userEvent.setup();
+    let attempt = 0;
+    installedFetch((url, init) => {
+      if (url === '/api/products' && init?.method === 'POST') {
+        attempt += 1;
+        return jsonResponse(
+          409,
+          attempt === 1
+            ? {
+                error: 'DUPLICATE_SKU',
+                message: 'That SKU belongs to an archived product record.',
+                existingProductId: 'product-archived',
+                existingVariantId: null,
+                archived: true,
+              }
+            : {
+                error: 'DUPLICATE_SKU',
+                message: 'That SKU is already taken.',
+                existingProductId: 'product-live',
+                existingVariantId: null,
+                archived: false,
+              },
+        );
+      }
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, { success: true, data: { items: [], nextCursor: null } });
+      }
+      if (url === '/api/categories') {
+        return jsonResponse(200, { success: true, data: [category] });
+      }
+      if (url === '/api/business/me') {
+        return jsonResponse(200, { success: true, data: { currency: 'BDT' } });
+      }
+      return undefined;
+    });
+
+    renderPage();
+    await screen.findByText('No products yet');
+    await user.click(screen.getAllByRole('button', { name: /add product/i })[0]);
+    const dialog = await screen.findByRole('dialog', { name: 'Add product' });
+
+    await user.type(within(dialog).getByLabelText('Product name'), 'Scarf');
+    await user.type(within(dialog).getByLabelText('Price'), '400');
+    await user.type(within(dialog).getByLabelText('SKU'), 'OLD-PROD');
+    await user.click(within(dialog).getByRole('button', { name: 'Save product' }));
+
+    expect(
+      await within(dialog).findByText('That SKU belongs to an archived product'),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByText(
+        'Restore that product before reusing its SKU, or choose a different SKU.',
+      ),
+    ).toBeVisible();
+
+    await user.clear(within(dialog).getByLabelText('SKU'));
+    await user.type(within(dialog).getByLabelText('SKU'), 'LIVE-PROD');
+    await user.click(within(dialog).getByRole('button', { name: 'Save product' }));
+
+    expect(await within(dialog).findByText('That SKU is already in use')).toBeVisible();
   });
 });

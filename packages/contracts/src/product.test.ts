@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   CategoryCreateSchema,
+  DuplicateSkuErrorSchema,
   imageUrlSchema,
+  LastActiveVariantErrorSchema,
+  ProductAuditAction,
   ProductCreateSchema,
   ProductErrorCode,
   ProductListQuerySchema,
   ProductSchema,
   ProductUpdateSchema,
   ProductVersionSchema,
+  VariantDtoSchema,
+  VariantNotArchivedErrorSchema,
+  VariantNotInMatrixErrorSchema,
   VariantStateRequestSchema,
 } from './index.js';
 
@@ -248,5 +254,105 @@ describe('product contracts', () => {
         setAsideVariants: [{ ...variant, archivedAt: 'not-a-date' }],
       }).success,
     ).toBe(false);
+  });
+
+  // covers spec 0011 AC-2, AC-3: VariantStateRequestSchema rejects non-positive and non-integer versions
+  it.each<[string, unknown]>([
+    ['negative version', { version: -1 }],
+    ['fractional version', { version: 1.5 }],
+    ['string version', { version: '1' }],
+    ['null version', { version: null }],
+  ])('rejects %s in VariantStateRequestSchema', (_label, payload) => {
+    expect(VariantStateRequestSchema.safeParse(payload).success).toBe(false);
+  });
+
+  // covers spec 0011 AC-5, AC-8: required variant archive fields and stripping archivedAt on PATCH input
+  it('requires archivedAt, hasOrders, and setAsideVariants on DTOs and strips archivedAt on PATCH input', () => {
+    const validVariant = {
+      id: 'var-1',
+      combination: { Color: 'Red' },
+      sku: 'RED-1',
+      price: null,
+      cost: null,
+      stockCount: 2,
+      imageUrl: null,
+      stockStatus: 'lowStock',
+      archivedAt: null,
+      hasOrders: false,
+    };
+    expect(VariantDtoSchema.safeParse(validVariant).success).toBe(true);
+    expect(VariantDtoSchema.safeParse({ ...validVariant, hasOrders: undefined }).success).toBe(
+      false,
+    );
+    expect(VariantDtoSchema.safeParse({ ...validVariant, hasOrders: 'true' }).success).toBe(false);
+    expect(VariantDtoSchema.safeParse({ ...validVariant, archivedAt: undefined }).success).toBe(
+      false,
+    );
+
+    const parsedPatch = ProductUpdateSchema.parse({
+      version: 2,
+      options: [{ name: 'Color', values: ['Red'] }],
+      variants: [
+        {
+          combination: { Color: 'Red' },
+          stockCount: 3,
+          archivedAt: '2026-11-30T00:00:00.000Z',
+        },
+      ],
+    });
+    expect(parsedPatch.variants?.[0]).not.toHaveProperty('archivedAt');
+  });
+
+  // covers spec 0011 AC-2, AC-3, AC-6, AC-7, AC-16: variant error schemas and audit actions
+  it('validates variant archiving error payloads and exposes audit action literals', () => {
+    expect(ProductAuditAction.VARIANT_ARCHIVED).toBe('VARIANT_ARCHIVED');
+    expect(ProductAuditAction.VARIANT_RESTORED).toBe('VARIANT_RESTORED');
+    expect(ProductAuditAction.VARIANT_SET_ASIDE).toBe('VARIANT_SET_ASIDE');
+
+    expect(
+      DuplicateSkuErrorSchema.safeParse({
+        error: ProductErrorCode.DUPLICATE_SKU,
+        message: 'SKU already exists',
+        existingProductId: 'prod-1',
+        existingVariantId: 'var-1',
+        archived: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      DuplicateSkuErrorSchema.safeParse({
+        error: ProductErrorCode.DUPLICATE_SKU,
+        message: 'SKU already exists',
+        existingProductId: 'prod-1',
+        existingVariantId: null,
+        archived: false,
+      }).success,
+    ).toBe(true);
+    expect(
+      DuplicateSkuErrorSchema.safeParse({
+        error: ProductErrorCode.DUPLICATE_SKU,
+        message: 'SKU already exists',
+        existingProductId: 'prod-1',
+        archived: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      VariantNotArchivedErrorSchema.safeParse({
+        error: ProductErrorCode.VARIANT_NOT_ARCHIVED,
+        message: 'Variant is not archived',
+      }).success,
+    ).toBe(true);
+    expect(
+      VariantNotInMatrixErrorSchema.safeParse({
+        error: ProductErrorCode.VARIANT_NOT_IN_MATRIX,
+        message: 'Add Red back to Color first',
+      }).success,
+    ).toBe(true);
+    expect(
+      LastActiveVariantErrorSchema.safeParse({
+        error: ProductErrorCode.LAST_ACTIVE_VARIANT,
+        message: 'Cannot archive the last active variant',
+      }).success,
+    ).toBe(true);
   });
 });

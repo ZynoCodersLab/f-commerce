@@ -250,9 +250,9 @@ Let a seller retire a variant without deleting it, so past order lines keep a li
   - [x] Set aside on product edit: matrix versus set aside save, effective SKU checks, batched `hasOrders`, Set aside section, edit warning, and shared count labels (AC-5, AC-6, AC-7, AC-8, AC-11, AC-13, AC-14, AC-15, AC-16)
   - [x] Harden and test: concurrency loops, role and tenant matrix, audit rollback, migration checks, accessibility, and desktop and mobile browser flows (AC-1 to AC-19)
         Code in `packages/contracts/src/product.ts`, `packages/contracts/src/order.ts`, `backend/drizzle/migrations/0012_variant_archiving.sql`, `backend/src/domain/variant-archiving.ts`, `backend/src/application/services/product.service.ts`, `backend/src/infrastructure/database/drizzle/repositories/product.repository.ts`, `backend/src/infrastructure/database/drizzle/repositories/order.repository.ts`, `frontend/src/app/products/[id]/page.tsx`, `frontend/src/components/catalog/product-form.tsx`, `frontend/src/components/orders/order-form.tsx`
-- [ ] Verify it: `/check verify product variant archiving`
-- [ ] Test it: `/test product variant archiving`
-- [ ] Review it (fresh model): `/check review product variant archiving`
+- [x] Verify it: `/check verify product variant archiving` · all 19 acceptance criteria and every specced surface verified at runtime on 2026-11-30 against the live Next.js proxy, Express API, PostgreSQL (migration `0012` columns, check constraint, and partial index live on `f-commerce` and `f-commerce-test`), and Cloudinary (155 contract, 434 frontend, and 14 PostgreSQL backend integration tests, lint, typecheck, format check, workspace build, 21 live API checks, 4 Playwright E2E runs, and all 14 live desktop and mobile browser scenarios in light and dark themes with zero console, page, or 5xx errors). See [verify.md](../specs/0011-product-variant-archiving/verify.md).
+- [x] Test it: `/test product variant archiving` · 163 contract, 671 backend, and 450 frontend Vitest tests pass; 6 variant archiving Playwright E2E runs pass on desktop and mobile; lint, typecheck, and format checks clean.
+- [x] Review it (fresh model): `/check review product variant archiving`
 - [ ] Document it: `/document product variant archiving`
 
 ## Slice 3: OAuth login

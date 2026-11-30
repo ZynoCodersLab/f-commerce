@@ -1444,6 +1444,370 @@ describe('product variant archiving routes against PostgreSQL (spec 0011)', () =
         .set(as(OWNER_TOKEN))
         .send({ version: staffArchive.body.data.version });
       expect(ownerRestore.status).toBe(200);
+
+      // STAFF is also allowed on restore (AC-18)
+      const ownerArchiveAgain = await request(app)
+        .post(`/api/products/${prod.id}/variants/${varS}/archive`)
+        .set(as(OWNER_TOKEN))
+        .send({ version: ownerRestore.body.data.version });
+      expect(ownerArchiveAgain.status).toBe(200);
+
+      const staffRestore = await request(app)
+        .post(`/api/products/${prod.id}/variants/${varS}/restore`)
+        .set(as(STAFF_TOKEN))
+        .send({ version: ownerArchiveAgain.body.data.version });
+      expect(staffRestore.status).toBe(200);
+
+      // Cross-tenant variant ID mixed with active business product ID -> 404 (AC-18)
+      const otherCatId = await createCategory('Other Shirts', OUTSIDER_TOKEN, OTHER_BIZ);
+      const otherProd = await createVariantProduct(
+        otherCatId,
+        {
+          sku: 'OTHER-PROD',
+          options: [{ name: 'Size', values: ['S', 'M'] }],
+          variants: [
+            { combination: { Size: 'S' }, sku: 'OTHER-S', stockCount: 5 },
+            { combination: { Size: 'M' }, sku: 'OTHER-M', stockCount: 5 },
+          ],
+        },
+        OUTSIDER_TOKEN,
+        OTHER_BIZ,
+      );
+      const otherVarS = otherProd.variants[0].id as string;
+      const archOtherVar = await request(app)
+        .post(`/api/products/${otherProd.id}/variants/${otherVarS}/archive`)
+        .set(as(OUTSIDER_TOKEN, OTHER_BIZ))
+        .send({ version: otherProd.version });
+      expect(archOtherVar.status).toBe(200);
+
+      const mixedArchive = await request(app)
+        .post(`/api/products/${prod.id}/variants/${otherVarS}/archive`)
+        .set(as(OWNER_TOKEN))
+        .send({ version: staffRestore.body.data.version });
+      expect(mixedArchive.status).toBe(404);
+
+      const mixedRestore = await request(app)
+        .post(`/api/products/${prod.id}/variants/${otherVarS}/restore`)
+        .set(as(OWNER_TOKEN))
+        .send({ version: staffRestore.body.data.version });
+      expect(mixedRestore.status).toBe(404);
+
+      // Cross-tenant archived variant on POST /api/orders returns 400 VALIDATION_ERROR (never leaks foreign label via 409)
+      const customerId = await seedCustomer();
+      const foreignVariantOrder = await request(app)
+        .post('/api/orders')
+        .set(as(OWNER_TOKEN))
+        .send({
+          customerId,
+          source: 'DIRECT',
+          items: [{ productId: otherProd.id, variantId: otherVarS, quantity: 1 }],
+        });
+      expect(foreignVariantOrder.status).toBe(400);
+      expect(foreignVariantOrder.body.error).toBe('VALIDATION_ERROR');
+    });
+
+    // covers spec 0011 AC-4, AC-5, AC-8, AC-12: setAsideVariants ordering (archived_at desc, id asc), non-variant stockStatus filter, ignored active archivedAt, and image index bounds
+    it('orders multiple set-aside variants by archived_at desc then id asc, ignores active archivedAt on PATCH, and enforces stock filter and image bounds', async () => {
+      const catId = await createCategory('Ordering Shirts');
+      const customerId = await seedCustomer();
+      const created = await createVariantProduct(catId, {
+        sku: 'ORD-MAIN',
+        lowStockThreshold: 5,
+        options: [{ name: 'Size', values: ['XS', 'S', 'M', 'L'] }],
+        variants: [
+          { combination: { Size: 'XS' }, sku: 'ORD-XS', stockCount: 4 },
+          { combination: { Size: 'S' }, sku: 'ORD-S', stockCount: 6 },
+          { combination: { Size: 'M' }, sku: 'ORD-M', stockCount: 8 },
+          { combination: { Size: 'L' }, sku: 'ORD-L', stockCount: 10 },
+        ],
+      });
+      const [varXs, varS, varM, varL] = created.variants;
+
+      // Order XS, S, and M so all three will be set aside when dropped
+      for (const variant of [varXs, varS, varM]) {
+        const orderRes = await createOrderForVariant(customerId, created.id, variant.id as string);
+        expect(orderRes.status).toBe(201);
+      }
+
+      // Direct active -> archive -> set aside for XS preserves its earlier archive timestamp (AC-5)
+      const archiveXs = await request(app)
+        .post(`/api/products/${created.id}/variants/${varXs.id}/archive`)
+        .set(as(OWNER_TOKEN))
+        .send({ version: created.version });
+      expect(archiveXs.status).toBe(200);
+      const xsArchivedAt = (archiveXs.body.data as ProductDto).variants[0].archivedAt as string;
+
+      // PATCH ignores incoming archivedAt on active row L (AC-5) while dropping XS, S, and M together
+      // S and M share the same PATCH now() timestamp (tie-broken by id ASC); XS keeps its earlier archivedAt (comes last)
+      const dropThree = await request(app)
+        .patch(`/api/products/${created.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: archiveXs.body.data.version,
+          options: [{ name: 'Size', values: ['L'] }],
+          variants: [
+            {
+              combination: { Size: 'L' },
+              sku: 'ORD-L',
+              stockCount: 10,
+              archivedAt: '2026-01-01T00:00:00.000Z',
+            },
+          ],
+        });
+      expect(dropThree.status).toBe(200);
+      const afterDrop = dropThree.body.data as ProductDto;
+      expect(afterDrop.variants).toHaveLength(1);
+      expect(afterDrop.variants[0].archivedAt).toBeNull();
+      expect(afterDrop.setAsideVariants).toHaveLength(3);
+
+      // Pin distinct timestamp on XS explicitly earlier than S/M so ordering is deterministic regardless of clock precision
+      const earlier = new Date('2026-01-10T00:00:00.000Z');
+      const tied = new Date('2026-06-15T12:00:00.000Z');
+      const db = getDb();
+      await db
+        .update(productVariants)
+        .set({ archivedAt: earlier })
+        .where(eq(productVariants.id, varXs.id as string));
+      await db
+        .update(productVariants)
+        .set({ archivedAt: tied })
+        .where(eq(productVariants.id, varS.id as string));
+      await db
+        .update(productVariants)
+        .set({ archivedAt: tied })
+        .where(eq(productVariants.id, varM.id as string));
+
+      const fetched = await request(app).get(`/api/products/${created.id}`).set(as(OWNER_TOKEN));
+      expect(fetched.status).toBe(200);
+      const fetchedProduct = fetched.body.data as ProductDto;
+      const expectedTiedOrder = [varS.id as string, varM.id as string].sort();
+      expect(fetchedProduct.setAsideVariants.map((v) => v.id)).toEqual([
+        ...expectedTiedOrder,
+        varXs.id,
+      ]);
+      // Confirm original PATCH preserved earlier archive timestamp before we rewrote timestamps above
+      expect(afterDrop.setAsideVariants.find((v) => v.id === varXs.id)?.archivedAt).toBe(
+        xsArchivedAt,
+      );
+
+      // Verify archivedAt, hasOrders, and setAsideVariants on list, archive, and restore responses (AC-8)
+      const listed = await request(app).get('/api/products').set(as(OWNER_TOKEN));
+      expect(listed.status).toBe(200);
+      const listedProd = (listed.body.data.items as ProductDto[]).find((p) => p.id === created.id);
+      expect(listedProd?.setAsideVariants).toHaveLength(3);
+      expect(listedProd?.setAsideVariants.every((v) => v.hasOrders && v.archivedAt !== null)).toBe(
+        true,
+      );
+
+      // Index-based variant image upload rejects index === variants.length even though 3 set-aside rows exist (AC-12)
+      const outOfBoundsImg = await request(app)
+        .post(`/api/products/${created.id}/variants/1/image`)
+        .set(as(OWNER_TOKEN))
+        .field('version', String(fetchedProduct.version))
+        .attach('image', PNG_BUFFER, { filename: 'dot.png', contentType: 'image/png' });
+      expect(outOfBoundsImg.status).toBe(400);
+      expect(outOfBoundsImg.body.error).toBe('VALIDATION_ERROR');
+
+      // Switch to non-variant with product stockCount = 0 while set-aside variants hold stock -> outOfStock filter matches (AC-4)
+      const toZeroSimple = await request(app)
+        .patch(`/api/products/${created.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: fetchedProduct.version,
+          options: [],
+          variants: [],
+          stockCount: 0,
+        });
+      expect(toZeroSimple.status).toBe(200);
+      expect(toZeroSimple.body.data.availableStock).toBe(0);
+      expect(toZeroSimple.body.data.stockStatus).toBe('outOfStock');
+
+      const outFilter = await request(app)
+        .get('/api/products?stockStatus=outOfStock')
+        .set(as(OWNER_TOKEN));
+      expect(outFilter.status).toBe(200);
+      expect((outFilter.body.data.items as ProductDto[]).some((p) => p.id === created.id)).toBe(
+        true,
+      );
+
+      const inFilter = await request(app)
+        .get('/api/products?stockStatus=inStock')
+        .set(as(OWNER_TOKEN));
+      expect(inFilter.status).toBe(200);
+      expect((inFilter.body.data.items as ProductDto[]).some((p) => p.id === created.id)).toBe(
+        false,
+      );
+
+      // Product archive and restore responses preserve setAsideVariants and variant fields (AC-8)
+      const archProd = await request(app)
+        .post(`/api/products/${created.id}/archive`)
+        .set(as(OWNER_TOKEN))
+        .send({ version: toZeroSimple.body.data.version });
+      expect(archProd.status).toBe(200);
+      expect(archProd.body.data.setAsideVariants).toHaveLength(3);
+
+      const restProd = await request(app)
+        .post(`/api/products/${created.id}/restore`)
+        .set(as(OWNER_TOKEN))
+        .send({ version: archProd.body.data.version });
+      expect(restProd.status).toBe(200);
+      expect(restProd.body.data.setAsideVariants).toHaveLength(3);
+      expect(varL.id).toBeTruthy();
+    });
+
+    // covers spec 0011 AC-9, AC-10: set-aside variants on orders and full create/edit check-order precedence
+    it('enforces AC-9 create and edit check-order precedence and handles set-aside variants on orders', async () => {
+      const catId = await createCategory('Precedence Shirts');
+      const customerId = await seedCustomer(BIZ, 'Precedence Buyer');
+      const archivedCustId = await seedCustomer(BIZ, 'Archived Buyer');
+      await getDb()
+        .update(customers)
+        .set({ archivedAt: new Date() })
+        .where(eq(customers.id, archivedCustId));
+
+      const prod = await createVariantProduct(catId, {
+        sku: 'PREC-MAIN',
+        options: [{ name: 'Size', values: ['S', 'M'] }],
+        variants: [
+          { combination: { Size: 'S' }, sku: 'PREC-S', price: 1000, stockCount: 10 },
+          { combination: { Size: 'M' }, sku: 'PREC-M', price: 1000, stockCount: 10 },
+        ],
+      });
+      const varS = prod.variants[0];
+      const varM = prod.variants[1];
+
+      // Create an archived second product for 400-before-409 check
+      const archivedProd = await createVariantProduct(catId, {
+        sku: 'PREC-ARCH-PROD',
+        options: [],
+        variants: [],
+      });
+      const archSecond = await request(app)
+        .post(`/api/products/${archivedProd.id}/archive`)
+        .set(as(OWNER_TOKEN))
+        .send({ version: archivedProd.version });
+      expect(archSecond.status).toBe(200);
+
+      // Order S, then drop S so S becomes set aside
+      const initialOrderRes = await createOrderForVariant(customerId, prod.id, varS.id as string);
+      expect(initialOrderRes.status).toBe(201);
+      let order = initialOrderRes.body.data;
+
+      const setAsideS = await request(app)
+        .patch(`/api/products/${prod.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: prod.version,
+          options: [{ name: 'Size', values: ['M'] }],
+          variants: [{ combination: { Size: 'M' }, sku: 'PREC-M', price: 1000, stockCount: 10 }],
+        });
+      expect(setAsideS.status).toBe(200);
+
+      // Create: 400 archived product beats 409 VARIANT_ARCHIVED (AC-9)
+      const create400Wins = await request(app)
+        .post('/api/orders')
+        .set(as(OWNER_TOKEN))
+        .send({
+          customerId,
+          source: 'DIRECT',
+          items: [
+            { productId: prod.id, variantId: varS.id, quantity: 1 },
+            { productId: archivedProd.id, quantity: 1 },
+          ],
+        });
+      expect(create400Wins.status).toBe(400);
+      expect(create400Wins.body.error).toBe('VALIDATION_ERROR');
+
+      // Create with set-aside variant S: 409 VARIANT_ARCHIVED beats DUPLICATE_ORDER (without initialPayment) (AC-9)
+      const createSetAside = await request(app)
+        .post('/api/orders')
+        .set(as(OWNER_TOKEN))
+        .send({
+          customerId,
+          source: 'DIRECT',
+          items: [{ productId: prod.id, variantId: varS.id, quantity: 1 }],
+        });
+      expect(createSetAside.status).toBe(409);
+      expect(createSetAside.body).toMatchObject({
+        error: 'VARIANT_ARCHIVED',
+        productId: prod.id,
+        variantId: varS.id,
+        variantLabel: 'S',
+      });
+
+      // Edit existing order keeping set-aside lineId succeeds (AC-10)
+      const editSetAsideLine = await request(app)
+        .patch(`/api/orders/${order.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: order.version,
+          items: [
+            {
+              lineId: order.items[0].id,
+              productId: prod.id,
+              variantId: varS.id,
+              quantity: 2,
+              unitPrice: 1000,
+            },
+          ],
+        });
+      expect(editSetAsideLine.status).toBe(200);
+      order = editSetAsideLine.body.data;
+      expect(order.items[0].quantity).toBe(2);
+      expect(order.items[0].variantArchived).toBe(true);
+
+      // Record a 1500 payment so lowering total to 1000 would trigger TOTAL_BELOW_PAID
+      const payRes = await request(app)
+        .post(`/api/orders/${order.id}/payments`)
+        .set({ ...as(OWNER_TOKEN), 'Idempotency-Key': 'prec-pay-1' })
+        .send({ amount: 1500, method: 'CASH', kind: 'PAYMENT' });
+      expect(payRes.status).toBe(201);
+      order = payRes.body.data;
+
+      // Edit: 400 (lineId variant swap) beats 409 VARIANT_ARCHIVED on another new line (AC-9)
+      const edit400Wins = await request(app)
+        .patch(`/api/orders/${order.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: order.version,
+          items: [
+            { lineId: order.items[0].id, productId: prod.id, variantId: varM.id, quantity: 2 },
+            { productId: prod.id, variantId: varS.id, quantity: 1 },
+          ],
+        });
+      expect(edit400Wins.status).toBe(400);
+
+      // Edit: 409 VARIANT_ARCHIVED beats TOTAL_BELOW_PAID and CUSTOMER_ARCHIVED (AC-9)
+      const editArchivedBeatsPaidAndCust = await request(app)
+        .patch(`/api/orders/${order.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: order.version,
+          customerId: archivedCustId,
+          items: [{ productId: prod.id, variantId: varS.id, quantity: 1, unitPrice: 1000 }],
+        });
+      expect(editArchivedBeatsPaidAndCust.status).toBe(409);
+      expect(editArchivedBeatsPaidAndCust.body.error).toBe('VARIANT_ARCHIVED');
+
+      // Move order to SHIPPED (locked) -> ORDER_LOCKED beats VARIANT_ARCHIVED (AC-9)
+      for (const nextStatus of ['CONFIRMED', 'PROCESSING', 'SHIPPED'] as const) {
+        const stRes = await request(app)
+          .post(`/api/orders/${order.id}/status`)
+          .set(as(OWNER_TOKEN))
+          .send({ version: order.version, status: nextStatus });
+        expect(stRes.status).toBe(200);
+        order = stRes.body.data;
+      }
+
+      const editLockedWins = await request(app)
+        .patch(`/api/orders/${order.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: order.version,
+          items: [{ productId: prod.id, variantId: varS.id, quantity: 1 }],
+        });
+      expect(editLockedWins.status).toBe(409);
+      expect(editLockedWins.body.error).toBe('ORDER_LOCKED');
     });
   });
 

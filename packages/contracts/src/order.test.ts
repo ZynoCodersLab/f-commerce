@@ -4,11 +4,14 @@ import {
   ORDER_SOURCES,
   ORDER_STATUSES,
   OrderCreateSchema,
+  OrderErrorCode,
+  OrderItemSchema,
   OrderPageSchema,
   OrderSchema,
   OrderStatusChangeSchema,
   OrderSummarySchema,
   OrderUpdateSchema,
+  VariantArchivedErrorSchema,
 } from './index.js';
 
 const CUSTOMER_ID = '11111111-1111-4111-8111-111111111111';
@@ -505,5 +508,53 @@ describe('order response contracts', () => {
       'DIRECT',
       'OTHER',
     ]);
+  });
+
+  // covers spec 0011 AC-9: VariantArchivedErrorSchema enforces productId, variantId, and variantLabel
+  it('validates VariantArchivedErrorSchema and rejects missing conflict fields', () => {
+    expect(OrderErrorCode.VARIANT_ARCHIVED).toBe('VARIANT_ARCHIVED');
+
+    const valid = {
+      error: OrderErrorCode.VARIANT_ARCHIVED,
+      message: 'Red / XL was archived',
+      productId: PRODUCT_ID,
+      variantId: VARIANT_ID,
+      variantLabel: 'Red / XL',
+    };
+    expect(VariantArchivedErrorSchema.safeParse(valid).success).toBe(true);
+    expect(VariantArchivedErrorSchema.safeParse({ ...valid, error: 'WRONG' }).success).toBe(false);
+    expect(VariantArchivedErrorSchema.safeParse({ ...valid, productId: undefined }).success).toBe(
+      false,
+    );
+    expect(VariantArchivedErrorSchema.safeParse({ ...valid, variantId: undefined }).success).toBe(
+      false,
+    );
+    expect(
+      VariantArchivedErrorSchema.safeParse({ ...valid, variantLabel: undefined }).success,
+    ).toBe(false);
+  });
+
+  // covers spec 0011 AC-17: OrderItemSchema requires boolean variantArchived
+  it('accepts boolean variantArchived on order items and rejects missing or non-boolean values', () => {
+    const baseItem = {
+      id: LINE_ID,
+      productId: PRODUCT_ID,
+      variantId: VARIANT_ID,
+      productName: 'Oxford Shirt',
+      variantLabel: 'Red / XL',
+      variantArchived: true,
+      price: 1200,
+      cost: 600,
+      quantity: 2,
+      subtotal: 2400,
+      position: 0,
+    };
+
+    expect(OrderItemSchema.safeParse(baseItem).success).toBe(true);
+    expect(OrderItemSchema.safeParse({ ...baseItem, variantArchived: false }).success).toBe(true);
+    expect(OrderItemSchema.safeParse({ ...baseItem, variantArchived: undefined }).success).toBe(
+      false,
+    );
+    expect(OrderItemSchema.safeParse({ ...baseItem, variantArchived: 'true' }).success).toBe(false);
   });
 });

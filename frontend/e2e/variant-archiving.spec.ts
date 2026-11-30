@@ -298,4 +298,99 @@ test.describe('product variant archiving (spec 0011)', () => {
       page.getByRole('button', { name: 'Restore Red / XL' }).locator('visible=true'),
     ).toBeVisible();
   });
+
+  // covers spec 0011 AC-2, AC-9, AC-12, AC-15, AC-19: failure paths for LAST_ACTIVE_VARIANT and live order 409 VARIANT_ARCHIVED conflict recovery
+  test('blocks archiving the last active variant and recovers when an order variant is archived mid-checkout', async ({
+    page,
+    request: apiRequest,
+  }) => {
+    const { accessToken, businessId } = await signUpOwner(apiRequest);
+    const seeded = await seedVariantProductAndCustomer(apiRequest, accessToken, businessId);
+    const headers = as(accessToken, businessId);
+
+    // Fetch product to archive two variants via API, leaving two active variants (Red / S and Red / XL)
+    const prodGet = await apiRequest.get(`/api/products/${seeded.productId}`, { headers });
+    expect(prodGet.ok()).toBe(true);
+    let prod = (await prodGet.json()).data as {
+      version: number;
+      variants: { id: string; combination: Record<string, string> }[];
+    };
+    const blueS = prod.variants.find(
+      (v) => v.combination.Color === 'Blue' && v.combination.Size === 'S',
+    )!;
+    const blueXl = prod.variants.find(
+      (v) => v.combination.Color === 'Blue' && v.combination.Size === 'XL',
+    )!;
+    const redS = prod.variants.find(
+      (v) => v.combination.Color === 'Red' && v.combination.Size === 'S',
+    )!;
+
+    for (const variant of [blueS, blueXl]) {
+      const arch = await apiRequest.post(
+        `/api/products/${seeded.productId}/variants/${variant.id}/archive`,
+        {
+          data: { version: prod.version },
+          headers,
+        },
+      );
+      expect(arch.ok()).toBe(true);
+      prod = (await arch.json()).data;
+    }
+
+    await setAuthState(page, accessToken, businessId);
+
+    // 1. Live order 409 VARIANT_ARCHIVED conflict and recovery (AC-9, AC-15, AC-19)
+    await page.goto('/orders/new');
+    await expect(page.getByRole('heading', { level: 1, name: 'Create order' })).toBeVisible({
+      timeout: 30_000,
+    });
+    await page.locator('#order-customer-search').fill(seeded.customerName);
+    await page
+      .getByRole('button', { name: new RegExp(seeded.customerName) })
+      .first()
+      .click();
+
+    await page.getByRole('searchbox', { name: /add a product/i }).fill(seeded.productName);
+    await expect(page.getByText(/2 variants · 2 archived/)).toBeVisible();
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+
+    const variantSelect = page.getByLabel('Variant').first();
+    await variantSelect.selectOption(seeded.redXlId);
+
+    // Archive Red / XL out-of-band before submitting the order
+    const raceArchive = await apiRequest.post(
+      `/api/products/${seeded.productId}/variants/${seeded.redXlId}/archive`,
+      { data: { version: prod.version }, headers },
+    );
+    expect(raceArchive.ok()).toBe(true);
+
+    await page.getByRole('button', { name: 'Create order' }).click();
+    await expect(
+      page
+        .getByRole('alert')
+        .filter({ hasText: 'Red / XL was archived. Pick another variant.' })
+        .first(),
+    ).toBeVisible();
+    await expect(variantSelect.locator(`option[value="${seeded.redXlId}"]`)).toBeDisabled();
+
+    // Pick remaining active variant Red / S and submit successfully
+    await variantSelect.selectOption(redS.id);
+    await page.getByRole('button', { name: 'Create order' }).click();
+    await expect(page).toHaveURL(/\/orders\/[0-9a-f-]+$/);
+
+    // 2. LAST_ACTIVE_VARIANT error alert on /products/[id] (AC-2, AC-12, AC-19)
+    await page.goto(`/products/${seeded.productId}`);
+    await expect(page.getByRole('heading', { level: 1, name: seeded.productName })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByText('1 variant · 3 archived')).toBeVisible();
+    await page.getByRole('button', { name: 'Archive Red / S' }).locator('visible=true').click();
+    await expect(
+      page
+        .getByRole('alert')
+        .filter({ hasText: /archive the product instead/i })
+        .first(),
+    ).toBeVisible();
+    await expect(page.getByText('1 variant · 3 archived')).toBeVisible();
+  });
 });

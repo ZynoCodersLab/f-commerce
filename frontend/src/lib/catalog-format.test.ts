@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   buildSetAsideRestoreHint,
+  combinationLabel,
   formatDateOnly,
   formatDateTime,
   formatMoney,
@@ -153,6 +154,12 @@ describe('formatVariantCount (spec 0011 AC-15)', () => {
         setAsideVariants: [{ archivedAt: '2026-10-25T10:00:00.000Z' }],
       }),
     ).toBeNull();
+    expect(
+      formatVariantCount({
+        variants: [{ archivedAt: '2026-10-25T10:00:00.000Z' }],
+        setAsideVariants: [],
+      }),
+    ).toBeNull();
   });
 
   it('formats singular and plural active counts with optional archived + set-aside count', () => {
@@ -220,5 +227,33 @@ describe('buildSetAsideRestoreHint (spec 0011 AC-13)', () => {
     expect(buildSetAsideRestoreHint({ Color: 'Red', Size: 'XL' }, [])).toBe(
       'Add the Color option back first; Add the Size option back first',
     );
+  });
+
+  // covers spec 0011 AC-13: multiple gained options names the first one, case-insensitive option matching keeps option casing, and empty fallback
+  it('names the first gained option, preserves matched option casing, and falls back when nothing is missing', () => {
+    expect(
+      buildSetAsideRestoreHint({ Color: 'Red' }, [
+        { name: 'Color', values: ['Blue'] },
+        { name: 'Material', values: ['Cotton'] },
+        { name: 'Fit', values: ['Slim'] },
+      ]),
+    ).toBe("This variant was set aside before Material was added, so it can't come back");
+
+    expect(buildSetAsideRestoreHint({ color: 'Red' }, [{ name: 'COLOR', values: ['Blue'] }])).toBe(
+      'Add Red back to COLOR first',
+    );
+
+    expect(buildSetAsideRestoreHint({}, [])).toBe('Add the missing option values back first');
+  });
+});
+
+describe('combinationLabel (spec 0011 AC-13, AC-15)', () => {
+  it('orders values by product options and falls back to stored values when options are absent or unrelated', () => {
+    expect(
+      combinationLabel({ Color: 'Red', Size: 'XL' }, [{ name: 'Size' }, { name: 'Color' }]),
+    ).toBe('XL / Red');
+    expect(combinationLabel({ Color: 'Red', Size: 'XL' })).toBe('Red / XL');
+    expect(combinationLabel({ Color: 'Red', Size: 'XL' }, [])).toBe('Red / XL');
+    expect(combinationLabel({ Color: 'Red', Size: 'XL' }, [{ name: 'Material' }])).toBe('Red / XL');
   });
 });
