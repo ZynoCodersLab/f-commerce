@@ -82,13 +82,41 @@ export function combinationLabel(
   combination: Record<string, string>,
   options?: { name: string }[],
 ): string {
-  if (options && options.length > 0) {
-    const ordered = options
-      .map((option) => combination[option.name])
-      .filter((value): value is string => typeof value === 'string' && value !== '');
-    if (ordered.length > 0) return ordered.join(' / ');
+  const entries = Object.entries(combination).filter(
+    ([, value]) => typeof value === 'string' && value !== '',
+  );
+  if (entries.length === 0) return '';
+
+  if (options === undefined) {
+    return entries.map(([, value]) => value).join(' / ');
   }
-  return Object.values(combination).join(' / ');
+
+  const entryByLowerKey = new Map<string, string>();
+  for (const [key, value] of entries) {
+    const lower = key.toLowerCase();
+    if (!entryByLowerKey.has(lower)) {
+      entryByLowerKey.set(lower, value);
+    }
+  }
+
+  const ordered: string[] = [];
+  const consumed = new Set<string>();
+  for (const option of options) {
+    const lower = option.name.toLowerCase();
+    if (consumed.has(lower)) continue;
+    const matched = entryByLowerKey.get(lower);
+    if (matched !== undefined) {
+      ordered.push(matched);
+      consumed.add(lower);
+    }
+  }
+
+  const remaining = entries
+    .filter(([key]) => !consumed.has(key.toLowerCase()))
+    .sort(([left], [right]) => left.toLowerCase().localeCompare(right.toLowerCase()))
+    .map(([, value]) => value);
+
+  return [...ordered, ...remaining].join(' / ');
 }
 
 /**

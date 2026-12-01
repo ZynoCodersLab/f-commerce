@@ -1421,6 +1421,249 @@ describe('product variant archiving routes against PostgreSQL (spec 0011)', () =
         prodVersion = patchRes.body.data.version as number;
       }
     }, 30_000);
+
+    it('resolves order create and edit snapshots, totals, and payment guards from the locked catalog revision (AC-11)', async () => {
+      const catId = await createCategory('Snapshot Race Cat');
+      const customerId = await seedCustomer();
+      const pool = getTestPool();
+
+      async function waitForBlockedWaiter(blockerPid: number): Promise<void> {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          const waiting = await pool.query<{ pid: number }>(
+            'SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))',
+            [blockerPid],
+          );
+          if (waiting.rows.length > 0) return;
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        }
+        throw new Error('Timed out waiting for order transaction to block on product lock');
+      }
+
+      // Case A: POST /api/orders waits on FOR SHARE while product name, variant price, and cost update
+      const prodA = await createVariantProduct(catId, {
+        name: 'Old Tee A',
+        sku: 'SNAP-A',
+        price: 1000,
+        cost: 400,
+        options: [{ name: 'Size', values: ['S'] }],
+        variants: [
+          { combination: { Size: 'S' }, sku: 'SNAP-A-S', price: 1000, cost: 400, stockCount: 10 },
+        ],
+      });
+      const varAId = prodA.variants[0].id as string;
+
+      const blockerA = await pool.connect();
+      try {
+        await blockerA.query('BEGIN');
+        const pidRes = await blockerA.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await blockerA.query('SELECT id FROM products WHERE id = $1 FOR UPDATE', [prodA.id]);
+
+        const createReq = request(app)
+          .post('/api/orders')
+          .set(as(OWNER_TOKEN))
+          .send({
+            customerId,
+            source: 'FACEBOOK',
+            items: [{ productId: prodA.id, variantId: varAId, quantity: 2 }],
+            confirmDuplicate: true,
+          })
+          .then((res) => res);
+
+        await waitForBlockedWaiter(pidRes.rows[0].pid);
+        await blockerA.query(
+          'UPDATE products SET name = $1, price = $2, cost = $3, version = version + 1 WHERE id = $4',
+          ['New Tee A', 1400, 600, prodA.id],
+        );
+        await blockerA.query('UPDATE product_variants SET price = $1, cost = $2 WHERE id = $3', [
+          1500,
+          700,
+          varAId,
+        ]);
+        await blockerA.query('COMMIT');
+
+        const createdRes = await createReq;
+        expect(createdRes.status).toBe(201);
+        expect(createdRes.body.data.items[0]).toMatchObject({
+          productName: 'New Tee A',
+          price: 1500,
+          cost: 700,
+          quantity: 2,
+          subtotal: 3000,
+        });
+        expect(createdRes.body.data.subtotal).toBe(3000);
+        expect(createdRes.body.data.total).toBe(3000);
+        expect(createdRes.body.data.dueAmount).toBe(3000);
+      } finally {
+        await blockerA.query('ROLLBACK').catch(() => {});
+        blockerA.release();
+      }
+
+      // Case B: POST /api/orders with initialPayment waits on FOR SHARE while product price drops below initialPayment
+      const prodB = await createVariantProduct(catId, {
+        name: 'Tee B',
+        sku: 'SNAP-B',
+        price: 1000,
+        cost: 400,
+        options: [{ name: 'Size', values: ['S'] }],
+        variants: [
+          { combination: { Size: 'S' }, sku: 'SNAP-B-S', price: 1000, cost: 400, stockCount: 10 },
+        ],
+      });
+      const varBId = prodB.variants[0].id as string;
+
+      const blockerB = await pool.connect();
+      try {
+        await blockerB.query('BEGIN');
+        const pidRes = await blockerB.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await blockerB.query('SELECT id FROM products WHERE id = $1 FOR UPDATE', [prodB.id]);
+
+        const createPaidReq = request(app)
+          .post('/api/orders')
+          .set(as(OWNER_TOKEN))
+          .send({
+            customerId,
+            source: 'FACEBOOK',
+            items: [{ productId: prodB.id, variantId: varBId, quantity: 1 }],
+            initialPayment: { amount: 1000, method: 'CASH', paymentDate: '2026-12-01' },
+            confirmDuplicate: true,
+          })
+          .then((res) => res);
+
+        await waitForBlockedWaiter(pidRes.rows[0].pid);
+        await blockerB.query('UPDATE product_variants SET price = $1 WHERE id = $2', [800, varBId]);
+        await blockerB.query('COMMIT');
+
+        const rejectedRes = await createPaidReq;
+        expect(rejectedRes.status).toBe(400);
+        expect(rejectedRes.body.error).toBe('VALIDATION_ERROR');
+        expect(rejectedRes.body.fields).toEqual(['initialPayment.amount']);
+      } finally {
+        await blockerB.query('ROLLBACK').catch(() => {});
+        blockerB.release();
+      }
+
+      // Case C & D: PATCH /api/orders/:id waits on FOR SHARE while new line price updates (higher succeeds with locked snapshot; lower triggers TOTAL_BELOW_PAID)
+      const baseProd = await createVariantProduct(catId, {
+        name: 'Base Tee',
+        sku: 'SNAP-BASE',
+        price: 1000,
+        cost: 400,
+        options: [{ name: 'Size', values: ['S'] }],
+        variants: [
+          {
+            combination: { Size: 'S' },
+            sku: 'SNAP-BASE-S',
+            price: 1000,
+            cost: 400,
+            stockCount: 10,
+          },
+        ],
+      });
+      const baseVarId = baseProd.variants[0].id as string;
+      const targetProd = await createVariantProduct(catId, {
+        name: 'Old Target Tee',
+        sku: 'SNAP-TGT',
+        price: 1000,
+        cost: 400,
+        options: [{ name: 'Size', values: ['M'] }],
+        variants: [
+          { combination: { Size: 'M' }, sku: 'SNAP-TGT-M', price: 1000, cost: 400, stockCount: 10 },
+        ],
+      });
+      const targetVarId = targetProd.variants[0].id as string;
+
+      const orderRes = await request(app)
+        .post('/api/orders')
+        .set(as(OWNER_TOKEN))
+        .send({
+          customerId,
+          source: 'FACEBOOK',
+          items: [{ productId: baseProd.id, variantId: baseVarId, quantity: 1 }],
+          initialPayment: { amount: 900, method: 'CASH', paymentDate: '2026-12-01' },
+          confirmDuplicate: true,
+        });
+      expect(orderRes.status).toBe(201);
+      const orderId = orderRes.body.data.id as string;
+      const orderVersion = orderRes.body.data.version as number;
+
+      // Case C: Concurrent price increase on added line -> persists locked name/price/cost/totals
+      const blockerC = await pool.connect();
+      let nextVersion = orderVersion;
+      try {
+        await blockerC.query('BEGIN');
+        const pidRes = await blockerC.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await blockerC.query('SELECT id FROM products WHERE id = $1 FOR UPDATE', [targetProd.id]);
+
+        const editReq = request(app)
+          .patch(`/api/orders/${orderId}`)
+          .set(as(OWNER_TOKEN))
+          .send({
+            version: orderVersion,
+            items: [{ productId: targetProd.id, variantId: targetVarId, quantity: 1 }],
+          })
+          .then((res) => res);
+
+        await waitForBlockedWaiter(pidRes.rows[0].pid);
+        await blockerC.query('UPDATE products SET name = $1, version = version + 1 WHERE id = $2', [
+          'Renamed Target Tee',
+          targetProd.id,
+        ]);
+        await blockerC.query('UPDATE product_variants SET price = $1, cost = $2 WHERE id = $3', [
+          1300,
+          650,
+          targetVarId,
+        ]);
+        await blockerC.query('COMMIT');
+
+        const editedRes = await editReq;
+        expect(editedRes.status).toBe(200);
+        expect(editedRes.body.data.items[0]).toMatchObject({
+          productName: 'Renamed Target Tee',
+          price: 1300,
+          cost: 650,
+          subtotal: 1300,
+        });
+        expect(editedRes.body.data.subtotal).toBe(1300);
+        expect(editedRes.body.data.total).toBe(1300);
+        expect(editedRes.body.data.dueAmount).toBe(400);
+        nextVersion = editedRes.body.data.version as number;
+      } finally {
+        await blockerC.query('ROLLBACK').catch(() => {});
+        blockerC.release();
+      }
+
+      // Case D: Concurrent price drop below paidAmount (900) on edit -> 409 TOTAL_BELOW_PAID
+      const blockerD = await pool.connect();
+      try {
+        await blockerD.query('BEGIN');
+        const pidRes = await blockerD.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await blockerD.query('SELECT id FROM products WHERE id = $1 FOR UPDATE', [targetProd.id]);
+
+        const editDropReq = request(app)
+          .patch(`/api/orders/${orderId}`)
+          .set(as(OWNER_TOKEN))
+          .send({
+            version: nextVersion,
+            items: [{ productId: targetProd.id, variantId: targetVarId, quantity: 1 }],
+          })
+          .then((res) => res);
+
+        await waitForBlockedWaiter(pidRes.rows[0].pid);
+        await blockerD.query('UPDATE product_variants SET price = $1 WHERE id = $2', [
+          500,
+          targetVarId,
+        ]);
+        await blockerD.query('COMMIT');
+
+        const dropRes = await editDropReq;
+        expect(dropRes.status).toBe(409);
+        expect(dropRes.body.error).toBe('TOTAL_BELOW_PAID');
+      } finally {
+        await blockerD.query('ROLLBACK').catch(() => {});
+        blockerD.release();
+      }
+    }, 30_000);
   });
 
   describe('audit rollback (AC-16) and auth/tenant matrix (AC-18)', () => {

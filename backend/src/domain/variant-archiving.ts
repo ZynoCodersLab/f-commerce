@@ -35,19 +35,47 @@ export function countActiveVariants(variants: { archivedAt?: Date | null }[]): n
   return count;
 }
 
-/** Format a variant's display label in the product's option order, with fallback. */
+/**
+ * Format a variant's display label in the product's option order (matching option
+ * names case-insensitively), appending any unmatched stored combination values
+ * in deterministic key order so partial option removal never drops values.
+ */
 export function formatVariantLabel(
   options: { name: string }[],
   combination: Record<string, string>,
 ): string | null {
-  const ordered = options
-    .map((option) => combination[option.name])
-    .filter((value): value is string => typeof value === 'string' && value !== '');
-  if (ordered.length > 0) return ordered.join(' / ');
-  const fallback = Object.values(combination).filter(
-    (value): value is string => typeof value === 'string' && value !== '',
+  const entries = Object.entries(combination).filter(
+    ([, value]) => typeof value === 'string' && value !== '',
   );
-  return fallback.length > 0 ? fallback.join(' / ') : null;
+  if (entries.length === 0) return null;
+
+  const entryByLowerKey = new Map<string, string>();
+  for (const [key, value] of entries) {
+    const lower = key.toLowerCase();
+    if (!entryByLowerKey.has(lower)) {
+      entryByLowerKey.set(lower, value);
+    }
+  }
+
+  const ordered: string[] = [];
+  const consumed = new Set<string>();
+  for (const option of options) {
+    const lower = option.name.toLowerCase();
+    if (consumed.has(lower)) continue;
+    const matched = entryByLowerKey.get(lower);
+    if (matched !== undefined) {
+      ordered.push(matched);
+      consumed.add(lower);
+    }
+  }
+
+  const remaining = entries
+    .filter(([key]) => !consumed.has(key.toLowerCase()))
+    .sort(([left], [right]) => left.toLowerCase().localeCompare(right.toLowerCase()))
+    .map(([, value]) => value);
+
+  const parts = [...ordered, ...remaining];
+  return parts.length > 0 ? parts.join(' / ') : null;
 }
 
 /**

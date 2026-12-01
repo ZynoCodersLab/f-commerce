@@ -188,5 +188,6 @@ Tracer Bullet: the first slice runs one thin archive thread through every layer,
 
 - [ ] Support true option and value renames that keep variant identity, so a rename no longer sets variants aside.
 - [ ] Feature 11 (inventory) must skip archived and set aside variants when reserving or deducting stock, and decide whether restoring a variant needs a stock check.
+- [ ] Feature 11 (inventory) should prevent a stale product edit from overwriting stock already moved by confirmed, cancelled, or returned orders (pre existing from specs 0006 and 0007, since order stock moves do not bump product version and product PATCH writes full stock counts).
 - [ ] Feature 16 (search) may decide whether a set aside or archived variant SKU should find its product.
 - [ ] Reports (feature 15) should group sales by variant id, which now stays stable for ordered variants.

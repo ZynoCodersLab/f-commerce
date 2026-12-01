@@ -114,14 +114,25 @@ describe('variant archiving domain rules', () => {
     ).toThrow('Add Red back to Color first');
   });
 
-  // covers spec 0011 AC-9, AC-13: formatVariantLabel follows option order and falls back cleanly
-  it('formats variant labels in option order and falls back to stored values when options changed', () => {
+  // covers spec 0011 AC-9, AC-13: formatVariantLabel follows option order and retains unmatched stored values
+  it('formats variant labels in option order, matches case-insensitively, and retains unmatched stored values', () => {
     expect(
       formatVariantLabel([{ name: 'Size' }, { name: 'Color' }], { Color: 'Red', Size: 'XL' }),
     ).toBe('XL / Red');
 
+    // Case-only option rename keeps full ordered label
+    expect(
+      formatVariantLabel([{ name: 'color' }, { name: 'SIZE' }], { Color: 'Red', Size: 'XL' }),
+    ).toBe('Red / XL');
+
+    // Partial option removal retains unmatched values so distinct rows never collapse to the same label
+    expect(formatVariantLabel([{ name: 'Size' }], { Color: 'Red', Size: 'XL' })).toBe('XL / Red');
+    expect(formatVariantLabel([{ name: 'Size' }], { Color: 'Blue', Size: 'XL' })).toBe('XL / Blue');
+
+    // Deterministic fallback order regardless of stored key order
     expect(formatVariantLabel([], { Color: 'Red', Size: 'XL' })).toBe('Red / XL');
-    expect(formatVariantLabel([{ name: 'Material' }], { Color: 'Red', Size: 'XL' })).toBe(
+    expect(formatVariantLabel([], { Size: 'XL', Color: 'Red' })).toBe('Red / XL');
+    expect(formatVariantLabel([{ name: 'Material' }], { Size: 'XL', Color: 'Red' })).toBe(
       'Red / XL',
     );
     expect(formatVariantLabel([{ name: 'Color' }], { Color: '', Size: 'XL' })).toBe('XL');

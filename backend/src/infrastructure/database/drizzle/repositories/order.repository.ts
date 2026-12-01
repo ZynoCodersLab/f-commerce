@@ -43,13 +43,21 @@ import {
   ValidationError,
   VariantArchivedError,
 } from '../../../../domain/errors.js';
-import { formatVariantLabel } from '../../../../domain/variant-archiving.js';
+import {
+  computeOrderTotals,
+  OrderCatalogMap,
+  orderItemsChanged,
+  resolveCatalogLine,
+  resolveCreateOrderLines,
+  resolveEditOrderLines,
+} from '../../../../domain/order-lines.js';
 import {
   IOrderRepository,
   OrderAuditEntry,
   OrderCatalogProduct,
   OrderCatalogVariant,
   OrderCreateData,
+  OrderCreateOptions,
   OrderHistoryWrite,
   OrderInitialPaymentWrite,
   OrderListQuery,
@@ -436,18 +444,18 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
   /**
    * Lock every referenced product row FOR SHARE in ascending id order inside
-   * the order transaction, then verify that every new line's product is active
-   * and every referenced variant exists, belongs to its product, and is active
-   * (AC-9, AC-11). All 400 checks run before 409 VARIANT_ARCHIVED.
+   * the order transaction and load the full catalog rows needed to resolve line
+   * snapshots, totals, and AC-9 archived checks against the locked revision
+   * (AC-11).
    */
-  private async lockAndVerifyCatalogRefs(
+  private async lockAndLoadCatalog(
     tx: DbTransaction,
     businessId: string,
-    newRefs: OrderPair[],
+    refs: OrderPair[],
     extraLockProductIds: string[] = [],
-  ): Promise<void> {
+  ): Promise<OrderCatalogMap> {
     const productIds = Array.from(
-      new Set([...newRefs.map((ref) => ref.productId), ...extraLockProductIds]),
+      new Set([...refs.map((ref) => ref.productId), ...extraLockProductIds]),
     )
       .filter((productId) => isUuid(productId))
       .sort((left, right) => left.localeCompare(right));
@@ -458,6 +466,9 @@ export class DrizzleOrderRepository implements IOrderRepository {
         : await tx
             .select({
               id: products.id,
+              name: products.name,
+              price: products.price,
+              cost: products.cost,
               isArchived: products.isArchived,
               options: products.options,
             })
@@ -466,12 +477,9 @@ export class DrizzleOrderRepository implements IOrderRepository {
             .orderBy(asc(products.id))
             .for('share');
 
-    if (newRefs.length === 0) return;
-
-    const productById = new Map(lockedProducts.map((row) => [row.id, row]));
     const variantIds = Array.from(
       new Set(
-        newRefs
+        refs
           .map((ref) => ref.variantId)
           .filter((variantId): variantId is string => variantId !== null && isUuid(variantId)),
       ),
@@ -484,6 +492,8 @@ export class DrizzleOrderRepository implements IOrderRepository {
             .select({
               id: productVariants.id,
               productId: productVariants.productId,
+              price: productVariants.price,
+              cost: productVariants.cost,
               combination: productVariants.combination,
               archivedAt: productVariants.archivedAt,
             })
@@ -494,26 +504,31 @@ export class DrizzleOrderRepository implements IOrderRepository {
                 inArray(productVariants.id, variantIds),
               ),
             );
-    const variantById = new Map(variantRows.map((row) => [row.id, row]));
 
+    return {
+      productById: new Map(lockedProducts.map((row) => [row.id, row])),
+      variantById: new Map(variantRows.map((row) => [row.id, row])),
+    };
+  }
+
+  /**
+   * Verify every new catalog reference against the locked catalog map. All 400
+   * item checks run before 409 VARIANT_ARCHIVED (AC-9, AC-11).
+   */
+  private verifyLockedCatalogRefs(refs: OrderPair[], catalog: OrderCatalogMap): void {
     let firstArchivedError: VariantArchivedError | null = null;
-    for (const ref of newRefs) {
-      const product = productById.get(ref.productId);
-      if (!product || product.isArchived) {
-        throw new ValidationError(['items']);
-      }
-      if (ref.variantId !== null) {
-        const variant = variantById.get(ref.variantId);
-        if (!variant || variant.productId !== product.id) {
-          throw new ValidationError(['items']);
-        }
-        if (variant.archivedAt !== null && !firstArchivedError) {
-          const label = formatVariantLabel(product.options, variant.combination) ?? 'Variant';
-          firstArchivedError = new VariantArchivedError(product.id, variant.id, label);
-        }
+    for (const ref of refs) {
+      const { archivedError } = resolveCatalogLine(
+        ref.productId,
+        ref.variantId,
+        1,
+        undefined,
+        catalog,
+      );
+      if (archivedError && !firstArchivedError) {
+        firstArchivedError = archivedError;
       }
     }
-
     if (firstArchivedError) {
       throw firstArchivedError;
     }
@@ -541,19 +556,43 @@ export class DrizzleOrderRepository implements IOrderRepository {
     history: OrderHistoryWrite,
     audit: OrderAuditEntry,
     initialPayment: OrderInitialPaymentWrite | null = null,
+    options?: OrderCreateOptions,
   ): Promise<OrderDetail> {
     const businessId = getTenantId();
     if (!businessId) throw new Error('No business context');
 
     return await getDb().transaction(async (tx) => {
-      // Lock referenced product rows FOR SHARE in ascending id order and check
-      // active product/variant state before taking an order number or inserting
-      // lines (AC-9, AC-11).
-      await this.lockAndVerifyCatalogRefs(
-        tx,
-        businessId,
-        items.map((item) => ({ productId: item.productId, variantId: item.variantId })),
-      );
+      // Lock referenced product rows FOR SHARE in ascending id order, then
+      // resolve line snapshots, totals, archived guards, and initial-payment
+      // bounds against the locked rows before taking an order number (AC-9, AC-11).
+      const refs: OrderPair[] = (options?.rawItems ?? items).map((item) => ({
+        productId: item.productId,
+        variantId: item.variantId,
+      }));
+      const lockedCatalog = await this.lockAndLoadCatalog(tx, businessId, refs);
+
+      let writeItems = items;
+      let subtotal = data.subtotal;
+      let total = data.total;
+      let paidAmount = data.paidAmount;
+      let dueAmount = data.dueAmount;
+
+      if (options?.rawItems !== undefined) {
+        writeItems = resolveCreateOrderLines(options.rawItems, lockedCatalog);
+        const lockedTotals = computeOrderTotals(writeItems, data.deliveryFee, data.discount);
+        if (initialPayment !== null && initialPayment.amount > lockedTotals.total) {
+          throw new ValidationError(
+            ['initialPayment.amount'],
+            'Initial payment cannot exceed the order total',
+          );
+        }
+        subtotal = lockedTotals.subtotal;
+        total = lockedTotals.total;
+        paidAmount = initialPayment !== null ? initialPayment.amount : 0;
+        dueAmount = total - paidAmount;
+      } else {
+        this.verifyLockedCatalogRefs(refs, lockedCatalog);
+      }
 
       const now = new Date();
       const counter = await tx
@@ -579,12 +618,12 @@ export class DrizzleOrderRepository implements IOrderRepository {
           status: OrderStatus.PENDING,
           customerNameSnapshot: data.customerNameSnapshot,
           customerPhoneSnapshot: data.customerPhoneSnapshot,
-          subtotal: data.subtotal,
+          subtotal,
           deliveryFee: data.deliveryFee,
           discount: data.discount,
-          total: data.total,
-          paidAmount: data.paidAmount,
-          dueAmount: data.dueAmount,
+          total,
+          paidAmount,
+          dueAmount,
           shippingAddress: data.shippingAddress,
           source: data.source,
           notes: data.notes,
@@ -598,7 +637,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
       const order = toOrder(orderRows[0]);
 
-      await tx.insert(orderItems).values(itemValues(businessId, order.id, items));
+      await tx.insert(orderItems).values(itemValues(businessId, order.id, writeItems));
 
       const historyRows = await tx
         .insert(orderStatusHistory)
@@ -699,25 +738,101 @@ export class DrizzleOrderRepository implements IOrderRepository {
       }
 
       // Lock referenced product rows FOR SHARE after locking the order row and
-      // re-verify any new lines inside the transaction before TOTAL_BELOW_PAID
-      // and ORDER_CHANGED (AC-9, AC-11).
-      await this.lockAndVerifyCatalogRefs(
+      // re-resolve any new lines and totals against the locked catalog rows
+      // before TOTAL_BELOW_PAID and ORDER_CHANGED (AC-9, AC-11).
+      const newRefs: OrderPair[] =
+        options?.rawItems !== undefined
+          ? options.rawItems
+              .filter((entry) => entry.lineId === undefined)
+              .map((entry) => ({ productId: entry.productId, variantId: entry.variantId }))
+          : (options?.newLineRefs ?? []);
+      const extraLockProductIds = [
+        ...(options?.rawItems !== undefined
+          ? options.rawItems.map((entry) => entry.productId)
+          : []),
+        ...(items ? items.map((item) => item.productId) : []),
+      ];
+      const lockedCatalog = await this.lockAndLoadCatalog(
         tx,
         businessId,
-        options?.newLineRefs ?? [],
-        items ? items.map((item) => item.productId) : [],
+        newRefs,
+        extraLockProductIds,
       );
+      this.verifyLockedCatalogRefs(newRefs, lockedCatalog);
 
-      const nextTotal = options?.computedTotal ?? changes.total ?? lockedOrder.total;
-      assertTotalCoversPaid(nextTotal, lockedOrder.paidAmount);
+      let writeChanges: OrderUpdateData = { ...changes };
+      let writeItems = items;
+      let nextTotal = options?.computedTotal ?? changes.total ?? lockedOrder.total;
+      let effectiveNoOp = options?.noOp === true;
+      let auditMetadata = audit.metadata ?? null;
 
-      if (lockedOrder.version !== expectedVersion) {
-        throw new OrderChangedError();
+      if (options?.rawItems !== undefined) {
+        const lockedExistingItems = await selectOrderItems(tx, businessId, id);
+        const lockedExistingById = new Map(lockedExistingItems.map((item) => [item.id, item]));
+        const allLineIdsStillPresent = options.rawItems.every(
+          (entry) => entry.lineId === undefined || lockedExistingById.has(entry.lineId),
+        );
+
+        if (lockedOrder.version !== expectedVersion && !allLineIdsStillPresent) {
+          assertTotalCoversPaid(nextTotal, lockedOrder.paidAmount);
+          throw new OrderChangedError();
+        }
+
+        const effectiveDeliveryFee =
+          options.effectiveDeliveryFee ?? changes.deliveryFee ?? lockedOrder.deliveryFee;
+        const effectiveDiscount =
+          options.effectiveDiscount ?? changes.discount ?? lockedOrder.discount;
+        const resolvedItems = resolveEditOrderLines(
+          lockedExistingItems,
+          options.rawItems,
+          lockedCatalog,
+        );
+        const lockedTotals = computeOrderTotals(
+          resolvedItems,
+          effectiveDeliveryFee,
+          effectiveDiscount,
+        );
+        nextTotal = lockedTotals.total;
+
+        assertTotalCoversPaid(nextTotal, lockedOrder.paidAmount);
+
+        if (lockedOrder.version !== expectedVersion) {
+          throw new OrderChangedError();
+        }
+
+        options.assertBeforeWrite?.();
+
+        const itemsActuallyChanged = orderItemsChanged(lockedExistingItems, resolvedItems);
+        const nonItemChangedFields = options.nonItemChangedFields ?? [];
+        const lockedChangedFields = [
+          ...(itemsActuallyChanged ? ['items'] : []),
+          ...nonItemChangedFields,
+        ];
+        effectiveNoOp = lockedChangedFields.length === 0;
+        writeItems = itemsActuallyChanged ? resolvedItems : null;
+        if (!effectiveNoOp) {
+          writeChanges = {
+            ...changes,
+            subtotal: lockedTotals.subtotal,
+            total: lockedTotals.total,
+          };
+          auditMetadata = JSON.stringify({
+            changedFields: lockedChangedFields,
+            previousTotal: lockedOrder.total,
+            newTotal: lockedTotals.total,
+          });
+        }
+      } else {
+        assertTotalCoversPaid(nextTotal, lockedOrder.paidAmount);
+
+        if (lockedOrder.version !== expectedVersion) {
+          throw new OrderChangedError();
+        }
+
+        options?.assertBeforeWrite?.();
       }
 
-      options?.assertBeforeWrite?.();
-
-      if (options?.noOp) {
+      if (effectiveNoOp) {
         const [detailItems, historyRows, paymentRows] = await Promise.all([
           selectOrderItems(tx, businessId, id),
           tx
@@ -747,7 +862,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
       const now = new Date();
       const setValues: Partial<typeof orders.$inferInsert> = {
-        ...changes,
+        ...writeChanges,
         // Always derive dueAmount from the locked paidAmount so concurrent payments never go stale.
         dueAmount: nextTotal - lockedOrder.paidAmount,
         version: lockedOrder.version + 1,
@@ -762,8 +877,8 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
       if (updated.length === 0) return null;
 
-      if (items !== null) {
-        const keptIds = items
+      if (writeItems !== null) {
+        const keptIds = writeItems
           .map((item) => item.id)
           .filter((lineId): lineId is string => lineId !== undefined);
 
@@ -783,7 +898,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
             );
         }
 
-        for (const item of items) {
+        for (const item of writeItems) {
           if (item.id !== undefined) {
             await tx
               .update(orderItems)
@@ -808,7 +923,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
           }
         }
 
-        const newItems = items.filter((item) => item.id === undefined);
+        const newItems = writeItems.filter((item) => item.id === undefined);
         if (newItems.length > 0) {
           await tx.insert(orderItems).values(itemValues(businessId, id, newItems));
         }
@@ -820,7 +935,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
         action: audit.action,
         entityType: 'ORDER',
         entityId: id,
-        metadata: audit.metadata ?? null,
+        metadata: auditMetadata,
       });
 
       const [detailItems, historyRows, paymentRows] = await Promise.all([

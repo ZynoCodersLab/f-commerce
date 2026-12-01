@@ -107,13 +107,38 @@ export function variantLabel(
   optionNames: string[],
   combination: Record<string, string>,
 ): string | null {
-  const ordered = optionNames
-    .map((name) => combination[name])
-    .filter((value): value is string => typeof value === 'string' && value !== '');
-  if (ordered.length > 0) return ordered.join(' / ');
+  const entries = Object.entries(combination).filter(
+    ([, value]) => typeof value === 'string' && value !== '',
+  );
+  if (entries.length === 0) return null;
 
-  const fallback = Object.values(combination).filter((value) => value !== '');
-  return fallback.length > 0 ? fallback.join(' / ') : null;
+  const entryByLowerKey = new Map<string, string>();
+  for (const [key, value] of entries) {
+    const lower = key.toLowerCase();
+    if (!entryByLowerKey.has(lower)) {
+      entryByLowerKey.set(lower, value);
+    }
+  }
+
+  const ordered: string[] = [];
+  const consumed = new Set<string>();
+  for (const name of optionNames) {
+    const lower = name.toLowerCase();
+    if (consumed.has(lower)) continue;
+    const matched = entryByLowerKey.get(lower);
+    if (matched !== undefined) {
+      ordered.push(matched);
+      consumed.add(lower);
+    }
+  }
+
+  const remaining = entries
+    .filter(([key]) => !consumed.has(key.toLowerCase()))
+    .sort(([left], [right]) => left.toLowerCase().localeCompare(right.toLowerCase()))
+    .map(([, value]) => value);
+
+  const parts = [...ordered, ...remaining];
+  return parts.length > 0 ? parts.join(' / ') : null;
 }
 
 /** Parse a whole amount from an input, or null when it is not a valid amount. */

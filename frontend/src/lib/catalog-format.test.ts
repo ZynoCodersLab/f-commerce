@@ -248,12 +248,18 @@ describe('buildSetAsideRestoreHint (spec 0011 AC-13)', () => {
 });
 
 describe('combinationLabel (spec 0011 AC-13, AC-15)', () => {
-  it('orders values by product options and falls back to stored values when options are absent or unrelated', () => {
+  it('orders values case-insensitively by product options and retains unmatched stored values', () => {
     expect(
       combinationLabel({ Color: 'Red', Size: 'XL' }, [{ name: 'Size' }, { name: 'Color' }]),
     ).toBe('XL / Red');
+    expect(
+      combinationLabel({ Color: 'Red', Size: 'XL' }, [{ name: 'color' }, { name: 'SIZE' }]),
+    ).toBe('Red / XL');
+    expect(combinationLabel({ Color: 'Red', Size: 'XL' }, [{ name: 'Size' }])).toBe('XL / Red');
+    expect(combinationLabel({ Color: 'Blue', Size: 'XL' }, [{ name: 'Size' }])).toBe('XL / Blue');
     expect(combinationLabel({ Color: 'Red', Size: 'XL' })).toBe('Red / XL');
-    expect(combinationLabel({ Color: 'Red', Size: 'XL' }, [])).toBe('Red / XL');
-    expect(combinationLabel({ Color: 'Red', Size: 'XL' }, [{ name: 'Material' }])).toBe('Red / XL');
+    expect(combinationLabel({ Size: 'XL', Color: 'Red' }, [])).toBe('Red / XL');
+    expect(combinationLabel({ Size: 'XL', Color: 'Red' }, [{ name: 'Material' }])).toBe('Red / XL');
+    expect(combinationLabel({ Color: '', Size: 'XL' }, [{ name: 'Color' }])).toBe('XL');
   });
 });

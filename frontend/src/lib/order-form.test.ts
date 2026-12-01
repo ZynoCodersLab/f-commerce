@@ -70,13 +70,17 @@ describe('order workflow helpers', () => {
 });
 
 describe('variantLabel', () => {
-  it('follows the option order and skips missing values', () => {
+  it('follows the option order case-insensitively and retains unmatched stored values', () => {
     expect(variantLabel(['Size', 'Color'], { Color: 'Blue', Size: 'M' })).toBe('M / Blue');
+    expect(variantLabel(['color', 'SIZE'], { Color: 'Blue', Size: 'M' })).toBe('Blue / M');
+    expect(variantLabel(['Size'], { Color: 'Red', Size: 'XL' })).toBe('XL / Red');
+    expect(variantLabel(['Size'], { Color: 'Blue', Size: 'XL' })).toBe('XL / Blue');
     expect(variantLabel(['Size', 'Color'], { Color: 'Blue' })).toBe('Blue');
   });
 
-  it('falls back to stored values and returns null when empty', () => {
+  it('falls back to stored values in deterministic order and returns null when empty', () => {
     expect(variantLabel([], { Size: 'S' })).toBe('S');
+    expect(variantLabel([], { Size: 'XL', Color: 'Red' })).toBe('Red / XL');
     expect(variantLabel([], {})).toBeNull();
   });
 });
