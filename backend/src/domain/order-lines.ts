@@ -104,11 +104,20 @@ export function mergeOrderLines(entries: ResolvedLine[]): OrderWriteItem[] {
   });
 }
 
-/** Resolve and merge create lines against a catalog snapshot; 400 checks run before 409 VARIANT_ARCHIVED. */
+export interface ResolvedOrderLinesResult {
+  items: OrderWriteItem[];
+  archivedError: VariantArchivedError | null;
+}
+
+/**
+ * Resolve and merge create lines against a catalog snapshot. Returns the first
+ * archived variant error instead of throwing early so callers can run total
+ * and discount 400 checks before surfacing 409 VARIANT_ARCHIVED (AC-9).
+ */
 export function resolveCreateOrderLines(
   inputs: OrderCreateLineInput[],
   catalog: OrderCatalogMap,
-): OrderWriteItem[] {
+): ResolvedOrderLinesResult {
   const resolvedLines: ResolvedLine[] = [];
   let firstArchivedError: VariantArchivedError | null = null;
 
@@ -126,17 +135,20 @@ export function resolveCreateOrderLines(
     resolvedLines.push(line);
   }
 
-  if (firstArchivedError) throw firstArchivedError;
-
-  return mergeOrderLines(resolvedLines);
+  return { items: mergeOrderLines(resolvedLines), archivedError: firstArchivedError };
 }
 
-/** Resolve and merge edit lines against stored lines and a catalog snapshot; 400 checks run before 409 VARIANT_ARCHIVED. */
+/**
+ * Resolve and merge edit lines against stored lines and a catalog snapshot.
+ * Returns the first archived variant error instead of throwing early so callers
+ * can run total and discount 400 checks before surfacing 409 VARIANT_ARCHIVED
+ * (AC-9).
+ */
 export function resolveEditOrderLines(
   current: OrderItem[],
   inputs: OrderEditLineInput[],
   catalog: OrderCatalogMap,
-): OrderWriteItem[] {
+): ResolvedOrderLinesResult {
   const currentById = new Map(current.map((item) => [item.id, item]));
   const seenLineIds = new Set<string>();
   const entries: ResolvedLine[] = [];
@@ -179,9 +191,7 @@ export function resolveEditOrderLines(
     });
   }
 
-  if (firstArchivedError) throw firstArchivedError;
-
-  return mergeOrderLines(entries);
+  return { items: mergeOrderLines(entries), archivedError: firstArchivedError };
 }
 
 /** Compute order subtotal and total, enforcing money and discount bounds. */

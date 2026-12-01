@@ -67,8 +67,9 @@ import {
   getTestPool,
 } from '../../test-support/pg-test-database.js';
 import { runWithContext } from '../../infrastructure/database/drizzle/context.js';
+import { DrizzleOrderRepository } from '../../infrastructure/database/drizzle/repositories/order.repository.js';
 import { DrizzleProductRepository } from '../../infrastructure/database/drizzle/repositories/product.repository.js';
-import { DuplicateSkuError } from '../../domain/errors.js';
+import { DuplicateSkuError, ValidationError } from '../../domain/errors.js';
 import type { ProductDto, VariantDto } from '@f-commerce/contracts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -2079,6 +2080,121 @@ describe('product variant archiving routes against PostgreSQL (spec 0011)', () =
       expect(create400Wins.status).toBe(400);
       expect(create400Wins.body.error).toBe('VALIDATION_ERROR');
 
+      // Create: 400 merge and total checks beat 409 VARIANT_ARCHIVED (AC-9)
+      const createMergedOverflow = await request(app)
+        .post('/api/orders')
+        .set(as(OWNER_TOKEN))
+        .send({
+          customerId,
+          source: 'DIRECT',
+          items: [
+            { productId: prod.id, variantId: varS.id, quantity: 600 },
+            { productId: prod.id, variantId: varS.id, quantity: 600 },
+          ],
+        });
+      expect(createMergedOverflow.status).toBe(400);
+      expect(createMergedOverflow.body).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        fields: ['items'],
+      });
+
+      const createConflictingPrices = await request(app)
+        .post('/api/orders')
+        .set(as(OWNER_TOKEN))
+        .send({
+          customerId,
+          source: 'DIRECT',
+          items: [
+            { productId: prod.id, variantId: varS.id, quantity: 1, unitPrice: 1000 },
+            { productId: prod.id, variantId: varS.id, quantity: 1, unitPrice: 1200 },
+          ],
+        });
+      expect(createConflictingPrices.status).toBe(400);
+      expect(createConflictingPrices.body).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        fields: ['items'],
+      });
+
+      const createExcessDiscount = await request(app)
+        .post('/api/orders')
+        .set(as(OWNER_TOKEN))
+        .send({
+          customerId,
+          source: 'DIRECT',
+          discount: 5000,
+          items: [{ productId: prod.id, variantId: varS.id, quantity: 1 }],
+        });
+      expect(createExcessDiscount.status).toBe(400);
+      expect(createExcessDiscount.body).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        fields: ['discount'],
+      });
+
+      // Locked repository create path enforces the same 400-before-VARIANT_ARCHIVED precedence (AC-9, AC-11)
+      const orderRepo = new DrizzleOrderRepository();
+      await expect(
+        inBiz(BIZ, () =>
+          orderRepo.create(
+            {
+              customerId,
+              customerNameSnapshot: 'Precedence Buyer',
+              customerPhoneSnapshot: '01700000000',
+              source: 'DIRECT',
+              deliveryFee: 0,
+              discount: 5000,
+              subtotal: 1000,
+              total: 1000,
+              paidAmount: 0,
+              dueAmount: 1000,
+              shippingAddress: null,
+              notes: null,
+              deliveryDeadline: null,
+              idempotencyKey: null,
+            },
+            [],
+            { changedByUserId: OWNER, changedByName: 'Owner', note: null, fromStatus: null },
+            { businessId: BIZ, userId: OWNER, action: 'ORDER_CREATED' },
+            null,
+            {
+              rawItems: [{ productId: prod.id, variantId: varS.id as string, quantity: 1 }],
+            },
+          ),
+        ),
+      ).rejects.toBeInstanceOf(ValidationError);
+
+      await expect(
+        inBiz(BIZ, () =>
+          orderRepo.create(
+            {
+              customerId,
+              customerNameSnapshot: 'Precedence Buyer',
+              customerPhoneSnapshot: '01700000000',
+              source: 'DIRECT',
+              deliveryFee: 0,
+              discount: 0,
+              subtotal: 1200000,
+              total: 1200000,
+              paidAmount: 0,
+              dueAmount: 1200000,
+              shippingAddress: null,
+              notes: null,
+              deliveryDeadline: null,
+              idempotencyKey: null,
+            },
+            [],
+            { changedByUserId: OWNER, changedByName: 'Owner', note: null, fromStatus: null },
+            { businessId: BIZ, userId: OWNER, action: 'ORDER_CREATED' },
+            null,
+            {
+              rawItems: [
+                { productId: prod.id, variantId: varS.id as string, quantity: 600 },
+                { productId: prod.id, variantId: varS.id as string, quantity: 600 },
+              ],
+            },
+          ),
+        ),
+      ).rejects.toBeInstanceOf(ValidationError);
+
       // Create with set-aside variant S: 409 VARIANT_ARCHIVED beats DUPLICATE_ORDER (without initialPayment) (AC-9)
       const createSetAside = await request(app)
         .post('/api/orders')
@@ -2137,6 +2253,93 @@ describe('product variant archiving routes against PostgreSQL (spec 0011)', () =
           ],
         });
       expect(edit400Wins.status).toBe(400);
+
+      // Edit: 400 merge and total checks beat 409 VARIANT_ARCHIVED (AC-9)
+      const editMergedOverflow = await request(app)
+        .patch(`/api/orders/${order.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: order.version,
+          items: [
+            { productId: prod.id, variantId: varS.id, quantity: 600 },
+            { productId: prod.id, variantId: varS.id, quantity: 600 },
+          ],
+        });
+      expect(editMergedOverflow.status).toBe(400);
+      expect(editMergedOverflow.body).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        fields: ['items'],
+      });
+
+      const editConflictingPrices = await request(app)
+        .patch(`/api/orders/${order.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: order.version,
+          items: [
+            { productId: prod.id, variantId: varS.id, quantity: 1, unitPrice: 1000 },
+            { productId: prod.id, variantId: varS.id, quantity: 1, unitPrice: 1200 },
+          ],
+        });
+      expect(editConflictingPrices.status).toBe(400);
+      expect(editConflictingPrices.body).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        fields: ['items'],
+      });
+
+      const editExcessDiscount = await request(app)
+        .patch(`/api/orders/${order.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: order.version,
+          discount: 5000,
+          items: [{ productId: prod.id, variantId: varS.id, quantity: 1 }],
+        });
+      expect(editExcessDiscount.status).toBe(400);
+      expect(editExcessDiscount.body).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        fields: ['discount'],
+      });
+
+      // Locked repository edit path enforces the same 400-before-VARIANT_ARCHIVED precedence (AC-9, AC-11)
+      await expect(
+        inBiz(BIZ, () =>
+          orderRepo.update(
+            order.id,
+            order.version,
+            { discount: 5000 },
+            null,
+            { businessId: BIZ, userId: OWNER, action: 'ORDER_UPDATED' },
+            {
+              rawItems: [{ productId: prod.id, variantId: varS.id as string, quantity: 1 }],
+              effectiveDeliveryFee: 0,
+              effectiveDiscount: 5000,
+              nonItemChangedFields: ['discount'],
+            },
+          ),
+        ),
+      ).rejects.toBeInstanceOf(ValidationError);
+
+      await expect(
+        inBiz(BIZ, () =>
+          orderRepo.update(
+            order.id,
+            order.version,
+            {},
+            null,
+            { businessId: BIZ, userId: OWNER, action: 'ORDER_UPDATED' },
+            {
+              rawItems: [
+                { productId: prod.id, variantId: varS.id as string, quantity: 600 },
+                { productId: prod.id, variantId: varS.id as string, quantity: 600 },
+              ],
+              effectiveDeliveryFee: 0,
+              effectiveDiscount: 0,
+              nonItemChangedFields: [],
+            },
+          ),
+        ),
+      ).rejects.toBeInstanceOf(ValidationError);
 
       // Edit: 409 VARIANT_ARCHIVED beats TOTAL_BELOW_PAID and CUSTOMER_ARCHIVED (AC-9)
       const editArchivedBeatsPaidAndCust = await request(app)

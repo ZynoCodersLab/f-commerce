@@ -578,14 +578,16 @@ export class DrizzleOrderRepository implements IOrderRepository {
       let dueAmount = data.dueAmount;
 
       if (options?.rawItems !== undefined) {
-        writeItems = resolveCreateOrderLines(options.rawItems, lockedCatalog);
-        const lockedTotals = computeOrderTotals(writeItems, data.deliveryFee, data.discount);
+        const resolved = resolveCreateOrderLines(options.rawItems, lockedCatalog);
+        const lockedTotals = computeOrderTotals(resolved.items, data.deliveryFee, data.discount);
+        if (resolved.archivedError) throw resolved.archivedError;
         if (initialPayment !== null && initialPayment.amount > lockedTotals.total) {
           throw new ValidationError(
             ['initialPayment.amount'],
             'Initial payment cannot exceed the order total',
           );
         }
+        writeItems = resolved.items;
         subtotal = lockedTotals.subtotal;
         total = lockedTotals.total;
         paidAmount = initialPayment !== null ? initialPayment.amount : 0;
@@ -758,7 +760,6 @@ export class DrizzleOrderRepository implements IOrderRepository {
         newRefs,
         extraLockProductIds,
       );
-      this.verifyLockedCatalogRefs(newRefs, lockedCatalog);
 
       let writeChanges: OrderUpdateData = { ...changes };
       let writeItems = items;
@@ -774,6 +775,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
         );
 
         if (lockedOrder.version !== expectedVersion && !allLineIdsStillPresent) {
+          this.verifyLockedCatalogRefs(newRefs, lockedCatalog);
           assertTotalCoversPaid(nextTotal, lockedOrder.paidAmount);
           throw new OrderChangedError();
         }
@@ -782,16 +784,17 @@ export class DrizzleOrderRepository implements IOrderRepository {
           options.effectiveDeliveryFee ?? changes.deliveryFee ?? lockedOrder.deliveryFee;
         const effectiveDiscount =
           options.effectiveDiscount ?? changes.discount ?? lockedOrder.discount;
-        const resolvedItems = resolveEditOrderLines(
+        const resolved = resolveEditOrderLines(
           lockedExistingItems,
           options.rawItems,
           lockedCatalog,
         );
         const lockedTotals = computeOrderTotals(
-          resolvedItems,
+          resolved.items,
           effectiveDeliveryFee,
           effectiveDiscount,
         );
+        if (resolved.archivedError) throw resolved.archivedError;
         nextTotal = lockedTotals.total;
 
         assertTotalCoversPaid(nextTotal, lockedOrder.paidAmount);
@@ -802,14 +805,14 @@ export class DrizzleOrderRepository implements IOrderRepository {
 
         options.assertBeforeWrite?.();
 
-        const itemsActuallyChanged = orderItemsChanged(lockedExistingItems, resolvedItems);
+        const itemsActuallyChanged = orderItemsChanged(lockedExistingItems, resolved.items);
         const nonItemChangedFields = options.nonItemChangedFields ?? [];
         const lockedChangedFields = [
           ...(itemsActuallyChanged ? ['items'] : []),
           ...nonItemChangedFields,
         ];
         effectiveNoOp = lockedChangedFields.length === 0;
-        writeItems = itemsActuallyChanged ? resolvedItems : null;
+        writeItems = itemsActuallyChanged ? resolved.items : null;
         if (!effectiveNoOp) {
           writeChanges = {
             ...changes,
@@ -823,6 +826,7 @@ export class DrizzleOrderRepository implements IOrderRepository {
           });
         }
       } else {
+        this.verifyLockedCatalogRefs(newRefs, lockedCatalog);
         assertTotalCoversPaid(nextTotal, lockedOrder.paidAmount);
 
         if (lockedOrder.version !== expectedVersion) {

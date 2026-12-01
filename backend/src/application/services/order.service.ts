@@ -41,6 +41,7 @@ import {
   OrderCatalogMap,
   orderItemsChanged,
   resolveCreateOrderLines,
+  ResolvedOrderLinesResult,
   resolveEditOrderLines,
 } from '../../domain/order-lines.js';
 import { isUniqueViolation } from './database-errors.js';
@@ -52,6 +53,7 @@ import {
   OrderChangedError,
   OrderLockedError,
   ValidationError,
+  VariantArchivedError,
 } from '../../domain/errors.js';
 
 export interface OrderActor {
@@ -82,8 +84,9 @@ export class OrderService {
       quantity: item.quantity,
       unitPrice: item.unitPrice,
     }));
-    const items = await this.resolveCreateLines(input.items);
+    const { items, archivedError } = await this.resolveCreateLines(input.items);
     const totals = computeOrderTotals(items, input.deliveryFee, input.discount);
+    if (archivedError) throw archivedError;
 
     let resolvedInitialPaymentDate: string | null = null;
     if (input.initialPayment != null) {
@@ -252,6 +255,8 @@ export class OrderService {
     const changes: OrderUpdateData = {};
 
     let nextItems: OrderWriteItem[] | null = null;
+    let resolvedEditItems: OrderWriteItem[] | null = null;
+    let archivedError: VariantArchivedError | null = null;
     let itemsDidChange = false;
     const rawItems: OrderEditLineInput[] | undefined = input.items?.map((entry) => ({
       lineId: entry.lineId,
@@ -262,8 +267,10 @@ export class OrderService {
     }));
     if (input.items !== undefined) {
       const resolved = await this.resolveEditLines(detail.items, input.items);
-      if (orderItemsChanged(detail.items, resolved)) {
-        nextItems = resolved;
+      resolvedEditItems = resolved.items;
+      archivedError = resolved.archivedError;
+      if (orderItemsChanged(detail.items, resolved.items)) {
+        nextItems = resolved.items;
         itemsDidChange = true;
       }
     }
@@ -272,7 +279,7 @@ export class OrderService {
     const discount = input.discount ?? order.discount;
 
     const effectiveLines =
-      nextItems ??
+      resolvedEditItems ??
       detail.items.map((item) => ({
         id: item.id,
         productId: item.productId,
@@ -288,6 +295,7 @@ export class OrderService {
       deliveryFee,
       discount,
     );
+    if (archivedError) throw archivedError;
 
     const nonItemChangedFields: string[] = [];
     let deferredCustomerError: Error | null = null;
@@ -452,7 +460,7 @@ export class OrderService {
     };
   }
 
-  private async resolveCreateLines(items: OrderItemInput[]): Promise<OrderWriteItem[]> {
+  private async resolveCreateLines(items: OrderItemInput[]): Promise<ResolvedOrderLinesResult> {
     const catalog = await this.loadCatalog(items);
     return resolveCreateOrderLines(
       items.map((item) => ({
@@ -468,7 +476,7 @@ export class OrderService {
   private async resolveEditLines(
     current: OrderItem[],
     inputs: OrderItemUpdateInput[],
-  ): Promise<OrderWriteItem[]> {
+  ): Promise<ResolvedOrderLinesResult> {
     const newLineInputs = inputs.filter((input) => input.lineId === undefined);
     const catalog = await this.loadCatalog(newLineInputs);
     return resolveEditOrderLines(
