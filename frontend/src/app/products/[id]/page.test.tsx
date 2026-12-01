@@ -799,4 +799,40 @@ describe('ProductDetailPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Product updated')).toBeVisible();
   });
+
+  // covers spec 0011 AC-7: same-product payload clash on edit shows inline guidance instead of a self-link
+  it('shows inline SKU guidance without a self-link when edit returns a same-product payload DUPLICATE_SKU', async () => {
+    const user = userEvent.setup();
+    const prod = makeProduct();
+    installFetch((url, init) => {
+      if (url === '/api/products/product-1' && init?.method === 'PATCH') {
+        return jsonResponse(409, {
+          error: 'DUPLICATE_SKU',
+          message: 'SKU "OX-S" is used more than once. Each variant needs a unique SKU',
+          existingProductId: 'product-1',
+          existingVariantId: null,
+          archived: false,
+          field: 'variants',
+        });
+      }
+      if (url === '/api/products/product-1') {
+        return jsonResponse(200, { success: true, data: prod });
+      }
+      return standardMetadata()(url);
+    });
+
+    renderPage();
+    await screen.findByRole('heading', { name: 'Oxford shirt' });
+    await user.click(screen.getByRole('button', { name: 'Edit product' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit product' });
+
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+    expect(
+      await within(dialog).findByText('Give every variant, and the product, its own SKU.'),
+    ).toBeVisible();
+    expect(
+      within(dialog).queryByRole('link', { name: 'Open the existing product' }),
+    ).not.toBeInTheDocument();
+  });
 });

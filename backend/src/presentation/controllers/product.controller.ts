@@ -83,6 +83,7 @@ function sendError(res: Response, error: unknown): void {
       existingProductId: error.existingProductId,
       existingVariantId: error.existingVariantId,
       archived: error.archived,
+      ...(error.payloadField === null ? {} : { field: error.payloadField }),
     });
     return;
   }

@@ -337,6 +337,27 @@ describe('product contracts', () => {
     ).toBe(false);
 
     expect(
+      DuplicateSkuErrorSchema.safeParse({
+        error: ProductErrorCode.DUPLICATE_SKU,
+        message: 'SKU used more than once',
+        existingProductId: 'prod-1',
+        existingVariantId: null,
+        archived: false,
+        field: 'variants',
+      }).success,
+    ).toBe(true);
+    expect(
+      DuplicateSkuErrorSchema.safeParse({
+        error: ProductErrorCode.DUPLICATE_SKU,
+        message: 'SKU used more than once',
+        existingProductId: 'prod-1',
+        existingVariantId: null,
+        archived: false,
+        field: 'nope',
+      }).success,
+    ).toBe(false);
+
+    expect(
       VariantNotArchivedErrorSchema.safeParse({
         error: ProductErrorCode.VARIANT_NOT_ARCHIVED,
         message: 'Variant is not archived',

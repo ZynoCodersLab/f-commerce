@@ -29,6 +29,10 @@ const VAR_RED_XL = '55555555-5555-4555-8555-555555555552';
 const VAR_BLUE_XL = '55555555-5555-4555-8555-555555555553';
 
 const actor = { businessId: BUSINESS_ID, userId: USER_ID };
+const productOptions = [
+  { name: 'Color', values: ['Red'] },
+  { name: 'Size', values: ['S', 'XL'] },
+];
 const archivedDate = new Date('2026-11-30T10:00:00.000Z');
 const createdAt = new Date('2026-11-01T00:00:00.000Z');
 const TINY_PNG = Buffer.from(
@@ -268,9 +272,52 @@ describe('ProductService variant archiving rules (spec 0011)', () => {
     });
     const { service } = createMocks(product);
 
-    // Dropping ordered Red / XL while assigning its SKU to product.sku
+    // Dropping active ordered Red / XL while assigning its SKU to product.sku -> archived: false (AC-7)
     await expect(
       service.update(
+        PRODUCT_ID,
+        {
+          version: 3,
+          description: undefined,
+          sku: 'TEE-RXL',
+          options: [
+            { name: 'Color', values: ['Red'] },
+            { name: 'Size', values: ['S'] },
+          ],
+          variants: [{ combination: { Color: 'Red', Size: 'S' }, sku: 'TEE-RS', stockCount: 3 }],
+        },
+        actor,
+      ),
+    ).rejects.toMatchObject({
+      existingProductId: PRODUCT_ID,
+      existingVariantId: VAR_RED_XL,
+      archived: false,
+    });
+
+    // Dropping an already-archived ordered variant while assigning its SKU to product.sku -> archived: true (AC-7)
+    const archivedOrderedProduct = makeProduct({
+      variants: [
+        makeVariant({
+          id: VAR_RED_S,
+          combination: { Color: 'Red', Size: 'S' },
+          sku: 'TEE-RS',
+          position: 0,
+        }),
+        makeVariant({
+          id: VAR_RED_XL,
+          combination: { Color: 'Red', Size: 'XL' },
+          sku: 'TEE-RXL',
+          stockCount: 5,
+          position: 1,
+          archivedAt: archivedDate,
+          hasOrders: true,
+        }),
+      ],
+      setAsideVariants: [],
+    });
+    const { service: archivedService } = createMocks(archivedOrderedProduct);
+    await expect(
+      archivedService.update(
         PRODUCT_ID,
         {
           version: 3,
@@ -380,6 +427,233 @@ describe('ProductService variant archiving rules (spec 0011)', () => {
     await expect(
       service.update(PRODUCT_ID, { version: 3, description: undefined, sku: 'TAKEN-SKU' }, actor),
     ).rejects.toEqual(new DuplicateSkuError('other-prod', 'other-var', true));
+  });
+
+  // covers spec 0011 AC-7: a SKU repeated inside the payload returns DUPLICATE_SKU owned by this product
+  it('returns DUPLICATE_SKU for payload-internal SKU clashes instead of a 400 validation error', async () => {
+    const { service, repository } = createMocks();
+
+    // Two incoming rows share a SKU (Red / S already holds TEE-RS in the stored product)
+    await expect(
+      service.update(
+        PRODUCT_ID,
+        {
+          version: 3,
+          description: undefined,
+          sku: undefined,
+          options: productOptions,
+          variants: [
+            { combination: { Color: 'Red', Size: 'S' }, sku: 'TEE-RS', stockCount: 3 },
+            { combination: { Color: 'Red', Size: 'XL' }, sku: 'TEE-RS', stockCount: 12 },
+          ],
+        },
+        actor,
+      ),
+    ).rejects.toEqual(
+      new DuplicateSkuError(
+        PRODUCT_ID,
+        null,
+        false,
+        'SKU "TEE-RS" is used more than once. Each variant needs a unique SKU',
+        'variants',
+      ),
+    );
+
+    // A row reuses the product level SKU
+    await expect(
+      service.update(
+        PRODUCT_ID,
+        {
+          version: 3,
+          description: undefined,
+          sku: 'TEE-BASE',
+          options: productOptions,
+          variants: [
+            { combination: { Color: 'Red', Size: 'S' }, sku: 'TEE-BASE', stockCount: 3 },
+            { combination: { Color: 'Red', Size: 'XL' }, sku: 'TEE-RXL', stockCount: 12 },
+          ],
+        },
+        actor,
+      ),
+    ).rejects.toEqual(
+      new DuplicateSkuError(
+        PRODUCT_ID,
+        null,
+        false,
+        'SKU "TEE-BASE" is used by both the product and a variant. Each SKU must be unique',
+        'sku',
+      ),
+    );
+    expect(repository.update).not.toHaveBeenCalled();
+  });
+
+  // covers spec 0011 AC-7: two new rows sharing a SKU on create, product+variant clash on create, and two rows sharing the product's own SKU on update
+  it('returns DUPLICATE_SKU for two new rows sharing a SKU on create and two rows sharing the product SKU on update', async () => {
+    const { service, repository } = createMocks();
+
+    // Two brand-new rows sharing each other's SKU on create -> existingProductId '' and field 'variants'
+    await expect(
+      service.create(
+        {
+          name: 'New Tee',
+          description: undefined,
+          categoryId: CATEGORY_ID,
+          sku: 'NEW-BASE',
+          price: 900,
+          stockCount: 0,
+          lowStockThreshold: 5,
+          images: [],
+          options: productOptions,
+          variants: [
+            { combination: { Color: 'Red', Size: 'S' }, sku: 'NEW-DUP', stockCount: 2 },
+            { combination: { Color: 'Red', Size: 'XL' }, sku: 'NEW-DUP', stockCount: 4 },
+          ],
+        },
+        actor,
+      ),
+    ).rejects.toEqual(
+      new DuplicateSkuError(
+        '',
+        null,
+        false,
+        'SKU "NEW-DUP" is used more than once. Each variant needs a unique SKU',
+        'variants',
+      ),
+    );
+
+    // One new row reusing the product SKU on create -> existingProductId '' and field 'sku'
+    await expect(
+      service.create(
+        {
+          name: 'New Tee 2',
+          description: undefined,
+          categoryId: CATEGORY_ID,
+          sku: 'NEW-BASE',
+          price: 900,
+          stockCount: 0,
+          lowStockThreshold: 5,
+          images: [],
+          options: productOptions,
+          variants: [
+            { combination: { Color: 'Red', Size: 'S' }, sku: 'NEW-BASE', stockCount: 2 },
+            { combination: { Color: 'Red', Size: 'XL' }, sku: 'NEW-XL', stockCount: 4 },
+          ],
+        },
+        actor,
+      ),
+    ).rejects.toEqual(
+      new DuplicateSkuError(
+        '',
+        null,
+        false,
+        'SKU "NEW-BASE" is used by both the product and a variant. Each SKU must be unique',
+        'sku',
+      ),
+    );
+
+    // Two rows both sharing the product's own SKU on update -> variant-duplicate check fires first with field 'variants'
+    await expect(
+      service.update(
+        PRODUCT_ID,
+        {
+          version: 3,
+          description: undefined,
+          sku: 'TEE-BASE',
+          options: productOptions,
+          variants: [
+            { combination: { Color: 'Red', Size: 'S' }, sku: 'TEE-BASE', stockCount: 3 },
+            { combination: { Color: 'Red', Size: 'XL' }, sku: 'TEE-BASE', stockCount: 12 },
+          ],
+        },
+        actor,
+      ),
+    ).rejects.toEqual(
+      new DuplicateSkuError(
+        PRODUCT_ID,
+        null,
+        false,
+        'SKU "TEE-BASE" is used more than once. Each variant needs a unique SKU',
+        'variants',
+      ),
+    );
+
+    expect(repository.insert).not.toHaveBeenCalled();
+    expect(repository.update).not.toHaveBeenCalled();
+  });
+
+  // covers spec 0011 AC-7: a repeated incoming SKU owned by another product surfaces that external owner first
+  it('reports an external SKU owner before a payload-internal clash on create and update', async () => {
+    const { service, repository } = createMocks();
+
+    // Create: two incoming variants repeat a SKU held by an archived variant of another product
+    vi.mocked(repository.checkSkuAvailability).mockResolvedValueOnce(
+      new Map([['EXT-ARCH', { productId: 'other-prod', variantId: 'other-var', archived: true }]]),
+    );
+    await expect(
+      service.create(
+        {
+          name: 'Duplicate External Create',
+          description: undefined,
+          categoryId: CATEGORY_ID,
+          sku: 'NEW-BASE',
+          price: 900,
+          stockCount: 0,
+          lowStockThreshold: 5,
+          images: [],
+          options: productOptions,
+          variants: [
+            { combination: { Color: 'Red', Size: 'S' }, sku: 'EXT-ARCH', stockCount: 2 },
+            { combination: { Color: 'Red', Size: 'XL' }, sku: 'EXT-ARCH', stockCount: 4 },
+          ],
+        },
+        actor,
+      ),
+    ).rejects.toEqual(new DuplicateSkuError('other-prod', 'other-var', true));
+
+    // Update: two incoming variants repeat a SKU held by an archived variant of another product
+    vi.mocked(repository.checkSkuAvailability).mockResolvedValueOnce(
+      new Map([['EXT-ARCH', { productId: 'other-prod', variantId: 'other-var', archived: true }]]),
+    );
+    await expect(
+      service.update(
+        PRODUCT_ID,
+        {
+          version: 3,
+          description: undefined,
+          sku: 'TEE-BASE',
+          options: productOptions,
+          variants: [
+            { combination: { Color: 'Red', Size: 'S' }, sku: 'EXT-ARCH', stockCount: 3 },
+            { combination: { Color: 'Red', Size: 'XL' }, sku: 'EXT-ARCH', stockCount: 12 },
+          ],
+        },
+        actor,
+      ),
+    ).rejects.toEqual(new DuplicateSkuError('other-prod', 'other-var', true));
+
+    // Update: product SKU and a variant SKU repeat an active external product SKU
+    vi.mocked(repository.checkSkuAvailability).mockResolvedValueOnce(
+      new Map([['EXT-ACTIVE', { productId: 'other-prod', variantId: null, archived: false }]]),
+    );
+    await expect(
+      service.update(
+        PRODUCT_ID,
+        {
+          version: 3,
+          description: undefined,
+          sku: 'EXT-ACTIVE',
+          options: productOptions,
+          variants: [
+            { combination: { Color: 'Red', Size: 'S' }, sku: 'EXT-ACTIVE', stockCount: 3 },
+            { combination: { Color: 'Red', Size: 'XL' }, sku: 'TEE-RXL', stockCount: 12 },
+          ],
+        },
+        actor,
+      ),
+    ).rejects.toEqual(new DuplicateSkuError('other-prod', null, false));
+
+    expect(repository.insert).not.toHaveBeenCalled();
+    expect(repository.update).not.toHaveBeenCalled();
   });
 
   // covers spec 0011 AC-12: setVariantImage bounds exclude set-aside rows and discard uploads on race errors

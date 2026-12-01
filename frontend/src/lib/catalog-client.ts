@@ -26,6 +26,7 @@ export interface CatalogErrorBody {
   existingProductId?: string;
   existingVariantId?: string | null;
   archived?: boolean;
+  field?: 'sku' | 'variants';
   existingCategoryId?: string;
   productCount?: number;
 }
@@ -69,6 +70,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
       existingVariantId:
         typeof record.existingVariantId === 'string' ? record.existingVariantId : null,
       archived: typeof record.archived === 'boolean' ? record.archived : undefined,
+      field: record.field === 'sku' || record.field === 'variants' ? record.field : undefined,
       existingCategoryId:
         typeof record.existingCategoryId === 'string' ? record.existingCategoryId : undefined,
       productCount: typeof record.productCount === 'number' ? record.productCount : undefined,

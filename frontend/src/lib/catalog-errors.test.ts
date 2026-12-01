@@ -30,6 +30,7 @@ describe('duplicateSkuFromError (spec 0011 AC-7)', () => {
       existingProductId: 'prod-1',
       existingVariantId: 'var-1',
       archived: true,
+      field: null,
     });
 
     const liveProductErr = new CatalogApiError('SKU taken', 409, 'DUPLICATE_SKU', [], {
@@ -42,6 +43,24 @@ describe('duplicateSkuFromError (spec 0011 AC-7)', () => {
       existingProductId: 'prod-2',
       existingVariantId: null,
       archived: false,
+      field: null,
+    });
+
+    // Same product clash: this product owns the SKU, so the notice points inside the form
+    const sameProductErr = new CatalogApiError('SKU taken', 409, 'DUPLICATE_SKU', [], {
+      error: 'DUPLICATE_SKU',
+      message: 'SKU taken',
+      existingProductId: 'prod-1',
+      existingVariantId: null,
+      archived: false,
+      field: 'variants',
+    });
+    expect(duplicateSkuFromError(sameProductErr)).toEqual({
+      message: 'SKU taken',
+      existingProductId: 'prod-1',
+      existingVariantId: null,
+      archived: false,
+      field: 'variants',
     });
   });
 });

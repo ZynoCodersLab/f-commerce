@@ -127,4 +127,71 @@ describe('catalog-client variant archiving and duplicate SKU parsing (spec 0011)
       expect(apiErr.body.archived).toBe(true);
     }
   });
+
+  // covers spec 0011 AC-7: parseResponse preserves same-product payload clash field ('sku' | 'variants') and ignores unknown values
+  it('parses field on same-product 409 DUPLICATE_SKU errors and drops unknown field values', async () => {
+    apiFetchMock
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            error: 'DUPLICATE_SKU',
+            message: 'SKU "DUP" is used more than once. Each variant needs a unique SKU',
+            existingProductId: 'prod-1',
+            existingVariantId: null,
+            archived: false,
+            field: 'variants',
+          },
+          409,
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            error: 'DUPLICATE_SKU',
+            message:
+              'SKU "BASE" is used by both the product and a variant. Each SKU must be unique',
+            existingProductId: '',
+            existingVariantId: null,
+            archived: false,
+            field: 'sku',
+          },
+          409,
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            error: 'DUPLICATE_SKU',
+            message: 'SKU taken',
+            existingProductId: 'prod-2',
+            existingVariantId: null,
+            archived: false,
+            field: 'unknown',
+          },
+          409,
+        ),
+      );
+
+    const payload = {
+      name: 'Shirt',
+      description: undefined,
+      categoryId: 'cat-1',
+      sku: undefined,
+      price: 500,
+      stockCount: 5,
+      lowStockThreshold: 5,
+      images: [],
+      options: [],
+      variants: [],
+    };
+
+    const err1 = (await createProduct(payload).catch((e: unknown) => e)) as CatalogApiError;
+    expect(err1.body.field).toBe('variants');
+
+    const err2 = (await createProduct(payload).catch((e: unknown) => e)) as CatalogApiError;
+    expect(err2.body.field).toBe('sku');
+
+    const err3 = (await createProduct(payload).catch((e: unknown) => e)) as CatalogApiError;
+    expect(err3.body.field).toBeUndefined();
+  });
 });

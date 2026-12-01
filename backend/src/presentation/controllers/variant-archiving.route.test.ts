@@ -67,6 +67,8 @@ import {
   getTestPool,
 } from '../../test-support/pg-test-database.js';
 import { runWithContext } from '../../infrastructure/database/drizzle/context.js';
+import { DrizzleProductRepository } from '../../infrastructure/database/drizzle/repositories/product.repository.js';
+import { DuplicateSkuError } from '../../domain/errors.js';
 import type { ProductDto, VariantDto } from '@f-commerce/contracts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -825,7 +827,7 @@ describe('product variant archiving routes against PostgreSQL (spec 0011)', () =
       const varS = created.variants[0];
       await createOrderForVariant(customerId, created.id, varS.id as string);
 
-      // Case 1: Dropping ordered S while assigning SKU-S to M in the same PATCH -> 409 DUPLICATE_SKU (never 500)
+      // Case 1: Dropping active ordered S while assigning SKU-S to M in the same PATCH -> 409 DUPLICATE_SKU with archived: false (never 500)
       const stealWhileDropping = await request(app)
         .patch(`/api/products/${created.id}`)
         .set(as(OWNER_TOKEN))
@@ -839,15 +841,77 @@ describe('product variant archiving routes against PostgreSQL (spec 0011)', () =
         error: 'DUPLICATE_SKU',
         existingProductId: created.id,
         existingVariantId: varS.id,
+        archived: false,
+      });
+
+      // Confirm the locked repository transaction path matches archived: false for an active dropped row
+      const repo = new DrizzleProductRepository();
+      await expect(
+        inBiz(BIZ, () =>
+          repo.update(
+            created.id,
+            created.version,
+            {
+              options: [{ name: 'Size', values: ['M'] }],
+              variants: [{ combination: { Size: 'M' }, sku: 'SKU-S', stockCount: 5 }],
+            },
+            created.version + 1,
+            ['SKU-PROD', 'SKU-S', 'SKU-M'],
+            { businessId: BIZ, userId: OWNER },
+          ),
+        ),
+      ).rejects.toMatchObject({
+        existingProductId: created.id,
+        existingVariantId: varS.id,
+        archived: false,
+      });
+
+      // Case 1b: Archive S first; dropping an already-archived ordered row while taking its SKU reports archived: true
+      const archivedS = await request(app)
+        .post(`/api/products/${created.id}/variants/${varS.id}/archive`)
+        .set(as(OWNER_TOKEN))
+        .send({ version: created.version });
+      expect(archivedS.status).toBe(200);
+      const archivedVersion = archivedS.body.data.version as number;
+
+      const stealArchivedWhileDropping = await request(app)
+        .patch(`/api/products/${created.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: archivedVersion,
+          options: [{ name: 'Size', values: ['M'] }],
+          variants: [{ combination: { Size: 'M' }, sku: 'SKU-S', stockCount: 5 }],
+        });
+      expect(stealArchivedWhileDropping.status).toBe(409);
+      expect(stealArchivedWhileDropping.body).toMatchObject({
+        error: 'DUPLICATE_SKU',
+        existingProductId: created.id,
+        existingVariantId: varS.id,
         archived: true,
       });
+
+      await expect(
+        inBiz(BIZ, () =>
+          repo.update(
+            created.id,
+            archivedVersion,
+            {
+              options: [{ name: 'Size', values: ['M'] }],
+              variants: [{ combination: { Size: 'M' }, sku: 'SKU-S', stockCount: 5 }],
+            },
+            archivedVersion + 1,
+            ['SKU-PROD', 'SKU-S', 'SKU-M'],
+            { businessId: BIZ, userId: OWNER },
+          ),
+        ),
+      ).rejects.toEqual(new DuplicateSkuError(created.id, varS.id as string, true));
 
       // Set S aside cleanly
       const dropped = await request(app)
         .patch(`/api/products/${created.id}`)
         .set(as(OWNER_TOKEN))
         .send({
-          version: created.version,
+          version: archivedVersion,
           options: [{ name: 'Size', values: ['M'] }],
           variants: [{ combination: { Size: 'M' }, sku: 'SKU-M', stockCount: 5 }],
         });
@@ -942,6 +1006,60 @@ describe('product variant archiving routes against PostgreSQL (spec 0011)', () =
         existingVariantId: varS.id,
         archived: true,
       });
+
+      // Case 6b: Repeating SKU-S across two incoming variants on create or edit still reports the external archived owner
+      const repeatedExternalCreate = await request(app)
+        .post('/api/products')
+        .set(as(OWNER_TOKEN))
+        .send({
+          name: 'Repeated External Create',
+          categoryId: catId,
+          sku: 'OTHER-PROD',
+          price: 500,
+          stockCount: 0,
+          options: [{ name: 'Size', values: ['S', 'M'] }],
+          variants: [
+            { combination: { Size: 'S' }, sku: 'SKU-S', stockCount: 2 },
+            { combination: { Size: 'M' }, sku: 'SKU-S', stockCount: 2 },
+          ],
+        });
+      expect(repeatedExternalCreate.status).toBe(409);
+      expect(repeatedExternalCreate.body).toMatchObject({
+        error: 'DUPLICATE_SKU',
+        existingProductId: created.id,
+        existingVariantId: varS.id,
+        archived: true,
+      });
+      expect(repeatedExternalCreate.body.field).toBeUndefined();
+
+      const other = await createVariantProduct(catId, {
+        name: 'Other Shirt',
+        sku: 'OTHER-BASE',
+        options: [{ name: 'Size', values: ['S', 'M'] }],
+        variants: [
+          { combination: { Size: 'S' }, sku: 'OTHER-S', stockCount: 2 },
+          { combination: { Size: 'M' }, sku: 'OTHER-M', stockCount: 2 },
+        ],
+      });
+      const repeatedExternalUpdate = await request(app)
+        .patch(`/api/products/${other.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: other.version,
+          options: [{ name: 'Size', values: ['S', 'M'] }],
+          variants: [
+            { combination: { Size: 'S' }, sku: 'SKU-S', stockCount: 2 },
+            { combination: { Size: 'M' }, sku: 'SKU-S', stockCount: 2 },
+          ],
+        });
+      expect(repeatedExternalUpdate.status).toBe(409);
+      expect(repeatedExternalUpdate.body).toMatchObject({
+        error: 'DUPLICATE_SKU',
+        existingProductId: created.id,
+        existingVariantId: varS.id,
+        archived: true,
+      });
+      expect(repeatedExternalUpdate.body.field).toBeUndefined();
     });
   });
 

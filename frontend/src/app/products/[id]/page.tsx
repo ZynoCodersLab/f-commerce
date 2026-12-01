@@ -1313,18 +1313,24 @@ export default function ProductDetailPage() {
                     : 'That SKU is already in use'}
                 </p>
                 <p>{duplicate.message}</p>
-                <Link
-                  className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
-                  href={`/products/${duplicate.existingProductId}`}
-                >
-                  Open the existing product
-                </Link>
-                {duplicate.archived && (
-                  <p className="text-sm">
-                    {duplicate.existingVariantId !== null
-                      ? 'Restore that variant or choose a different SKU.'
-                      : 'Restore that product before reusing its SKU, or choose a different SKU.'}
-                  </p>
+                {duplicate.field !== null || duplicate.existingProductId === '' ? (
+                  <p className="text-sm">Give every variant, and the product, its own SKU.</p>
+                ) : (
+                  <>
+                    <Link
+                      className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
+                      href={`/products/${duplicate.existingProductId}`}
+                    >
+                      Open the existing product
+                    </Link>
+                    {duplicate.archived && (
+                      <p className="text-sm">
+                        {duplicate.existingVariantId !== null
+                          ? 'Restore that variant or choose a different SKU.'
+                          : 'Restore that product before reusing its SKU, or choose a different SKU.'}
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
             </Alert>

@@ -768,4 +768,47 @@ describe('ProductsPage', () => {
 
     expect(await within(dialog).findByText('That SKU is already in use')).toBeVisible();
   });
+
+  // covers spec 0011 AC-7: same-product payload clash on create hides existing-product link
+  it('shows inline SKU guidance without an existing-product link on create payload DUPLICATE_SKU', async () => {
+    const user = userEvent.setup();
+    installedFetch((url, init) => {
+      if (url === '/api/products' && init?.method === 'POST') {
+        return jsonResponse(409, {
+          error: 'DUPLICATE_SKU',
+          message: 'SKU "DUP-1" is used more than once. Each variant needs a unique SKU',
+          existingProductId: '',
+          existingVariantId: null,
+          archived: false,
+          field: 'variants',
+        });
+      }
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, { success: true, data: { items: [], nextCursor: null } });
+      }
+      if (url === '/api/categories') {
+        return jsonResponse(200, { success: true, data: [category] });
+      }
+      if (url === '/api/business/me') {
+        return jsonResponse(200, { success: true, data: { currency: 'BDT' } });
+      }
+      return undefined;
+    });
+
+    renderPage();
+    await screen.findByText('No products yet');
+    await user.click(screen.getAllByRole('button', { name: /add product/i })[0]);
+    const dialog = await screen.findByRole('dialog', { name: 'Add product' });
+
+    await user.type(within(dialog).getByLabelText('Product name'), 'Scarf');
+    await user.type(within(dialog).getByLabelText('Price'), '400');
+    await user.click(within(dialog).getByRole('button', { name: 'Save product' }));
+
+    expect(
+      await within(dialog).findByText('Give every variant, and the product, its own SKU.'),
+    ).toBeVisible();
+    expect(
+      within(dialog).queryByRole('link', { name: 'Open the existing product' }),
+    ).not.toBeInTheDocument();
+  });
 });

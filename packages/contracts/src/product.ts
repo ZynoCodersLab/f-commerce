@@ -346,6 +346,8 @@ export const DuplicateSkuErrorSchema = z.object({
   existingProductId: z.string(),
   existingVariantId: z.string().nullable(),
   archived: z.boolean(),
+  /** Set when a SKU in the request repeats inside the same product. */
+  field: z.enum(['sku', 'variants']).optional(),
 });
 
 export const ProductChangedErrorSchema = z.object({

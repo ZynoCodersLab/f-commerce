@@ -389,9 +389,14 @@ export class ProductService {
       }
     }
 
-    const reservedInProduct = new Map<string, string>();
+    const reservedInProduct = new Map<string, { variantId: string; archived: boolean }>();
     for (const row of setAsideVariants) {
-      if (row.sku && row.id) reservedInProduct.set(row.sku, row.id);
+      if (row.sku && row.id) {
+        reservedInProduct.set(row.sku, {
+          variantId: row.id,
+          archived: product.isArchived || row.archivedAt != null,
+        });
+      }
     }
     if (input.variants !== undefined) {
       for (const row of product.variants) {
@@ -401,22 +406,25 @@ export class ProductService {
           row.hasOrders &&
           !incomingKeys.has(combinationKey(row.combination))
         ) {
-          reservedInProduct.set(row.sku, row.id);
+          reservedInProduct.set(row.sku, {
+            variantId: row.id,
+            archived: product.isArchived || row.archivedAt != null,
+          });
         }
       }
     }
 
     if (targetSku) {
-      const ownerVariantId = reservedInProduct.get(targetSku);
-      if (ownerVariantId) {
-        throw new DuplicateSkuError(id, ownerVariantId, true);
+      const owner = reservedInProduct.get(targetSku);
+      if (owner) {
+        throw new DuplicateSkuError(id, owner.variantId, owner.archived);
       }
     }
     for (const variant of effectiveNextVariants) {
       if (!variant.isReturning && variant.sku) {
-        const ownerVariantId = reservedInProduct.get(variant.sku);
-        if (ownerVariantId) {
-          throw new DuplicateSkuError(id, ownerVariantId, true);
+        const owner = reservedInProduct.get(variant.sku);
+        if (owner) {
+          throw new DuplicateSkuError(id, owner.variantId, owner.archived);
         }
       }
     }
@@ -789,8 +797,10 @@ export class ProductService {
   }
 
   /**
-   * Check every SKU the write would store. Payload-internal duplicates are a
-   * validation failure; a clash with another product is a DUPLICATE_SKU.
+   * Check every SKU the write would store. External owners take precedence so a
+   * repeated SKU that already belongs to another product reports that owner and
+   * its archived state; otherwise a SKU repeated inside the payload returns
+   * DUPLICATE_SKU owned by this product.
    */
   private async assertSkuAvailability(
     productSku: string | null | undefined,
@@ -802,28 +812,46 @@ export class ProductService {
       .map((variant) => variant.sku)
       .filter((sku): sku is string => sku !== undefined && sku !== '');
     const seen = new Set<string>();
+    let duplicateVariantSku: string | null = null;
     for (const sku of variantSkus) {
-      if (seen.has(sku)) {
-        throw new ValidationError(['variants'], 'Variant SKUs must be unique');
+      if (seen.has(sku) && duplicateVariantSku === null) {
+        duplicateVariantSku = sku;
       }
       seen.add(sku);
     }
-    if (productSku && seen.has(productSku)) {
-      throw new ValidationError(['sku'], 'Product and variant SKUs must be unique');
-    }
+    const productClashesWithVariant = Boolean(productSku && seen.has(productSku));
 
-    const all = productSku ? [productSku, ...seen] : [...seen];
+    const all = productSku ? [...new Set([productSku, ...seen])] : [...seen];
     // Extra current SKUs are locked so a value being released by another
     // transaction has committed (or rolled back) before we inspect its owner.
     const lockSkus = [...new Set([...all, ...extraLockSkus])];
-    if (lockSkus.length === 0) return;
-
-    const owners = await this.repository.checkSkuAvailability(lockSkus, excludeProductId);
-    for (const sku of all) {
-      const owner = owners.get(sku);
-      if (owner) {
-        throw new DuplicateSkuError(owner.productId, owner.variantId, owner.archived);
+    if (lockSkus.length > 0) {
+      const owners = await this.repository.checkSkuAvailability(lockSkus, excludeProductId);
+      for (const sku of all) {
+        const owner = owners.get(sku);
+        if (owner) {
+          throw new DuplicateSkuError(owner.productId, owner.variantId, owner.archived);
+        }
       }
+    }
+
+    if (duplicateVariantSku !== null) {
+      throw new DuplicateSkuError(
+        excludeProductId ?? '',
+        null,
+        false,
+        `SKU "${duplicateVariantSku}" is used more than once. Each variant needs a unique SKU`,
+        'variants',
+      );
+    }
+    if (productClashesWithVariant && productSku) {
+      throw new DuplicateSkuError(
+        excludeProductId ?? '',
+        null,
+        false,
+        `SKU "${productSku}" is used by both the product and a variant. Each SKU must be unique`,
+        'sku',
+      );
     }
   }
 

@@ -348,36 +348,51 @@ export class DrizzleProductRepository implements IProductRepository {
         // AC-7: check SKUs held by untouched set aside rows, newly set aside
         // rows, and returning set aside rows (using their stored SKUs) against
         // targetProductSku and all other incoming rows before writing anything.
-        const reservedInProduct = new Map<string, string>();
+        const reservedInProduct = new Map<string, { variantId: string; archived: boolean }>();
         for (const row of untouchedSetAside) {
-          if (row.sku) reservedInProduct.set(row.sku, row.id);
+          if (row.sku) {
+            reservedInProduct.set(row.sku, {
+              variantId: row.id,
+              archived: currentProduct.isArchived || row.archivedAt !== null,
+            });
+          }
         }
         for (const row of toSetAside) {
-          if (row.sku) reservedInProduct.set(row.sku, row.id);
+          if (row.sku) {
+            reservedInProduct.set(row.sku, {
+              variantId: row.id,
+              archived: currentProduct.isArchived || row.archivedAt !== null,
+            });
+          }
         }
         for (const entry of returningSetAside) {
-          if (entry.row.sku) reservedInProduct.set(entry.row.sku, entry.row.id);
+          if (entry.row.sku) {
+            reservedInProduct.set(entry.row.sku, {
+              variantId: entry.row.id,
+              archived: currentProduct.isArchived || entry.row.archivedAt !== null,
+            });
+          }
         }
 
         if (targetProductSku) {
-          const ownerVariantId = reservedInProduct.get(targetProductSku);
-          if (ownerVariantId) {
-            throw new DuplicateSkuError(id, ownerVariantId, true);
+          const owner = reservedInProduct.get(targetProductSku);
+          if (owner) {
+            throw new DuplicateSkuError(id, owner.variantId, owner.archived);
           }
         }
         for (const entry of retainedMatrix) {
           if (entry.variant.sku) {
-            const ownerVariantId = reservedInProduct.get(entry.variant.sku);
-            if (ownerVariantId) {
-              throw new DuplicateSkuError(id, ownerVariantId, true);
+            const owner = reservedInProduct.get(entry.variant.sku);
+            if (owner) {
+              throw new DuplicateSkuError(id, owner.variantId, owner.archived);
             }
           }
         }
         for (const row of newRows) {
           if (row.sku) {
-            const ownerVariantId = reservedInProduct.get(row.sku);
-            if (ownerVariantId) {
-              throw new DuplicateSkuError(id, ownerVariantId, true);
+            const owner = reservedInProduct.get(row.sku);
+            if (owner) {
+              throw new DuplicateSkuError(id, owner.variantId, owner.archived);
             }
           }
         }

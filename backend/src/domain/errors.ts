@@ -129,12 +129,16 @@ export class ProductInUseError extends ConflictError {
   }
 }
 
+/** A SKU the incoming payload repeats. `variants` repeats a row SKU, `sku` collides with the product SKU. */
+export type PayloadSkuClashField = 'sku' | 'variants';
+
 export class DuplicateSkuError extends ConflictError {
   constructor(
     public readonly existingProductId: string,
     public readonly existingVariantId: string | null,
     public readonly archived: boolean,
     message: string = 'A product or variant with this SKU already exists in this business',
+    public readonly payloadField: PayloadSkuClashField | null = null,
   ) {
     super(message);
   }
