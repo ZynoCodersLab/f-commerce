@@ -1061,6 +1061,52 @@ describe('product variant archiving routes against PostgreSQL (spec 0011)', () =
         archived: true,
       });
       expect(repeatedExternalUpdate.body.field).toBeUndefined();
+
+      // Case 7: Returning set-aside S with padded combination ignores its incoming SKU even when it matches another row or an external product (AC-5, AC-7)
+      const paddedReturnSiblingSku = await request(app)
+        .patch(`/api/products/${created.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: dropped.body.data.version,
+          options: [{ name: 'Size', values: ['S', 'M'] }],
+          variants: [
+            { combination: { ' Size ': ' S ' }, sku: 'SKU-M', stockCount: 0 },
+            { combination: { Size: 'M' }, sku: 'SKU-M', stockCount: 5 },
+          ],
+        });
+      expect(paddedReturnSiblingSku.status).toBe(200);
+      expect(
+        (paddedReturnSiblingSku.body.data as ProductDto).variants.find((v) => v.id === varS.id)
+          ?.sku,
+      ).toBe('SKU-S');
+
+      // Set S aside again, then return it with a padded combination carrying an externally owned SKU ('OTHER-S')
+      const droppedAgain = await request(app)
+        .patch(`/api/products/${created.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: paddedReturnSiblingSku.body.data.version,
+          options: [{ name: 'Size', values: ['M'] }],
+          variants: [{ combination: { Size: 'M' }, sku: 'SKU-M', stockCount: 5 }],
+        });
+      expect(droppedAgain.status).toBe(200);
+
+      const paddedReturnExternalSku = await request(app)
+        .patch(`/api/products/${created.id}`)
+        .set(as(OWNER_TOKEN))
+        .send({
+          version: droppedAgain.body.data.version,
+          options: [{ name: 'Size', values: ['S', 'M'] }],
+          variants: [
+            { combination: { ' Size ': ' S ' }, sku: 'OTHER-S', stockCount: 0 },
+            { combination: { Size: 'M' }, sku: 'SKU-M', stockCount: 5 },
+          ],
+        });
+      expect(paddedReturnExternalSku.status).toBe(200);
+      expect(
+        (paddedReturnExternalSku.body.data as ProductDto).variants.find((v) => v.id === varS.id)
+          ?.sku,
+      ).toBe('SKU-S');
     });
   });
 

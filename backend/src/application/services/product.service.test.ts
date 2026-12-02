@@ -656,6 +656,92 @@ describe('ProductService variant archiving rules (spec 0011)', () => {
     expect(repository.update).not.toHaveBeenCalled();
   });
 
+  // covers spec 0011 AC-5, AC-7: padded returning set-aside combinations match stored rows so their ignored incoming SKU never triggers a false duplicate
+  it('ignores a returning set-aside row incoming SKU even when its combination has padded whitespace', async () => {
+    const setAsideBlueXl = makeVariant({
+      id: VAR_BLUE_XL,
+      combination: { Color: 'Blue', Size: 'XL' },
+      sku: 'TEE-BXL',
+      stockCount: 8,
+      position: null,
+      archivedAt: archivedDate,
+      hasOrders: true,
+    });
+    const product = makeProduct({
+      options: [
+        { name: 'Color', values: ['Red'] },
+        { name: 'Size', values: ['XL'] },
+      ],
+      variants: [
+        makeVariant({
+          id: VAR_RED_XL,
+          combination: { Color: 'Red', Size: 'XL' },
+          sku: 'SHARED',
+          stockCount: 5,
+          position: 0,
+        }),
+      ],
+      setAsideVariants: [setAsideBlueXl],
+    });
+    const { service, repository } = createMocks(product);
+
+    // 1) Ignored incoming SKU duplicates another row's effective SKU ('SHARED')
+    await expect(
+      service.update(
+        PRODUCT_ID,
+        {
+          version: 3,
+          description: undefined,
+          sku: undefined,
+          options: [
+            { name: 'Color', values: ['Red', 'Blue'] },
+            { name: 'Size', values: ['XL'] },
+          ],
+          variants: [
+            { combination: { Color: 'Red', Size: 'XL' }, sku: 'SHARED', stockCount: 5 },
+            {
+              combination: { ' Color ': ' Blue ', ' Size ': ' XL ' },
+              sku: 'SHARED',
+              stockCount: 0,
+            },
+          ],
+        },
+        actor,
+      ),
+    ).resolves.toBeDefined();
+
+    // 2) Ignored incoming SKU duplicates an externally owned SKU ('EXT-TAKEN')
+    vi.mocked(repository.checkSkuAvailability).mockImplementationOnce(async (skus) =>
+      skus.includes('EXT-TAKEN')
+        ? new Map([['EXT-TAKEN', { productId: 'other-prod', variantId: null, archived: false }]])
+        : new Map(),
+    );
+    await expect(
+      service.update(
+        PRODUCT_ID,
+        {
+          version: 3,
+          description: undefined,
+          sku: undefined,
+          options: [
+            { name: 'Color', values: ['Red', 'Blue'] },
+            { name: 'Size', values: ['XL'] },
+          ],
+          variants: [
+            { combination: { Color: 'Red', Size: 'XL' }, sku: 'SHARED', stockCount: 5 },
+            {
+              combination: { ' Color ': ' Blue ', ' Size ': ' XL ' },
+              sku: 'EXT-TAKEN',
+              stockCount: 0,
+            },
+          ],
+        },
+        actor,
+      ),
+    ).resolves.toBeDefined();
+    expect(repository.update).toHaveBeenCalledTimes(2);
+  });
+
   // covers spec 0011 AC-12: setVariantImage bounds exclude set-aside rows and discard uploads on race errors
   it('rejects setVariantImage past matrix length when set-aside rows exist and discards uploads on non-ok writes', async () => {
     const product = makeProduct({

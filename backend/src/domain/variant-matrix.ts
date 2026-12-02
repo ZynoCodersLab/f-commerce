@@ -227,11 +227,11 @@ function buildCrossProduct(options: OptionShape[]): Record<string, string>[] {
   return result;
 }
 
-/** Stable identity for a combination that ignores option and value casing. */
+/** Stable identity for a combination that ignores option and value casing and surrounding whitespace. */
 export function combinationKey(combination: Record<string, string>): string {
   return JSON.stringify(
     Object.entries(combination)
-      .map(([name, value]) => [name.toLowerCase(), value.toLowerCase()])
+      .map(([name, value]) => [name.trim().toLowerCase(), value.trim().toLowerCase()])
       .sort(([left], [right]) => left.localeCompare(right)),
   );
 }

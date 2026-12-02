@@ -137,11 +137,14 @@ describe('validateVariantMatrix', () => {
   });
 });
 
-// covers spec 0011 AC-5: combinationKey matches stored and incoming combinations regardless of key order or case
+// covers spec 0011 AC-5: combinationKey matches stored and incoming combinations regardless of key order, case, or surrounding whitespace
 describe('combinationKey', () => {
-  it('produces identical keys regardless of property order or casing', () => {
+  it('produces identical keys regardless of property order, casing, or padding', () => {
     expect(combinationKey({ Color: 'Red', Size: 'XL' })).toBe(
       combinationKey({ size: 'xl', color: 'RED' }),
+    );
+    expect(combinationKey({ Color: 'Red', Size: 'XL' })).toBe(
+      combinationKey({ ' Color ': ' Red ', ' Size ': ' XL ' }),
     );
     expect(combinationKey({ Color: 'Red', Size: 'XL' })).not.toBe(
       combinationKey({ Color: 'Blue', Size: 'XL' }),
