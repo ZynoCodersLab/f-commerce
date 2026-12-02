@@ -10,31 +10,31 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 
 ## At a glance
 
-| #   | Feature                           | Phase      | Status      |
-| --- | --------------------------------- | ---------- | ----------- |
-| 1   | Stack & architecture              | Foundation | done        |
-| 2   | Data model                        | Foundation | done        |
-| 3   | Coding standards & tooling        | Foundation | done        |
-| 4   | Design system & UI foundation     | Foundation | done        |
-| 5   | Authentication & tenant isolation | Slice 1    | done        |
-| 6   | Business profile & onboarding     | Slice 1    | done        |
-| 7   | Customers                         | Slice 1    | done        |
-| 8   | Products & categories             | Slice 2    | done        |
-| 9   | Orders (CRUD + status workflow)   | Slice 2    | done        |
-| 10  | Payments                          | Slice 2    | done        |
-| 11  | Inventory management              | Slice 4    | planned     |
-| 12  | Delivery & shipping               | Slice 4    | planned     |
-| 13  | Expenses & profit calculation     | Slice 4    | planned     |
-| 14  | Dashboard                         | Slice 4    | planned     |
-| 15  | Reports                           | Slice 5    | planned     |
-| 16  | Search & filters                  | Slice 5    | planned     |
-| 17  | Notifications                     | Slice 5    | planned     |
-| 18  | Invoice generation                | Slice 5    | planned     |
-| 19  | OAuth provider login              | Slice 3    | planned     |
-| 20  | Marketing site                    | Launch     | planned     |
-| 21  | Product variant archiving         | Slice 2    | in-progress |
-| 22  | Business timezone                 | Slice 1    | done        |
-| 23  | Team & staff invites              | Slice 1    | done        |
+| #   | Feature                           | Phase      | Status  |
+| --- | --------------------------------- | ---------- | ------- |
+| 1   | Stack & architecture              | Foundation | done    |
+| 2   | Data model                        | Foundation | done    |
+| 3   | Coding standards & tooling        | Foundation | done    |
+| 4   | Design system & UI foundation     | Foundation | done    |
+| 5   | Authentication & tenant isolation | Slice 1    | done    |
+| 6   | Business profile & onboarding     | Slice 1    | done    |
+| 7   | Customers                         | Slice 1    | done    |
+| 8   | Products & categories             | Slice 2    | done    |
+| 9   | Orders (CRUD + status workflow)   | Slice 2    | done    |
+| 10  | Payments                          | Slice 2    | done    |
+| 11  | Inventory management              | Slice 4    | planned |
+| 12  | Delivery & shipping               | Slice 4    | planned |
+| 13  | Expenses & profit calculation     | Slice 4    | planned |
+| 14  | Dashboard                         | Slice 4    | planned |
+| 15  | Reports                           | Slice 5    | planned |
+| 16  | Search & filters                  | Slice 5    | planned |
+| 17  | Notifications                     | Slice 5    | planned |
+| 18  | Invoice generation                | Slice 5    | planned |
+| 19  | OAuth provider login              | Slice 3    | planned |
+| 20  | Marketing site                    | Launch     | planned |
+| 21  | Product variant archiving         | Slice 2    | done    |
+| 22  | Business timezone                 | Slice 1    | done    |
+| 23  | Team & staff invites              | Slice 1    | done    |
 
 ## Foundations
 
@@ -237,7 +237,7 @@ Payment methods (cash, cash on delivery, bKash, Nagad, bank transfer, debit or c
 - [x] Review it (fresh model): `/check review payments` · earlier pass on MiniMax M2.7 over Gemini 4 Neon ([2026-11-28](../reviews/2026-11-28-feat-payments.md)); pass on Claude Sonnet 4.6 over Gemini 4 Neon on 2026-11-28 requested changes, 1 major (`::int` overflow in ledger summary), 4 minors, 4 nits, see [2026-11-28 b](../reviews/2026-11-28-feat-payments-b.md); latest pass on GLM-5.3-Flash over Gemini 4 Neon on 2026-11-29 approved with nits, 2 minors and 3 nits, see [2026-11-29 c](../reviews/2026-11-29-feat-payments-c.md).
 - [x] Document it: `/document payments` · PR description drafted on 2026-11-29.
 
-### 21. Product variant archiving · in-progress
+### 21. Product variant archiving · done
 
 Let a seller retire a variant without deleting it, so past order lines keep a live reference and a later restock or restore can find it again.
 **Done when:** an archived variant leaves the new order and product pickers, stays readable on old orders through its stored label, and can be restored with its identity and SKU intact.
@@ -253,7 +253,7 @@ Let a seller retire a variant without deleting it, so past order lines keep a li
 - [x] Verify it: `/check verify product variant archiving` · all 19 acceptance criteria and every specced surface verified at runtime on 2026-11-30 against the live Next.js proxy, Express API, PostgreSQL (migration `0012` columns, check constraint, and partial index live on `f-commerce` and `f-commerce-test`), and Cloudinary (155 contract, 434 frontend, and 14 PostgreSQL backend integration tests, lint, typecheck, format check, workspace build, 21 live API checks, 4 Playwright E2E runs, and all 14 live desktop and mobile browser scenarios in light and dark themes with zero console, page, or 5xx errors). See [verify.md](../specs/0011-product-variant-archiving/verify.md).
 - [x] Test it: `/test product variant archiving` · 163 contract, 671 backend, and 450 frontend Vitest tests pass; 6 variant archiving Playwright E2E runs pass on desktop and mobile; lint, typecheck, and format checks clean.
 - [x] Review it (fresh model): `/check review product variant archiving` — See [2026-12-02 c](../reviews/2026-12-02-feat-product-variant-archiving-c.md), changes requested on moonshotai/kimi-k3.1-pro, 1 major and no blockers: the archived-variant 409 guard ran before the required 400 merge and total validation. Fixed in `c0cd0b3` (deferring `VARIANT_ARCHIVED` until after `mergeOrderLines` and `computeOrderTotals` across service and locked repository paths) and pinned by unit, HTTP, and direct repository tests. Earlier passes: [2026-11-30](../reviews/2026-11-30-feat-product-variant-archiving.md) (DeepSeek V4.1 Flash, approve with nits), [2026-12-01](../reviews/2026-12-01-feat-product-variant-archiving.md) (gpt-6-luna, approve with nits), [2026-12-01 b](../reviews/2026-12-01-feat-product-variant-archiving-b.md) (GLM-5.3-Flash, approve with nits), [2026-12-02](../reviews/2026-12-02-feat-product-variant-archiving.md) (MiniMax-M2.7, approve with nits), and [2026-12-02 b](../reviews/2026-12-02-feat-product-variant-archiving-b.md) (Kimi K3.1 Pro, locked snapshots and variant labels fixed in `9800946`; pre-existing stock lost-update gap deferred to Feature 11 in spec 0011). Latest pass: [2026-12-02 d](../reviews/2026-12-02-feat-product-variant-archiving-d.md), approve with nits on Kimi K3.1 Pro, no blockers or majors, 1 minor: padded combination text in the pre-validation effective-SKU matching could reject a valid returning set-aside row with a misleading duplicate SKU 409 (now fixed by trimming keys and values in `combinationKey` and pinned by domain, service, and PostgreSQL route tests); the AC-9 precedence fix is verified and all configured suites pass.
-- [ ] Document it: `/document product variant archiving`
+- [x] Document it: `/document product variant archiving` · PR description drafted on 2026-12-02.
 
 ## Slice 3: OAuth login
 
