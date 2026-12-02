@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { Button, Dialog, Field, Input, Select, Textarea } from './primitives';
+import { Alert, Button, Dialog, Field, Input, RecordCard, Select, Textarea } from './primitives';
 
 describe('primitives', () => {
   it('associates a field error and description with the control', () => {
@@ -180,5 +180,28 @@ describe('primitives', () => {
     await user.click(screen.getByRole('button', { name: 'Close dialog' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(trigger).toHaveFocus();
+  });
+
+  // covers spec 0011 AC-12, AC-14, AC-19: Alert warning role and RecordCard muted styling
+  it('renders warning alerts as polite status regions, danger alerts as assertive alerts, and muted record cards', () => {
+    render(
+      <>
+        <Alert variant="warning">1 variant with past orders will be set aside</Alert>
+        <Alert variant="danger">Cannot archive the last active variant</Alert>
+        <RecordCard muted>Archived variant row</RecordCard>
+        <RecordCard>Active variant row</RecordCard>
+      </>,
+    );
+
+    const warning = screen.getByRole('status');
+    expect(warning).toHaveTextContent('1 variant with past orders will be set aside');
+    expect(warning).toHaveAttribute('aria-live', 'polite');
+
+    const danger = screen.getByRole('alert');
+    expect(danger).toHaveTextContent('Cannot archive the last active variant');
+    expect(danger).toHaveAttribute('aria-live', 'assertive');
+
+    expect(screen.getByText('Archived variant row').className).toContain('bg-surface-muted');
+    expect(screen.getByText('Active variant row').className).toContain('bg-surface');
   });
 });

@@ -5,6 +5,7 @@ import {
   ProductListQuerySchema,
   ProductUpdateSchema,
   ProductVersionSchema,
+  VariantStateRequestSchema,
 } from '@f-commerce/contracts';
 import { ProductService } from '../../application/services/product.service.js';
 import { requireAuth, requireBusinessRole } from '../middlewares/auth.middleware.js';
@@ -18,13 +19,17 @@ import { sendInternalError } from './internal-error.js';
 import {
   DomainError,
   DuplicateSkuError,
+  LastActiveVariantError,
   NotFoundError,
   ProductArchivedError,
   ProductChangedError,
   ProductInUseError,
   ProductNotFoundError,
   ProductNotArchivedError,
+  ProductVariantArchivedError,
   ValidationError,
+  VariantNotArchivedError,
+  VariantNotInMatrixError,
 } from '../../domain/errors.js';
 
 export const productRouter = Router();
@@ -78,6 +83,7 @@ function sendError(res: Response, error: unknown): void {
       existingProductId: error.existingProductId,
       existingVariantId: error.existingVariantId,
       archived: error.archived,
+      ...(error.payloadField === null ? {} : { field: error.payloadField }),
     });
     return;
   }
@@ -99,6 +105,26 @@ function sendError(res: Response, error: unknown): void {
 
   if (error instanceof ProductInUseError) {
     res.status(409).json({ error: 'PRODUCT_IN_USE', message: error.message });
+    return;
+  }
+
+  if (error instanceof ProductVariantArchivedError) {
+    res.status(409).json({ error: 'VARIANT_ARCHIVED', message: error.message });
+    return;
+  }
+
+  if (error instanceof VariantNotArchivedError) {
+    res.status(409).json({ error: 'VARIANT_NOT_ARCHIVED', message: error.message });
+    return;
+  }
+
+  if (error instanceof VariantNotInMatrixError) {
+    res.status(409).json({ error: 'VARIANT_NOT_IN_MATRIX', message: error.message });
+    return;
+  }
+
+  if (error instanceof LastActiveVariantError) {
+    res.status(409).json({ error: 'LAST_ACTIVE_VARIANT', message: error.message });
     return;
   }
 
@@ -132,6 +158,11 @@ function actorFromContext(req: Request): { businessId: string; userId: string } 
 
 function paramId(req: Request): string {
   const raw = req.params.id;
+  return Array.isArray(raw) ? (raw[0] ?? '') : raw;
+}
+
+function paramVariantId(req: Request): string {
+  const raw = req.params.variantId;
   return Array.isArray(raw) ? (raw[0] ?? '') : raw;
 }
 
@@ -195,7 +226,7 @@ productRouter.patch('/:id', async (req: Request, res: Response) => {
       throw new ValidationError(invalidFields(parsed.error.issues));
     }
 
-    const updated = await productService.update(paramId(req), parsed.data);
+    const updated = await productService.update(paramId(req), parsed.data, actorFromContext(req));
     res.status(200).json({ success: true, data: updated, message: 'Product updated' });
   } catch (error) {
     sendError(res, error);
@@ -285,6 +316,52 @@ productRouter.delete('/:id/images/:index', async (req: Request, res: Response) =
       optionalVersion(req.query.version),
     );
     res.status(200).json({ success: true, data: updated, message: 'Product image removed' });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+productRouter.post('/:id/variants/:variantId/archive', async (req: Request, res: Response) => {
+  try {
+    const productId = paramId(req);
+    const variantId = paramVariantId(req);
+    await productService.ensureVariantExists(productId, variantId);
+
+    const parsed = VariantStateRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new ValidationError(invalidFields(parsed.error.issues));
+    }
+
+    const updated = await productService.archiveVariant(
+      productId,
+      variantId,
+      parsed.data.version,
+      actorFromContext(req),
+    );
+    res.status(200).json({ success: true, data: updated, message: 'Variant archived' });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+productRouter.post('/:id/variants/:variantId/restore', async (req: Request, res: Response) => {
+  try {
+    const productId = paramId(req);
+    const variantId = paramVariantId(req);
+    await productService.ensureVariantExists(productId, variantId);
+
+    const parsed = VariantStateRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new ValidationError(invalidFields(parsed.error.issues));
+    }
+
+    const updated = await productService.restoreVariant(
+      productId,
+      variantId,
+      parsed.data.version,
+      actorFromContext(req),
+    );
+    res.status(200).json({ success: true, data: updated, message: 'Variant restored' });
   } catch (error) {
     sendError(res, error);
   }

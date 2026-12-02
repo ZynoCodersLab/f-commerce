@@ -30,6 +30,7 @@ import {
   RefundExceedsPaidError,
   TotalBelowPaidError,
   ValidationError,
+  VariantArchivedError,
   VoidBreaksBalanceError,
 } from '../../domain/errors.js';
 
@@ -82,6 +83,17 @@ export function sendOrderError(res: Response, error: unknown): void {
 
   if (error instanceof CustomerArchivedError) {
     res.status(409).json({ error: 'CUSTOMER_ARCHIVED', message: error.message });
+    return;
+  }
+
+  if (error instanceof VariantArchivedError) {
+    res.status(409).json({
+      error: 'VARIANT_ARCHIVED',
+      message: error.message,
+      productId: error.productId,
+      variantId: error.variantId,
+      variantLabel: error.variantLabel,
+    });
     return;
   }
 

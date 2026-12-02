@@ -4,6 +4,7 @@ import {
   MAX_PRODUCT_IMAGE_BYTES,
   buildCombinations,
   combinationKey,
+  computeDroppedVariantsWarning,
   emptyProductForm,
   formFromProduct,
   reconcileVariants,
@@ -43,6 +44,8 @@ const product: ProductDto = {
       stockCount: 3,
       imageUrl: 'https://res.cloudinary.com/demo/image/upload/tee-s.png',
       stockStatus: 'lowStock',
+      archivedAt: null,
+      hasOrders: false,
     },
     {
       combination: { Size: 'M' },
@@ -52,8 +55,11 @@ const product: ProductDto = {
       stockCount: 0,
       imageUrl: null,
       stockStatus: 'outOfStock',
+      archivedAt: null,
+      hasOrders: false,
     },
   ],
+  setAsideVariants: [],
   isArchived: false,
   archivedAt: null,
   version: 4,
@@ -235,5 +241,222 @@ describe('validateImageSelection', () => {
     expect(validateImageSelection(Uint8Array.from([0x47, 0x49, 0x46]), 3)).toMatch(/JPG/);
     expect(validateImageSelection(new Uint8Array(), 0)).toMatch(/non-empty/);
     expect(validateImageSelection(PNG, MAX_PRODUCT_IMAGE_BYTES + 1)).toMatch(/2 MB/);
+  });
+});
+
+describe('variant archiving edit helpers (spec 0011 AC-14)', () => {
+  it('prefills a returning set-aside variant read-only with its stored SKU and stock and sends them in toUpdateInput', () => {
+    const setAside = [
+      {
+        id: 'var-red-xl',
+        combination: { Color: 'Red', Size: 'XL' },
+        sku: 'SAVED-RED-XL',
+        price: 1400,
+        cost: 700,
+        stockCount: 9,
+        imageUrl: 'https://res.cloudinary.com/demo/red-xl.png',
+        stockStatus: 'inStock' as const,
+        archivedAt: '2026-10-20T10:00:00.000Z',
+        hasOrders: true,
+      },
+    ];
+
+    const reconciled = reconcileVariants(
+      [
+        { Color: 'red', Size: 'xl' },
+        { Color: 'Blue', Size: 'XL' },
+      ],
+      [],
+      setAside,
+      [],
+    );
+
+    expect(reconciled[0]).toMatchObject({
+      sku: 'SAVED-RED-XL',
+      price: '1400',
+      cost: '700',
+      stockCount: '9',
+      imageUrl: 'https://res.cloudinary.com/demo/red-xl.png',
+      archivedAt: '2026-10-20T10:00:00.000Z',
+      returningFromSetAside: true,
+    });
+    expect(reconciled[1].returningFromSetAside).toBeUndefined();
+
+    const payload = toUpdateInput(
+      { ...emptyProductForm('c1'), name: 'Polo', price: '1000' },
+      [
+        { name: 'Color', valuesText: 'Red, Blue' },
+        { name: 'Size', valuesText: 'XL' },
+      ],
+      reconciled,
+      2,
+      setAside,
+    );
+    expect(payload.variants?.[0]).toMatchObject({
+      sku: 'SAVED-RED-XL',
+      price: 1400,
+      cost: 700,
+      stockCount: 9,
+      imageUrl: 'https://res.cloudinary.com/demo/red-xl.png',
+    });
+  });
+
+  it('formats dropped-variant warnings with exact singular, plural, and omitted zero parts', () => {
+    const stored = [
+      { ...product.variants[0], combination: { Size: 'S' }, hasOrders: true },
+      { ...product.variants[0], combination: { Size: 'M' }, hasOrders: true },
+      { ...product.variants[1], combination: { Size: 'L' }, hasOrders: false },
+      { ...product.variants[1], combination: { Size: 'XL' }, hasOrders: false },
+      { ...product.variants[1], combination: { Size: 'XXL' }, hasOrders: false },
+    ];
+
+    expect(
+      computeDroppedVariantsWarning(
+        stored.map((v) => v.combination),
+        stored,
+      ),
+    ).toBeNull();
+    expect(computeDroppedVariantsWarning([], stored)).toBe(
+      '2 variants with past orders will be set aside, 3 will be deleted',
+    );
+    expect(
+      computeDroppedVariantsWarning(
+        [{ Size: 'M' }, { Size: 'L' }, { Size: 'XL' }, { Size: 'XXL' }],
+        stored,
+      ),
+    ).toBe('1 variant with past orders will be set aside');
+    expect(
+      computeDroppedVariantsWarning(
+        [{ Size: 'S' }, { Size: 'M' }, { Size: 'XL' }, { Size: 'XXL' }],
+        stored,
+      ),
+    ).toBe('1 variant will be deleted');
+    expect(
+      computeDroppedVariantsWarning([{ Size: 'M' }, { Size: 'XL' }, { Size: 'XXL' }], stored),
+    ).toBe('1 variant with past orders will be set aside, 1 will be deleted');
+
+    // Empty stored matrix, plural-only variants, and case/key-order-insensitive matching
+    expect(computeDroppedVariantsWarning([], [])).toBeNull();
+    expect(
+      computeDroppedVariantsWarning([{ Size: 'L' }, { Size: 'XL' }, { Size: 'XXL' }], stored),
+    ).toBe('2 variants with past orders will be set aside');
+    expect(
+      computeDroppedVariantsWarning([{ Size: 'S' }, { Size: 'M' }, { Size: 'XXL' }], stored),
+    ).toBe('2 variants will be deleted');
+    expect(
+      computeDroppedVariantsWarning(
+        [{ size: 's' }, { size: 'm' }, { size: 'l' }, { size: 'xl' }, { size: 'xxl' }],
+        stored,
+      ),
+    ).toBeNull();
+  });
+
+  // covers spec 0011 AC-5, AC-14: storedMatrixVariants recovery, setAside precedence, stripping client-only flags, and non-variant switch
+  it('restores stored matrix variants when re-added, enforces set-aside precedence, and clears variants on non-variant switch', () => {
+    const archivedMatrix = {
+      id: 'var-arch-m',
+      combination: { Color: 'Blue', Size: 'M' },
+      sku: 'BLUE-M',
+      price: 1200,
+      cost: 600,
+      stockCount: 7,
+      imageUrl: 'https://res.cloudinary.com/demo/blue-m.png',
+      stockStatus: 'inStock' as const,
+      archivedAt: '2026-10-19T10:00:00.000Z',
+      hasOrders: true,
+    };
+    const setAside = {
+      id: 'var-set-s',
+      combination: { Color: 'Red', Size: 'S' },
+      sku: 'SAVED-RED-S',
+      price: 1100,
+      cost: 550,
+      stockCount: 4,
+      imageUrl: null,
+      stockStatus: 'lowStock' as const,
+      archivedAt: '2026-10-18T10:00:00.000Z',
+      hasOrders: true,
+    };
+
+    // Stale draft for Red/S must be overridden by setAside; Blue/M absent from previous must recover from storedMatrixVariants
+    const reconciled = reconcileVariants(
+      [
+        { Color: 'Red', Size: 'S' },
+        { Color: 'Blue', Size: 'M' },
+      ],
+      [
+        {
+          combination: { Color: 'Red', Size: 'S' },
+          sku: 'STALE-TYPED',
+          price: '999',
+          cost: '',
+          stockCount: '0',
+          imageUrl: null,
+        },
+      ],
+      [setAside],
+      [archivedMatrix],
+    );
+
+    expect(reconciled[0]).toMatchObject({
+      sku: 'SAVED-RED-S',
+      price: '1100',
+      stockCount: '4',
+      returningFromSetAside: true,
+      archivedAt: setAside.archivedAt,
+    });
+    expect(reconciled[1]).toMatchObject({
+      sku: 'BLUE-M',
+      price: '1200',
+      stockCount: '7',
+      imageUrl: archivedMatrix.imageUrl,
+      archivedAt: archivedMatrix.archivedAt,
+    });
+    expect(reconciled[1].returningFromSetAside).toBeFalsy();
+
+    // Even if a blank draft is passed to toUpdateInput for a returning row, stored values are sent and internal flags stripped
+    const payload = toUpdateInput(
+      { ...emptyProductForm('c1'), name: 'Polo', price: '1000' },
+      [
+        { name: 'Color', valuesText: 'Red, Blue' },
+        { name: 'Size', valuesText: 'S, M' },
+      ],
+      [
+        {
+          combination: { Color: 'Red', Size: 'S' },
+          sku: '',
+          price: '',
+          cost: '',
+          stockCount: '0',
+          imageUrl: null,
+          archivedAt: setAside.archivedAt,
+          returningFromSetAside: true,
+        },
+      ],
+      3,
+      [setAside],
+      [archivedMatrix],
+    );
+    expect(payload.variants?.[0]).toMatchObject({
+      sku: 'SAVED-RED-S',
+      price: 1100,
+      cost: 550,
+      stockCount: 4,
+    });
+    expect(payload.variants?.[0]).not.toHaveProperty('archivedAt');
+    expect(payload.variants?.[0]).not.toHaveProperty('returningFromSetAside');
+
+    // Clearing options switches to non-variant payload with product-level stockCount
+    const simplePayload = toUpdateInput(
+      { ...emptyProductForm('c1'), name: 'Polo', price: '1000', stockCount: '14' },
+      [],
+      [],
+      3,
+      [setAside],
+      [archivedMatrix],
+    );
+    expect(simplePayload.options).toEqual([]);
+    expect(simplePayload.variants).toEqual([]);
+    expect(simplePayload.stockCount).toBe(14);
   });
 });

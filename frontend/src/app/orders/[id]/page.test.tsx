@@ -53,6 +53,7 @@ function makeOrder(overrides: Partial<OrderDto> = {}): OrderDto {
         variantId: null,
         productName: 'Cotton shirt',
         variantLabel: null,
+        variantArchived: false,
         price: 2500,
         cost: 1500,
         quantity: 3,
@@ -838,5 +839,252 @@ describe('OrderDetailPage', () => {
 
     expect(await screen.findByText('Cannot record a payment on a closed order.')).toBeVisible();
     expect(screen.queryByText('Payment recorded.')).not.toBeInTheDocument();
+  });
+
+  // covers spec 0011 AC-15 and AC-17: Archived badge on archived variant lines, none on legacy null variantId
+  it('shows an Archived badge for archived variant lines on detail and edit, and none for legacy deleted lines', async () => {
+    const user = userEvent.setup();
+    const order = makeOrder({
+      items: [
+        {
+          id: LINE_ID,
+          productId: PRODUCT_ID,
+          variantId: '55555555-5555-4555-8555-555555555555',
+          productName: 'Cotton Polo',
+          variantLabel: 'Red / XL',
+          variantArchived: true,
+          price: 1200,
+          cost: 600,
+          quantity: 1,
+          subtotal: 1200,
+          position: 0,
+        },
+        {
+          id: '66666666-6666-4666-8666-666666666666',
+          productId: PRODUCT_ID,
+          variantId: null,
+          productName: 'Legacy Tee',
+          variantLabel: 'Old Blue',
+          variantArchived: false,
+          price: 800,
+          cost: 400,
+          quantity: 1,
+          subtotal: 800,
+          position: 1,
+        },
+      ],
+    });
+
+    installedFetch((url) => {
+      if (url === '/api/orders/order-1') {
+        return jsonResponse(200, { success: true, data: order });
+      }
+      if (url.startsWith('/api/customers?')) {
+        return jsonResponse(200, { success: true, data: { items: [], nextCursor: null } });
+      }
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, { success: true, data: { items: [], nextCursor: null } });
+      }
+      return metadata(url);
+    });
+
+    renderPage();
+    await screen.findByRole('heading', { name: 'ORD-0001' });
+
+    // Exactly one line (Red / XL) shows the Archived badge; Old Blue (variantId: null) does not
+    expect(screen.getAllByText('Red / XL').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Old Blue').length).toBeGreaterThan(0);
+    // Detail renders desktop table + mobile card for the single archived item
+    const archivedBadges = screen.getAllByText('Archived');
+    expect(archivedBadges.length).toBeGreaterThan(0);
+    for (const label of screen.getAllByText('Old Blue')) {
+      expect(within(label.parentElement!).queryByText('Archived')).not.toBeInTheDocument();
+    }
+
+    // Open edit mode -> archived saved line keeps its label and shows Archived badge
+    await user.click(screen.getByRole('button', { name: 'Edit order' }));
+    expect(await screen.findByRole('heading', { name: 'Edit ORD-0001' })).toBeVisible();
+    const cottonHeading = screen.getByRole('heading', { name: 'Cotton Polo' });
+    expect(within(cottonHeading.parentElement!).getByText('Archived')).toBeVisible();
+    // Saved archived line has no variant dropdown (AC-9, AC-15)
+    expect(screen.queryByLabelText('Variant')).not.toBeInTheDocument();
+  });
+
+  // covers spec 0011 AC-9, AC-10, AC-15: order edit saves qty change on archived saved line and surfaces 409 VARIANT_ARCHIVED on a newly added line only
+  it('saves quantity updates on an archived saved line and marks only a newly added line on edit 409 VARIANT_ARCHIVED', async () => {
+    const user = userEvent.setup();
+    const SAVED_ARCHIVED_VAR = '55555555-5555-4555-8555-555555555555';
+    const NEW_CONFLICT_VAR = '55555555-5555-4555-8555-555555555556';
+    const NEW_ACTIVE_VAR = '55555555-5555-4555-8555-555555555557';
+    const SECOND_PROD_ID = '22222222-2222-4222-8222-222222222299';
+
+    let currentOrder = makeOrder({
+      items: [
+        {
+          id: LINE_ID,
+          productId: PRODUCT_ID,
+          variantId: SAVED_ARCHIVED_VAR,
+          productName: 'Cotton Polo',
+          variantLabel: 'Red / XL',
+          variantArchived: true,
+          price: 1200,
+          cost: 600,
+          quantity: 1,
+          subtotal: 1200,
+          position: 0,
+        },
+      ],
+    });
+    const secondProduct = {
+      id: SECOND_PROD_ID,
+      name: 'Denim Cap',
+      description: null,
+      categoryId: 'cat-1',
+      categoryName: 'Caps',
+      sku: 'CAP-1',
+      price: 500,
+      cost: 200,
+      stockCount: 0,
+      lowStockThreshold: 5,
+      availableStock: 10,
+      stockStatus: 'inStock' as const,
+      images: [],
+      options: [{ name: 'Color', values: ['Navy', 'Black'] }],
+      variants: [
+        {
+          id: NEW_CONFLICT_VAR,
+          combination: { Color: 'Navy' },
+          sku: 'CAP-NAVY',
+          price: 500,
+          cost: 200,
+          stockCount: 5,
+          imageUrl: null,
+          stockStatus: 'lowStock' as const,
+          archivedAt: null,
+          hasOrders: false,
+        },
+        {
+          id: NEW_ACTIVE_VAR,
+          combination: { Color: 'Black' },
+          sku: 'CAP-BLK',
+          price: 550,
+          cost: 200,
+          stockCount: 5,
+          imageUrl: null,
+          stockStatus: 'lowStock' as const,
+          archivedAt: null,
+          hasOrders: false,
+        },
+      ],
+      setAsideVariants: [],
+      isArchived: false,
+      archivedAt: null,
+      version: 1,
+      createdAt: '2026-10-20T10:00:00.000Z',
+      updatedAt: '2026-10-20T10:00:00.000Z',
+    };
+
+    let patchCount = 0;
+    let reloadedSecondProduct = false;
+    let savedPatchBody: unknown = null;
+
+    installedFetch((url, init) => {
+      if (url === '/api/orders/order-1' && init?.method === 'PATCH') {
+        patchCount += 1;
+        if (patchCount === 1) {
+          return jsonResponse(409, {
+            error: 'VARIANT_ARCHIVED',
+            message: 'Navy was archived.',
+            productId: SECOND_PROD_ID,
+            variantId: NEW_CONFLICT_VAR,
+            variantLabel: 'Navy',
+          });
+        }
+        savedPatchBody = JSON.parse(String(init.body));
+        currentOrder = {
+          ...currentOrder,
+          version: 2,
+          items: [
+            { ...currentOrder.items[0], quantity: 3, subtotal: 3600 },
+            {
+              id: '77777777-7777-4777-8777-777777777777',
+              productId: SECOND_PROD_ID,
+              variantId: NEW_ACTIVE_VAR,
+              productName: 'Denim Cap',
+              variantLabel: 'Black',
+              variantArchived: false,
+              price: 550,
+              cost: 200,
+              quantity: 1,
+              subtotal: 550,
+              position: 1,
+            },
+          ],
+        };
+        return jsonResponse(200, { success: true, data: currentOrder });
+      }
+      if (url === '/api/orders/order-1') {
+        return jsonResponse(200, { success: true, data: currentOrder });
+      }
+      if (url === `/api/products/${SECOND_PROD_ID}`) {
+        reloadedSecondProduct = true;
+        return jsonResponse(200, {
+          success: true,
+          data: {
+            ...secondProduct,
+            variants: secondProduct.variants.map((v) =>
+              v.id === NEW_CONFLICT_VAR ? { ...v, archivedAt: '2026-10-21T10:00:00.000Z' } : v,
+            ),
+          },
+        });
+      }
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, {
+          success: true,
+          data: { items: [secondProduct], nextCursor: null },
+        });
+      }
+      if (url.startsWith('/api/customers?')) {
+        return jsonResponse(200, { success: true, data: { items: [], nextCursor: null } });
+      }
+      return metadata(url);
+    });
+
+    renderPage();
+    await screen.findByRole('heading', { name: 'ORD-0001' });
+    await user.click(screen.getByRole('button', { name: 'Edit order' }));
+    await screen.findByRole('heading', { name: 'Edit ORD-0001' });
+
+    // Update quantity on saved archived line
+    const qtyInputs = screen.getAllByLabelText('Quantity');
+    await user.clear(qtyInputs[0]);
+    await user.type(qtyInputs[0], '3');
+
+    // Add a new line via picker (defaults to Navy)
+    await user.type(screen.getByRole('searchbox', { name: /add a product/i }), 'Denim');
+    await user.click(await screen.findByRole('button', { name: 'Add' }));
+
+    // Save hits 409 VARIANT_ARCHIVED on the new line only
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Navy was archived. Pick another variant.')).toBeVisible();
+    await waitFor(() => expect(reloadedSecondProduct).toBe(true));
+    expect(
+      screen.getAllByText('Navy was archived. Pick another variant or remove this line.'),
+    ).toHaveLength(1);
+    const disabledNavy = (await screen.findByText('Navy (archived)')) as HTMLOptionElement;
+    expect(disabledNavy).toBeDisabled();
+
+    // Switch new line to active Black and save -> PATCH preserves saved archived lineId + variantId
+    await user.selectOptions(screen.getByLabelText('Variant'), NEW_ACTIVE_VAR);
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(await screen.findByText('Order updated.')).toBeVisible();
+    expect(savedPatchBody).toMatchObject({
+      version: 1,
+      items: [
+        { lineId: LINE_ID, productId: PRODUCT_ID, variantId: SAVED_ARCHIVED_VAR, quantity: 3 },
+        { productId: SECOND_PROD_ID, variantId: NEW_ACTIVE_VAR, quantity: 1 },
+      ],
+    });
   });
 });

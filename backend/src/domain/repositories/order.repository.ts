@@ -20,12 +20,35 @@ export interface OrderCatalogVariant {
   price: number | null;
   cost: number | null;
   combination: Record<string, string>;
+  archivedAt: Date | null;
 }
 
 /** The product and variant pair that identifies one merged order line. */
 export interface OrderPair {
   productId: string;
   variantId: string | null;
+}
+
+/** Raw create line input resolved against locked catalog rows inside the transaction (AC-11). */
+export interface OrderCreateLineInput {
+  productId: string;
+  variantId: string | null;
+  quantity: number;
+  unitPrice?: number;
+}
+
+/** Raw edit line input resolved against locked order and catalog rows inside the transaction (AC-11). */
+export interface OrderEditLineInput {
+  lineId?: string;
+  productId: string;
+  variantId: string | null;
+  quantity: number;
+  unitPrice?: number;
+}
+
+export interface OrderCreateOptions {
+  /** Raw create line inputs to re-resolve against the locked catalog rows inside the transaction. */
+  rawItems?: OrderCreateLineInput[];
 }
 
 export interface OrderCreateData {
@@ -93,6 +116,20 @@ export interface OrderUpdateOptions {
   noOp?: boolean;
   /** Deferred check (such as `CUSTOMER_ARCHIVED`) run under the lock after `ORDER_CHANGED`. */
   assertBeforeWrite?: () => void;
+  /**
+   * Unmerged new line references (entries sent without `lineId`) that must be
+   * validated under `FOR SHARE` product locks inside the edit transaction
+   * (AC-9, AC-11).
+   */
+  newLineRefs?: OrderPair[];
+  /** Raw edit line inputs to re-resolve against locked order and catalog rows inside the transaction. */
+  rawItems?: OrderEditLineInput[];
+  /** Effective delivery fee (incoming or stored) used when recomputing totals under the lock. */
+  effectiveDeliveryFee?: number;
+  /** Effective discount (incoming or stored) used when recomputing totals under the lock. */
+  effectiveDiscount?: number;
+  /** Changed non-item field names so audit metadata stays accurate after locked line resolution. */
+  nonItemChangedFields?: string[];
 }
 
 export interface OrderAuditEntry {
@@ -156,6 +193,7 @@ export interface IOrderRepository {
     history: OrderHistoryWrite,
     audit: OrderAuditEntry,
     initialPayment?: OrderInitialPaymentWrite | null,
+    options?: OrderCreateOptions,
   ): Promise<OrderDetail>;
   update(
     id: string,

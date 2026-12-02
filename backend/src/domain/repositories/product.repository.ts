@@ -1,4 +1,4 @@
-import { Product, ProductVariant, StockStatus } from '../entities/product.entity.js';
+import { Product, ProductOption, ProductVariant, StockStatus } from '../entities/product.entity.js';
 
 /** A product read with its category name resolved for the response DTO. */
 export interface ProductRecord {
@@ -60,6 +60,19 @@ export interface ProductAuditEntry {
 
 export type ProductDeleteResult = 'deleted' | 'stale' | 'inUse';
 
+export type VariantTransitionResult =
+  | { status: 'ok'; product: Product; categoryName: string | null }
+  | {
+      status:
+        | 'notFound'
+        | 'productArchived'
+        | 'variantArchived'
+        | 'variantNotArchived'
+        | 'changed'
+        | 'lastActive';
+    }
+  | { status: 'variantNotInMatrix'; variant: ProductVariant; options: ProductOption[] };
+
 export interface IProductRepository {
   findById(id: string): Promise<ProductRecord | null>;
   insert(data: Product): Promise<Product>;
@@ -70,6 +83,8 @@ export interface IProductRepository {
     nextVersion: number,
     /** Current and target SKUs, so a released SKU cannot produce a false conflict. */
     lockSkus: string[],
+    /** Acting user and business for VARIANT_SET_ASIDE audit entries written during PATCH. */
+    auditActor: { businessId: string; userId: string },
   ): Promise<Product | null>;
   search(query: ProductSearchQuery): Promise<ProductSearchResult>;
   /** Look for every sku across products and variants in one batch. */
@@ -113,4 +128,18 @@ export interface IProductRepository {
     expectedVersion: number,
     audit: ProductAuditEntry,
   ): Promise<ProductDeleteResult>;
+  /** Check whether a product and variant exist in this business and match. */
+  variantExists(productId: string, variantId: string): Promise<boolean>;
+  archiveVariantWithAudit(
+    productId: string,
+    variantId: string,
+    expectedVersion: number,
+    audit: ProductAuditEntry,
+  ): Promise<VariantTransitionResult>;
+  restoreVariantWithAudit(
+    productId: string,
+    variantId: string,
+    expectedVersion: number,
+    audit: ProductAuditEntry,
+  ): Promise<VariantTransitionResult>;
 }

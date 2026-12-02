@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { ValidationError } from './errors.js';
-import { validateVariantMatrix, type OptionShape, type VariantShape } from './variant-matrix.js';
+import {
+  combinationKey,
+  validateVariantMatrix,
+  type OptionShape,
+  type VariantShape,
+} from './variant-matrix.js';
 
 function expectValidationError(run: () => unknown, field: string): void {
   try {
@@ -129,5 +134,21 @@ describe('validateVariantMatrix', () => {
 
   it('returns an empty matrix for a non variant product', () => {
     expect(validateVariantMatrix([], [])).toEqual({ options: [], variants: [] });
+  });
+});
+
+// covers spec 0011 AC-5: combinationKey matches stored and incoming combinations regardless of key order, case, or surrounding whitespace
+describe('combinationKey', () => {
+  it('produces identical keys regardless of property order, casing, or padding', () => {
+    expect(combinationKey({ Color: 'Red', Size: 'XL' })).toBe(
+      combinationKey({ size: 'xl', color: 'RED' }),
+    );
+    expect(combinationKey({ Color: 'Red', Size: 'XL' })).toBe(
+      combinationKey({ ' Color ': ' Red ', ' Size ': ' XL ' }),
+    );
+    expect(combinationKey({ Color: 'Red', Size: 'XL' })).not.toBe(
+      combinationKey({ Color: 'Blue', Size: 'XL' }),
+    );
+    expect(combinationKey({})).toBe('[]');
   });
 });

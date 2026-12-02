@@ -22,8 +22,8 @@ import { toOrderDto, toOrderSummaryDto } from './order-dto.js';
 import { validatePaymentAgainstBusiness } from './payment.service.js';
 import {
   IOrderRepository,
-  OrderCatalogProduct,
-  OrderCatalogVariant,
+  OrderCreateLineInput,
+  OrderEditLineInput,
   OrderInitialPaymentWrite,
   OrderUpdateData,
   OrderWriteItem,
@@ -36,6 +36,14 @@ import {
   orderPaymentStatusKey,
   orderStatusKey,
 } from '../../domain/order-cursor.js';
+import {
+  computeOrderTotals,
+  OrderCatalogMap,
+  orderItemsChanged,
+  resolveCreateOrderLines,
+  ResolvedOrderLinesResult,
+  resolveEditOrderLines,
+} from '../../domain/order-lines.js';
 import { isUniqueViolation } from './database-errors.js';
 import {
   CustomerArchivedError,
@@ -45,6 +53,7 @@ import {
   OrderChangedError,
   OrderLockedError,
   ValidationError,
+  VariantArchivedError,
 } from '../../domain/errors.js';
 
 export interface OrderActor {
@@ -52,81 +61,7 @@ export interface OrderActor {
   userId: string;
 }
 
-interface CatalogMaps {
-  productById: Map<string, OrderCatalogProduct>;
-  variantById: Map<string, OrderCatalogVariant>;
-}
-
-interface ResolvedLine {
-  id?: string;
-  productId: string;
-  variantId: string | null;
-  productNameSnapshot: string;
-  variantLabelSnapshot: string | null;
-  priceSnapshot: number;
-  costSnapshot: number;
-  quantity: number;
-}
-
-const MAX_MONEY_TOTAL = 2_000_000_000;
 const MAX_SEARCH_LENGTH = 100;
-
-/** The label a seller sees for a variant, in the product's option order. */
-function variantLabel(
-  product: OrderCatalogProduct,
-  variant: OrderCatalogVariant | undefined,
-): string | null {
-  if (!variant) return null;
-  const ordered = product.options
-    .map((option) => variant.combination[option.name])
-    .filter((value): value is string => typeof value === 'string' && value !== '');
-  if (ordered.length > 0) return ordered.join(' / ');
-  const fallback = Object.values(variant.combination).filter(
-    (value): value is string => typeof value === 'string' && value !== '',
-  );
-  return fallback.length > 0 ? fallback.join(' / ') : null;
-}
-
-/** Merge lines that share a product and variant, keeping first occurrence order. */
-function mergeLines(entries: ResolvedLine[]): OrderWriteItem[] {
-  const merged = new Map<string, ResolvedLine>();
-  const order: string[] = [];
-
-  for (const entry of entries) {
-    const key = `${entry.productId}:${entry.variantId ?? ''}`;
-    const existing = merged.get(key);
-    if (!existing) {
-      merged.set(key, { ...entry });
-      order.push(key);
-      continue;
-    }
-
-    if (existing.priceSnapshot !== entry.priceSnapshot) {
-      throw new ValidationError(['items'], 'Lines for the same item must share one unit price');
-    }
-    existing.quantity += entry.quantity;
-    if (existing.quantity > 1000) {
-      throw new ValidationError(['items'], 'A merged quantity must stay between 1 and 1000');
-    }
-    // Keep line identity when any occurrence of the pair names an existing line.
-    if (existing.id === undefined && entry.id !== undefined) {
-      existing.id = entry.id;
-    }
-  }
-
-  if (merged.size > 50) {
-    throw new ValidationError(['items'], 'An order may have at most 50 lines');
-  }
-
-  return order.map((key, index) => {
-    const line = merged.get(key)!;
-    return {
-      ...line,
-      subtotal: line.priceSnapshot * line.quantity,
-      position: index,
-    };
-  });
-}
 
 export class OrderService {
   constructor(private readonly repository: IOrderRepository) {}
@@ -143,8 +78,15 @@ export class OrderService {
     idempotencyKey: string | null,
   ): Promise<{ order: OrderDto; replayed: boolean }> {
     const customer = await this.requireCustomer(input.customerId);
-    const items = await this.resolveCreateLines(input.items);
-    const totals = this.computeTotals(items, input.deliveryFee, input.discount);
+    const rawItems: OrderCreateLineInput[] = input.items.map((item) => ({
+      productId: item.productId,
+      variantId: item.variantId ?? null,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+    }));
+    const { items, archivedError } = await this.resolveCreateLines(input.items);
+    const totals = computeOrderTotals(items, input.deliveryFee, input.discount);
+    if (archivedError) throw archivedError;
 
     let resolvedInitialPaymentDate: string | null = null;
     if (input.initialPayment != null) {
@@ -230,6 +172,7 @@ export class OrderService {
           action: 'ORDER_CREATED',
         },
         initialPaymentWrite,
+        { rawItems },
       );
       return { order: toOrderDto(detail), replayed: false };
     } catch (error) {
@@ -310,14 +253,25 @@ export class OrderService {
     }
 
     const changes: OrderUpdateData = {};
-    const changedFields: string[] = [];
 
     let nextItems: OrderWriteItem[] | null = null;
+    let resolvedEditItems: OrderWriteItem[] | null = null;
+    let archivedError: VariantArchivedError | null = null;
+    let itemsDidChange = false;
+    const rawItems: OrderEditLineInput[] | undefined = input.items?.map((entry) => ({
+      lineId: entry.lineId,
+      productId: entry.productId,
+      variantId: entry.variantId ?? null,
+      quantity: entry.quantity,
+      unitPrice: entry.unitPrice,
+    }));
     if (input.items !== undefined) {
       const resolved = await this.resolveEditLines(detail.items, input.items);
-      if (this.itemsChanged(detail.items, resolved)) {
-        nextItems = resolved;
-        changedFields.push('items');
+      resolvedEditItems = resolved.items;
+      archivedError = resolved.archivedError;
+      if (orderItemsChanged(detail.items, resolved.items)) {
+        nextItems = resolved.items;
+        itemsDidChange = true;
       }
     }
 
@@ -325,7 +279,7 @@ export class OrderService {
     const discount = input.discount ?? order.discount;
 
     const effectiveLines =
-      nextItems ??
+      resolvedEditItems ??
       detail.items.map((item) => ({
         id: item.id,
         productId: item.productId,
@@ -336,12 +290,14 @@ export class OrderService {
         costSnapshot: item.costSnapshot,
         quantity: item.quantity,
       }));
-    const totals = this.computeTotals(
+    const totals = computeOrderTotals(
       effectiveLines.map((line, index) => ({ ...line, position: index })),
       deliveryFee,
       discount,
     );
+    if (archivedError) throw archivedError;
 
+    const nonItemChangedFields: string[] = [];
     let deferredCustomerError: Error | null = null;
     if (input.customerId !== undefined && input.customerId !== order.customerId) {
       const customer = await this.repository.findCustomer(input.customerId);
@@ -353,45 +309,50 @@ export class OrderService {
         changes.customerId = customer.id;
         changes.customerNameSnapshot = customer.name;
         changes.customerPhoneSnapshot = customer.phone;
-        changedFields.push('customerId');
+        nonItemChangedFields.push('customerId');
       }
     }
 
     if (input.deliveryFee !== undefined && input.deliveryFee !== order.deliveryFee) {
       changes.deliveryFee = input.deliveryFee;
-      changedFields.push('deliveryFee');
+      nonItemChangedFields.push('deliveryFee');
     }
     if (input.discount !== undefined && input.discount !== order.discount) {
       changes.discount = input.discount;
-      changedFields.push('discount');
+      nonItemChangedFields.push('discount');
     }
     if (input.source !== undefined && input.source !== order.source) {
       changes.source = input.source;
-      changedFields.push('source');
+      nonItemChangedFields.push('source');
     }
     if (
       input.shippingAddress !== undefined &&
       input.shippingAddress !== (order.shippingAddress ?? null)
     ) {
       changes.shippingAddress = input.shippingAddress;
-      changedFields.push('shippingAddress');
+      nonItemChangedFields.push('shippingAddress');
     }
     if (input.notes !== undefined && input.notes !== (order.notes ?? null)) {
       changes.notes = input.notes;
-      changedFields.push('notes');
+      nonItemChangedFields.push('notes');
     }
     if (
       input.deliveryDeadline !== undefined &&
       input.deliveryDeadline !== (order.deliveryDeadline ?? null)
     ) {
       changes.deliveryDeadline = input.deliveryDeadline;
-      changedFields.push('deliveryDeadline');
+      nonItemChangedFields.push('deliveryDeadline');
     }
 
+    const changedFields = [...(itemsDidChange ? ['items'] : []), ...nonItemChangedFields];
     if (changedFields.length > 0) {
       changes.subtotal = totals.subtotal;
       changes.total = totals.total;
     }
+
+    const newLineRefs = (input.items ?? [])
+      .filter((entry) => entry.lineId === undefined)
+      .map((entry) => ({ productId: entry.productId, variantId: entry.variantId ?? null }));
 
     const noOp = changedFields.length === 0 && deferredCustomerError === null;
     const updated = await this.repository.update(
@@ -412,6 +373,11 @@ export class OrderService {
       {
         computedTotal: totals.total,
         noOp,
+        newLineRefs,
+        rawItems,
+        effectiveDeliveryFee: deliveryFee,
+        effectiveDiscount: discount,
+        nonItemChangedFields,
         assertBeforeWrite: deferredCustomerError
           ? () => {
               throw deferredCustomerError;
@@ -477,7 +443,7 @@ export class OrderService {
 
   private async loadCatalog(
     items: { productId: string; variantId?: string | null }[],
-  ): Promise<CatalogMaps> {
+  ): Promise<OrderCatalogMap> {
     const productIds = [...new Set(items.map((item) => item.productId))];
     const variantIds = [
       ...new Set(
@@ -494,131 +460,36 @@ export class OrderService {
     };
   }
 
-  /** Resolve a catalog line, rejecting an unknown or archived reference. */
-  private resolveCatalogLine(
-    productId: string,
-    variantId: string | null,
-    quantity: number,
-    unitPrice: number | undefined,
-    catalog: CatalogMaps,
-  ): ResolvedLine {
-    const product = catalog.productById.get(productId);
-    if (!product || product.isArchived) throw new ValidationError(['items']);
-
-    const variant = variantId === null ? undefined : catalog.variantById.get(variantId);
-    if (variantId !== null && (!variant || variant.productId !== product.id)) {
-      throw new ValidationError(['items']);
-    }
-
-    return {
-      productId: product.id,
-      variantId,
-      productNameSnapshot: product.name,
-      variantLabelSnapshot: variantLabel(product, variant),
-      priceSnapshot: unitPrice ?? variant?.price ?? product.price,
-      costSnapshot: variant?.cost ?? product.cost ?? 0,
-      quantity,
-    };
-  }
-
-  private async resolveCreateLines(items: OrderItemInput[]): Promise<OrderWriteItem[]> {
+  private async resolveCreateLines(items: OrderItemInput[]): Promise<ResolvedOrderLinesResult> {
     const catalog = await this.loadCatalog(items);
-    return mergeLines(
-      items.map((item) =>
-        this.resolveCatalogLine(
-          item.productId,
-          item.variantId ?? null,
-          item.quantity,
-          item.unitPrice,
-          catalog,
-        ),
-      ),
+    return resolveCreateOrderLines(
+      items.map((item) => ({
+        productId: item.productId,
+        variantId: item.variantId ?? null,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+      })),
+      catalog,
     );
   }
 
   private async resolveEditLines(
     current: OrderItem[],
     inputs: OrderItemUpdateInput[],
-  ): Promise<OrderWriteItem[]> {
-    const currentById = new Map(current.map((item) => [item.id, item]));
-    const seenLineIds = new Set<string>();
+  ): Promise<ResolvedOrderLinesResult> {
     const newLineInputs = inputs.filter((input) => input.lineId === undefined);
     const catalog = await this.loadCatalog(newLineInputs);
-    const entries: ResolvedLine[] = [];
-
-    for (const input of inputs) {
-      if (input.lineId === undefined) {
-        entries.push(
-          this.resolveCatalogLine(
-            input.productId,
-            input.variantId ?? null,
-            input.quantity,
-            input.unitPrice,
-            catalog,
-          ),
-        );
-        continue;
-      }
-
-      if (seenLineIds.has(input.lineId)) throw new ValidationError(['items']);
-      seenLineIds.add(input.lineId);
-
-      const stored = currentById.get(input.lineId);
-      if (!stored) throw new ValidationError(['items']);
-      if (
-        input.productId !== stored.productId ||
-        (input.variantId ?? null) !== (stored.variantId ?? null)
-      ) {
-        throw new ValidationError(['items']);
-      }
-
-      entries.push({
-        id: stored.id,
-        productId: stored.productId,
-        variantId: stored.variantId ?? null,
-        productNameSnapshot: stored.productNameSnapshot,
-        variantLabelSnapshot: stored.variantLabelSnapshot ?? null,
-        priceSnapshot: input.unitPrice ?? stored.priceSnapshot,
-        costSnapshot: stored.costSnapshot,
+    return resolveEditOrderLines(
+      current,
+      inputs.map((input) => ({
+        lineId: input.lineId,
+        productId: input.productId,
+        variantId: input.variantId ?? null,
         quantity: input.quantity,
-      });
-    }
-
-    return mergeLines(entries);
-  }
-
-  private itemsChanged(current: OrderItem[], next: OrderWriteItem[]): boolean {
-    if (current.length !== next.length) return true;
-    for (let index = 0; index < next.length; index += 1) {
-      const stored = current[index];
-      const incoming = next[index];
-      if (incoming.id === undefined || incoming.id !== stored.id) return true;
-      if (incoming.productId !== stored.productId) return true;
-      if (incoming.variantId !== (stored.variantId ?? null)) return true;
-      if (incoming.quantity !== stored.quantity) return true;
-      if (incoming.priceSnapshot !== stored.priceSnapshot) return true;
-      if (incoming.position !== stored.position) return true;
-    }
-    return false;
-  }
-
-  private computeTotals(
-    lines: { priceSnapshot: number; quantity: number }[],
-    deliveryFee: number,
-    discount: number,
-  ): { subtotal: number; total: number } {
-    const subtotal = lines.reduce((sum, line) => sum + line.priceSnapshot * line.quantity, 0);
-    if (subtotal > MAX_MONEY_TOTAL) {
-      throw new ValidationError(['items'], 'The order subtotal is above the allowed limit');
-    }
-    if (discount > subtotal + deliveryFee) {
-      throw new ValidationError(['discount'], 'The discount cannot exceed the subtotal');
-    }
-    const total = subtotal + deliveryFee - discount;
-    if (total > MAX_MONEY_TOTAL) {
-      throw new ValidationError(['total'], 'The order total is above the allowed limit');
-    }
-    return { subtotal, total };
+        unitPrice: input.unitPrice,
+      })),
+      catalog,
+    );
   }
 
   private parseStatuses(raw: string | undefined): OrderStatus[] {

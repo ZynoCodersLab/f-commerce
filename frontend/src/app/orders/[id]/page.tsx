@@ -8,6 +8,7 @@ import type { OrderDto, OrderItemDto, OrderStatusType } from '@f-commerce/contra
 import { AppShell } from '@/components/shell/shell';
 import {
   Alert,
+  Badge,
   Button,
   Card,
   DataTable,
@@ -168,7 +169,12 @@ export default function OrderDetailPage() {
         <div>
           <p className="font-semibold text-ink">{row.productName}</p>
           {row.variantLabel !== null && (
-            <p className="mt-1 text-sm text-body">{row.variantLabel}</p>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <p className="text-sm text-body">{row.variantLabel}</p>
+              {row.variantArchived && (
+                <Badge className="bg-warning-soft text-warning">Archived</Badge>
+              )}
+            </div>
           )}
         </div>
       ),
@@ -346,7 +352,12 @@ export default function OrderDetailPage() {
                             <div>
                               <p className="font-semibold text-ink">{item.productName}</p>
                               {item.variantLabel !== null && (
-                                <p className="mt-1 text-sm text-body">{item.variantLabel}</p>
+                                <div className="mt-1 flex flex-wrap items-center gap-2">
+                                  <p className="text-sm text-body">{item.variantLabel}</p>
+                                  {item.variantArchived && (
+                                    <Badge className="bg-warning-soft text-warning">Archived</Badge>
+                                  )}
+                                </div>
                               )}
                             </div>
                             <div className="flex items-center justify-between gap-3 border-t border-border pt-3 text-sm">

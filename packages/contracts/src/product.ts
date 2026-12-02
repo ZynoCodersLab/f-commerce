@@ -10,11 +10,14 @@ export const ProductStockStatus = {
 } as const;
 export type ProductStockStatus = (typeof ProductStockStatus)[keyof typeof ProductStockStatus];
 
-/** Action codes recorded when a product's state changes. */
+/** Action codes recorded when a product's or variant's state changes. */
 export const ProductAuditAction = {
   ARCHIVED: 'PRODUCT_ARCHIVED',
   RESTORED: 'PRODUCT_RESTORED',
   DELETED: 'PRODUCT_DELETED',
+  VARIANT_ARCHIVED: 'VARIANT_ARCHIVED',
+  VARIANT_RESTORED: 'VARIANT_RESTORED',
+  VARIANT_SET_ASIDE: 'VARIANT_SET_ASIDE',
 } as const;
 
 /** Error codes returned by the product endpoints. */
@@ -25,6 +28,10 @@ export const ProductErrorCode = {
   PRODUCT_ARCHIVED: 'PRODUCT_ARCHIVED',
   PRODUCT_NOT_ARCHIVED: 'PRODUCT_NOT_ARCHIVED',
   PRODUCT_IN_USE: 'PRODUCT_IN_USE',
+  VARIANT_ARCHIVED: 'VARIANT_ARCHIVED',
+  VARIANT_NOT_ARCHIVED: 'VARIANT_NOT_ARCHIVED',
+  VARIANT_NOT_IN_MATRIX: 'VARIANT_NOT_IN_MATRIX',
+  LAST_ACTIVE_VARIANT: 'LAST_ACTIVE_VARIANT',
 } as const;
 
 /** Error codes returned by the category endpoints. */
@@ -280,6 +287,11 @@ export const ProductVersionSchema = z.object({
   version: z.number().int().min(1),
 });
 
+/** Body for variant archive and restore routes. */
+export const VariantStateRequestSchema = z.object({
+  version: z.number().int().min(1),
+});
+
 export const VariantDtoSchema = z.object({
   /** Persisted variant id, used to reference the variant when creating an order. */
   id: z.string().optional(),
@@ -290,6 +302,8 @@ export const VariantDtoSchema = z.object({
   stockCount: z.number().int(),
   imageUrl: z.string().nullable(),
   stockStatus: z.enum(['inStock', 'lowStock', 'outOfStock']),
+  archivedAt: IsoDateTimeSchema.nullable(),
+  hasOrders: z.boolean(),
 });
 
 export const ProductSchema = z.object({
@@ -313,6 +327,7 @@ export const ProductSchema = z.object({
     }),
   ),
   variants: z.array(VariantDtoSchema),
+  setAsideVariants: z.array(VariantDtoSchema),
   isArchived: z.boolean(),
   archivedAt: IsoDateTimeSchema.nullable(),
   version: z.number().int(),
@@ -331,6 +346,8 @@ export const DuplicateSkuErrorSchema = z.object({
   existingProductId: z.string(),
   existingVariantId: z.string().nullable(),
   archived: z.boolean(),
+  /** Set when a SKU in the request repeats inside the same product. */
+  field: z.enum(['sku', 'variants']).optional(),
 });
 
 export const ProductChangedErrorSchema = z.object({
@@ -353,10 +370,26 @@ export const ProductInUseErrorSchema = z.object({
   message: z.string(),
 });
 
+export const VariantNotArchivedErrorSchema = z.object({
+  error: z.literal(ProductErrorCode.VARIANT_NOT_ARCHIVED),
+  message: z.string(),
+});
+
+export const VariantNotInMatrixErrorSchema = z.object({
+  error: z.literal(ProductErrorCode.VARIANT_NOT_IN_MATRIX),
+  message: z.string(),
+});
+
+export const LastActiveVariantErrorSchema = z.object({
+  error: z.literal(ProductErrorCode.LAST_ACTIVE_VARIANT),
+  message: z.string(),
+});
+
 export type ProductCreateRequest = z.infer<typeof ProductCreateSchema>;
 export type ProductUpdateRequest = z.infer<typeof ProductUpdateSchema>;
 export type ProductListQuery = z.infer<typeof ProductListQuerySchema>;
 export type ProductVersionRequest = z.infer<typeof ProductVersionSchema>;
+export type VariantStateRequest = z.infer<typeof VariantStateRequestSchema>;
 export type ProductDto = z.infer<typeof ProductSchema>;
 export type ProductPageDto = z.infer<typeof ProductPageSchema>;
 export type VariantDto = z.infer<typeof VariantDtoSchema>;
@@ -366,3 +399,6 @@ export type ProductChangedError = z.infer<typeof ProductChangedErrorSchema>;
 export type ProductArchivedError = z.infer<typeof ProductArchivedErrorSchema>;
 export type ProductNotArchivedError = z.infer<typeof ProductNotArchivedErrorSchema>;
 export type ProductInUseError = z.infer<typeof ProductInUseErrorSchema>;
+export type VariantNotArchivedError = z.infer<typeof VariantNotArchivedErrorSchema>;
+export type VariantNotInMatrixError = z.infer<typeof VariantNotInMatrixErrorSchema>;
+export type LastActiveVariantError = z.infer<typeof LastActiveVariantErrorSchema>;

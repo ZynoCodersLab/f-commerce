@@ -32,7 +32,7 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 | 18  | Invoice generation                | Slice 5    | planned |
 | 19  | OAuth provider login              | Slice 3    | planned |
 | 20  | Marketing site                    | Launch     | planned |
-| 21  | Product variant archiving         | Slice 2    | planned |
+| 21  | Product variant archiving         | Slice 2    | done    |
 | 22  | Business timezone                 | Slice 1    | done    |
 | 23  | Team & staff invites              | Slice 1    | done    |
 
@@ -237,12 +237,23 @@ Payment methods (cash, cash on delivery, bKash, Nagad, bank transfer, debit or c
 - [x] Review it (fresh model): `/check review payments` · earlier pass on MiniMax M2.7 over Gemini 4 Neon ([2026-11-28](../reviews/2026-11-28-feat-payments.md)); pass on Claude Sonnet 4.6 over Gemini 4 Neon on 2026-11-28 requested changes, 1 major (`::int` overflow in ledger summary), 4 minors, 4 nits, see [2026-11-28 b](../reviews/2026-11-28-feat-payments-b.md); latest pass on GLM-5.3-Flash over Gemini 4 Neon on 2026-11-29 approved with nits, 2 minors and 3 nits, see [2026-11-29 c](../reviews/2026-11-29-feat-payments-c.md).
 - [x] Document it: `/document payments` · PR description drafted on 2026-11-29.
 
-### 21. Product variant archiving · needs a decision
+### 21. Product variant archiving · done
 
 Let a seller retire a variant without deleting it, so past order lines keep a live reference and a later restock or restore can find it again.
 **Done when:** an archived variant leaves the new order and product pickers, stays readable on old orders through its stored label, and can be restored with its identity and SKU intact.
 
-- [ ] Design it (spec): `/architect product variant archiving`
+- [x] Design it (spec): `/architect product variant archiving`
+      Spec [0011](../specs/0011-product-variant-archiving/index.md)
+- [x] Build it: `/develop product variant archiving`
+  - [x] Thin archive thread: migration, contracts, domain rules, archive and restore endpoints, active stock sums, and detail controls (AC-1, AC-2, AC-3, AC-4, AC-8, AC-12, AC-16, AC-18)
+  - [x] Orders and locking: `FOR SHARE` product locks, `VARIANT_ARCHIVED` check, order line badges, picker filtering, and form error alert (AC-9, AC-10, AC-11, AC-15, AC-17)
+  - [x] Set aside on product edit: matrix versus set aside save, effective SKU checks, batched `hasOrders`, Set aside section, edit warning, and shared count labels (AC-5, AC-6, AC-7, AC-8, AC-11, AC-13, AC-14, AC-15, AC-16)
+  - [x] Harden and test: concurrency loops, role and tenant matrix, audit rollback, migration checks, accessibility, and desktop and mobile browser flows (AC-1 to AC-19)
+        Code in `packages/contracts/src/product.ts`, `packages/contracts/src/order.ts`, `backend/drizzle/migrations/0012_variant_archiving.sql`, `backend/src/domain/variant-archiving.ts`, `backend/src/application/services/product.service.ts`, `backend/src/infrastructure/database/drizzle/repositories/product.repository.ts`, `backend/src/infrastructure/database/drizzle/repositories/order.repository.ts`, `frontend/src/app/products/[id]/page.tsx`, `frontend/src/components/catalog/product-form.tsx`, `frontend/src/components/orders/order-form.tsx`
+- [x] Verify it: `/check verify product variant archiving` · all 19 acceptance criteria and every specced surface verified at runtime on 2026-11-30 against the live Next.js proxy, Express API, PostgreSQL (migration `0012` columns, check constraint, and partial index live on `f-commerce` and `f-commerce-test`), and Cloudinary (155 contract, 434 frontend, and 14 PostgreSQL backend integration tests, lint, typecheck, format check, workspace build, 21 live API checks, 4 Playwright E2E runs, and all 14 live desktop and mobile browser scenarios in light and dark themes with zero console, page, or 5xx errors). See [verify.md](../specs/0011-product-variant-archiving/verify.md).
+- [x] Test it: `/test product variant archiving` · 163 contract, 671 backend, and 450 frontend Vitest tests pass; 6 variant archiving Playwright E2E runs pass on desktop and mobile; lint, typecheck, and format checks clean.
+- [x] Review it (fresh model): `/check review product variant archiving` — See [2026-12-02 c](../reviews/2026-12-02-feat-product-variant-archiving-c.md), changes requested on moonshotai/kimi-k3.1-pro, 1 major and no blockers: the archived-variant 409 guard ran before the required 400 merge and total validation. Fixed in `c0cd0b3` (deferring `VARIANT_ARCHIVED` until after `mergeOrderLines` and `computeOrderTotals` across service and locked repository paths) and pinned by unit, HTTP, and direct repository tests. Earlier passes: [2026-11-30](../reviews/2026-11-30-feat-product-variant-archiving.md) (DeepSeek V4.1 Flash, approve with nits), [2026-12-01](../reviews/2026-12-01-feat-product-variant-archiving.md) (gpt-6-luna, approve with nits), [2026-12-01 b](../reviews/2026-12-01-feat-product-variant-archiving-b.md) (GLM-5.3-Flash, approve with nits), [2026-12-02](../reviews/2026-12-02-feat-product-variant-archiving.md) (MiniMax-M2.7, approve with nits), and [2026-12-02 b](../reviews/2026-12-02-feat-product-variant-archiving-b.md) (Kimi K3.1 Pro, locked snapshots and variant labels fixed in `9800946`; pre-existing stock lost-update gap deferred to Feature 11 in spec 0011). Latest pass: [2026-12-02 d](../reviews/2026-12-02-feat-product-variant-archiving-d.md), approve with nits on Kimi K3.1 Pro, no blockers or majors, 1 minor: padded combination text in the pre-validation effective-SKU matching could reject a valid returning set-aside row with a misleading duplicate SKU 409 (now fixed by trimming keys and values in `combinationKey` and pinned by domain, service, and PostgreSQL route tests); the AC-9 precedence fix is verified and all configured suites pass.
+- [x] Document it: `/document product variant archiving` · PR description drafted on 2026-12-02.
 
 ## Slice 3: OAuth login
 
@@ -353,6 +364,7 @@ Out of scope for the current build pass, kept so the plan stays honest.
 
 - **Subscription billing**: integrate Stripe/checkout once MVP proves fit
 - **Online payment collection (from spec 0010)**: online payment links through bKash, SSLCommerz, or Stripe for buyers to pay orders directly, deferred until the manual ledger proves fit; when added, it should write ledger entries through the same domain rules
+- **Option and value renames that keep variant identity (from spec 0011)**: rename an option name or value in place without treating the change as a remove plus an add, deferred until sellers hit stranded set aside variants in practice
 - **Courier API integrations**: live tracking once core workflow is stable
 - **Social channel APIs**: Facebook/WhatsApp order import via future integrations
 - **Advanced analytics**: AI insights after basic reporting works

@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { formatDateOnly, formatDateTime, formatMoney, isOverdue } from './catalog-format';
+import {
+  buildSetAsideRestoreHint,
+  combinationLabel,
+  formatDateOnly,
+  formatDateTime,
+  formatMoney,
+  formatVariantCount,
+  isOverdue,
+} from './catalog-format';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -134,5 +142,124 @@ describe('overdue derivation', () => {
     expect(isOverdue('2026-11-04', 'RETURNED', today)).toBe(false);
     expect(isOverdue(null, 'PENDING', today)).toBe(false);
     expect(isOverdue(undefined, 'PENDING', today)).toBe(false);
+  });
+});
+
+describe('formatVariantCount (spec 0011 AC-15)', () => {
+  it('returns null for a non-variant product even when it holds set-aside rows', () => {
+    expect(formatVariantCount({ variants: [], setAsideVariants: [] })).toBeNull();
+    expect(
+      formatVariantCount({
+        variants: [],
+        setAsideVariants: [{ archivedAt: '2026-10-25T10:00:00.000Z' }],
+      }),
+    ).toBeNull();
+    expect(
+      formatVariantCount({
+        variants: [{ archivedAt: '2026-10-25T10:00:00.000Z' }],
+        setAsideVariants: [],
+      }),
+    ).toBeNull();
+  });
+
+  it('formats singular and plural active counts with optional archived + set-aside count', () => {
+    expect(
+      formatVariantCount({
+        variants: [{ archivedAt: null }],
+        setAsideVariants: [],
+      }),
+    ).toBe('1 variant');
+
+    expect(
+      formatVariantCount({
+        variants: [{ archivedAt: null }, { archivedAt: null }, { archivedAt: null }],
+        setAsideVariants: [],
+      }),
+    ).toBe('3 variants');
+
+    expect(
+      formatVariantCount({
+        variants: [{ archivedAt: null }, { archivedAt: '2026-10-25T10:00:00.000Z' }],
+        setAsideVariants: [],
+      }),
+    ).toBe('1 variant · 1 archived');
+
+    expect(
+      formatVariantCount({
+        variants: [
+          { archivedAt: null },
+          { archivedAt: null },
+          { archivedAt: null },
+          { archivedAt: '2026-10-25T10:00:00.000Z' },
+        ],
+        setAsideVariants: [
+          { archivedAt: '2026-10-24T10:00:00.000Z' },
+          { archivedAt: '2026-10-23T10:00:00.000Z' },
+        ],
+      }),
+    ).toBe('3 variants · 3 archived');
+  });
+});
+
+describe('buildSetAsideRestoreHint (spec 0011 AC-13)', () => {
+  it('returns the gained-option message alone when the product gained a new option', () => {
+    expect(
+      buildSetAsideRestoreHint({ Color: 'Red', Size: 'XL' }, [
+        { name: 'Color', values: ['Blue'] },
+        { name: 'Size', values: ['S'] },
+        { name: 'Material', values: ['Cotton'] },
+      ]),
+    ).toBe("This variant was set aside before Material was added, so it can't come back");
+  });
+
+  it('joins missing option and missing value clauses case-insensitively', () => {
+    expect(
+      buildSetAsideRestoreHint({ Color: 'Red', Size: 'XL' }, [
+        { name: 'color', values: ['Blue'] },
+        { name: 'size', values: ['xl'] },
+      ]),
+    ).toBe('Add Red back to color first');
+
+    expect(
+      buildSetAsideRestoreHint({ Color: 'Red', Size: 'XL' }, [{ name: 'Color', values: ['Blue'] }]),
+    ).toBe('Add Red back to Color first; Add the Size option back first');
+
+    expect(buildSetAsideRestoreHint({ Color: 'Red', Size: 'XL' }, [])).toBe(
+      'Add the Color option back first; Add the Size option back first',
+    );
+  });
+
+  // covers spec 0011 AC-13: multiple gained options names the first one, case-insensitive option matching keeps option casing, and empty fallback
+  it('names the first gained option, preserves matched option casing, and falls back when nothing is missing', () => {
+    expect(
+      buildSetAsideRestoreHint({ Color: 'Red' }, [
+        { name: 'Color', values: ['Blue'] },
+        { name: 'Material', values: ['Cotton'] },
+        { name: 'Fit', values: ['Slim'] },
+      ]),
+    ).toBe("This variant was set aside before Material was added, so it can't come back");
+
+    expect(buildSetAsideRestoreHint({ color: 'Red' }, [{ name: 'COLOR', values: ['Blue'] }])).toBe(
+      'Add Red back to COLOR first',
+    );
+
+    expect(buildSetAsideRestoreHint({}, [])).toBe('Add the missing option values back first');
+  });
+});
+
+describe('combinationLabel (spec 0011 AC-13, AC-15)', () => {
+  it('orders values case-insensitively by product options and retains unmatched stored values', () => {
+    expect(
+      combinationLabel({ Color: 'Red', Size: 'XL' }, [{ name: 'Size' }, { name: 'Color' }]),
+    ).toBe('XL / Red');
+    expect(
+      combinationLabel({ Color: 'Red', Size: 'XL' }, [{ name: 'color' }, { name: 'SIZE' }]),
+    ).toBe('Red / XL');
+    expect(combinationLabel({ Color: 'Red', Size: 'XL' }, [{ name: 'Size' }])).toBe('XL / Red');
+    expect(combinationLabel({ Color: 'Blue', Size: 'XL' }, [{ name: 'Size' }])).toBe('XL / Blue');
+    expect(combinationLabel({ Color: 'Red', Size: 'XL' })).toBe('Red / XL');
+    expect(combinationLabel({ Size: 'XL', Color: 'Red' }, [])).toBe('Red / XL');
+    expect(combinationLabel({ Size: 'XL', Color: 'Red' }, [{ name: 'Material' }])).toBe('Red / XL');
+    expect(combinationLabel({ Color: '', Size: 'XL' }, [{ name: 'Color' }])).toBe('XL');
   });
 });

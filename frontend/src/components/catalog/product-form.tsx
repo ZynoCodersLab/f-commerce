@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { CategoryDto } from '@f-commerce/contracts';
+import type { CategoryDto, VariantDto } from '@f-commerce/contracts';
 import { Plus, Trash2 } from 'lucide-react';
 import { Alert, Badge, Button, Field, Input, Select, Textarea } from '@/components/ui/primitives';
 import { combinationLabel } from '@/lib/catalog-format';
@@ -29,6 +29,10 @@ export interface ProductFieldsProps {
   categories: CategoryDto[];
   fieldErrors: Record<string, string>;
   disabled?: boolean;
+  /** Stored matrix rows on edit, so re-adding a dropped option restores its state. */
+  storedMatrixVariants?: VariantDto[];
+  /** Stored set aside rows on edit, matched read only when added back (AC-14). */
+  setAsideVariants?: VariantDto[];
 }
 
 /**
@@ -48,6 +52,8 @@ export function ProductFields({
   categories,
   fieldErrors,
   disabled = false,
+  storedMatrixVariants = [],
+  setAsideVariants = [],
 }: ProductFieldsProps) {
   const parsedOptions = parseOptionRows(options);
   const matrix = buildCombinations(options);
@@ -82,7 +88,9 @@ export function ProductFields({
     onOptionsChange(next);
     const result = buildCombinations(next);
     if (result.error === null) {
-      onVariantsChange(reconcileVariants(result.combinations, variants));
+      onVariantsChange(
+        reconcileVariants(result.combinations, variants, setAsideVariants, storedMatrixVariants),
+      );
     }
   };
 
@@ -345,118 +353,138 @@ export function ProductFields({
         {matrixError === null && matrix.combinations.length > 0 && (
           <div className="grid gap-4">
             {fieldErrors.variants && <Alert variant="danger">{fieldErrors.variants}</Alert>}
-            {variants.map((variant, index) => (
-              <div
-                className="grid gap-4 rounded-md border border-border p-4 sm:grid-cols-2"
-                key={`${idPrefix}-variant-${combinationKey(variant.combination)}`}
-              >
-                <div className="sm:col-span-2">
-                  <h4 className="text-sm font-semibold text-ink">
-                    {combinationLabel(variant.combination)}
-                  </h4>
-                </div>
+            {variants.map((variant, index) => {
+              const isArchived = variant.archivedAt != null;
+              const isReturning = variant.returningFromSetAside === true;
+              const inputsLocked = disabled || isReturning;
 
-                <Field htmlFor={`${idPrefix}-variant-${index}-sku`} label="Variant SKU">
-                  <Input
-                    autoComplete="off"
-                    disabled={disabled}
-                    id={`${idPrefix}-variant-${index}-sku`}
-                    maxLength={60}
-                    onChange={(event) => updateVariant(index, { sku: event.target.value })}
-                    value={variant.sku}
-                  />
-                </Field>
-
-                <Field htmlFor={`${idPrefix}-variant-${index}-stock`} label="Stock count">
-                  <Input
-                    disabled={disabled}
-                    id={`${idPrefix}-variant-${index}-stock`}
-                    inputMode="numeric"
-                    min={0}
-                    onChange={(event) => updateVariant(index, { stockCount: event.target.value })}
-                    step={1}
-                    type="number"
-                    value={variant.stockCount}
-                  />
-                </Field>
-
-                <Field
-                  description="Optional. Defaults to the product price."
-                  htmlFor={`${idPrefix}-variant-${index}-price`}
-                  label="Price override"
+              return (
+                <div
+                  className={`grid gap-4 rounded-md border border-border p-4 sm:grid-cols-2 ${isArchived ? 'bg-surface-muted' : ''}`}
+                  key={`${idPrefix}-variant-${combinationKey(variant.combination)}`}
                 >
-                  <Input
-                    disabled={disabled}
-                    id={`${idPrefix}-variant-${index}-price`}
-                    inputMode="numeric"
-                    min={0}
-                    onChange={(event) => updateVariant(index, { price: event.target.value })}
-                    step={1}
-                    type="number"
-                    value={variant.price}
-                  />
-                </Field>
-
-                <Field
-                  description="Optional."
-                  htmlFor={`${idPrefix}-variant-${index}-cost`}
-                  label="Cost override"
-                >
-                  <Input
-                    disabled={disabled}
-                    id={`${idPrefix}-variant-${index}-cost`}
-                    inputMode="numeric"
-                    min={0}
-                    onChange={(event) => updateVariant(index, { cost: event.target.value })}
-                    step={1}
-                    type="number"
-                    value={variant.cost}
-                  />
-                </Field>
-
-                {mode === 'create' && (
-                  <div className="grid gap-2 sm:col-span-2">
-                    <Field
-                      description="Optional. JPG, PNG, or WebP, 2 MB."
-                      error={variantImageErrors[combinationKey(variant.combination)]}
-                      htmlFor={`${idPrefix}-variant-${index}-image`}
-                      label={`Image for ${combinationLabel(variant.combination)}`}
-                    >
-                      <Input
-                        accept="image/jpeg,image/png,image/webp"
-                        disabled={disabled}
-                        id={`${idPrefix}-variant-${index}-image`}
-                        onChange={(event) => {
-                          const file = event.target.files?.[0];
-                          event.target.value = '';
-                          if (file) {
-                            void attachVariantImage(combinationKey(variant.combination), file);
-                          }
-                        }}
-                        type="file"
-                      />
-                    </Field>
-
-                    {variant.imageFile && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                        <span className="truncate text-body">
-                          Selected: {variant.imageFile.name}
-                        </span>
-                        <Button
-                          aria-label={`Remove image for ${combinationLabel(variant.combination)}`}
-                          disabled={disabled}
-                          onClick={() => updateVariant(index, { imageFile: null })}
-                          type="button"
-                          variant="quiet"
-                        >
-                          Remove
-                        </Button>
-                      </div>
+                  <div className="grid gap-1 sm:col-span-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-sm font-semibold text-ink">
+                        {combinationLabel(variant.combination)}
+                      </h4>
+                      {isArchived && (
+                        <Badge className="bg-warning-soft text-warning">Archived</Badge>
+                      )}
+                    </div>
+                    {isReturning && (
+                      <p className="text-xs text-body">
+                        Comes back archived with its saved SKU and stock
+                      </p>
                     )}
                   </div>
-                )}
-              </div>
-            ))}
+
+                  <Field htmlFor={`${idPrefix}-variant-${index}-sku`} label="Variant SKU">
+                    <Input
+                      autoComplete="off"
+                      disabled={inputsLocked}
+                      id={`${idPrefix}-variant-${index}-sku`}
+                      maxLength={60}
+                      onChange={(event) => updateVariant(index, { sku: event.target.value })}
+                      readOnly={isReturning}
+                      value={variant.sku}
+                    />
+                  </Field>
+
+                  <Field htmlFor={`${idPrefix}-variant-${index}-stock`} label="Stock count">
+                    <Input
+                      disabled={inputsLocked}
+                      id={`${idPrefix}-variant-${index}-stock`}
+                      inputMode="numeric"
+                      min={0}
+                      onChange={(event) => updateVariant(index, { stockCount: event.target.value })}
+                      readOnly={isReturning}
+                      step={1}
+                      type="number"
+                      value={variant.stockCount}
+                    />
+                  </Field>
+
+                  <Field
+                    description="Optional. Defaults to the product price."
+                    htmlFor={`${idPrefix}-variant-${index}-price`}
+                    label="Price override"
+                  >
+                    <Input
+                      disabled={inputsLocked}
+                      id={`${idPrefix}-variant-${index}-price`}
+                      inputMode="numeric"
+                      min={0}
+                      onChange={(event) => updateVariant(index, { price: event.target.value })}
+                      readOnly={isReturning}
+                      step={1}
+                      type="number"
+                      value={variant.price}
+                    />
+                  </Field>
+
+                  <Field
+                    description="Optional."
+                    htmlFor={`${idPrefix}-variant-${index}-cost`}
+                    label="Cost override"
+                  >
+                    <Input
+                      disabled={inputsLocked}
+                      id={`${idPrefix}-variant-${index}-cost`}
+                      inputMode="numeric"
+                      min={0}
+                      onChange={(event) => updateVariant(index, { cost: event.target.value })}
+                      readOnly={isReturning}
+                      step={1}
+                      type="number"
+                      value={variant.cost}
+                    />
+                  </Field>
+
+                  {mode === 'create' && (
+                    <div className="grid gap-2 sm:col-span-2">
+                      <Field
+                        description="Optional. JPG, PNG, or WebP, 2 MB."
+                        error={variantImageErrors[combinationKey(variant.combination)]}
+                        htmlFor={`${idPrefix}-variant-${index}-image`}
+                        label={`Image for ${combinationLabel(variant.combination)}`}
+                      >
+                        <Input
+                          accept="image/jpeg,image/png,image/webp"
+                          disabled={disabled}
+                          id={`${idPrefix}-variant-${index}-image`}
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            event.target.value = '';
+                            if (file) {
+                              void attachVariantImage(combinationKey(variant.combination), file);
+                            }
+                          }}
+                          type="file"
+                        />
+                      </Field>
+
+                      {variant.imageFile && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                          <span className="truncate text-body">
+                            Selected: {variant.imageFile.name}
+                          </span>
+                          <Button
+                            aria-label={`Remove image for ${combinationLabel(variant.combination)}`}
+                            disabled={disabled}
+                            onClick={() => updateVariant(index, { imageFile: null })}
+                            type="button"
+                            variant="quiet"
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

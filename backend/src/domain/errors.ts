@@ -129,12 +129,42 @@ export class ProductInUseError extends ConflictError {
   }
 }
 
+/** A SKU the incoming payload repeats. `variants` repeats a row SKU, `sku` collides with the product SKU. */
+export type PayloadSkuClashField = 'sku' | 'variants';
+
 export class DuplicateSkuError extends ConflictError {
   constructor(
     public readonly existingProductId: string,
     public readonly existingVariantId: string | null,
     public readonly archived: boolean,
     message: string = 'A product or variant with this SKU already exists in this business',
+    public readonly payloadField: PayloadSkuClashField | null = null,
+  ) {
+    super(message);
+  }
+}
+
+export class ProductVariantArchivedError extends ConflictError {
+  constructor(message: string = 'This variant is already archived') {
+    super(message);
+  }
+}
+
+export class VariantNotArchivedError extends ConflictError {
+  constructor(message: string = 'This variant is not archived') {
+    super(message);
+  }
+}
+
+export class VariantNotInMatrixError extends ConflictError {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export class LastActiveVariantError extends ConflictError {
+  constructor(
+    message: string = 'Cannot archive the last active variant. Archive the product instead',
   ) {
     super(message);
   }
@@ -204,6 +234,17 @@ export class DuplicateOrderError extends ConflictError {
   constructor(
     public readonly existingOrder: DuplicateOrderSummary,
     message: string = 'A similar order was created in the last 24 hours',
+  ) {
+    super(message);
+  }
+}
+
+export class VariantArchivedError extends ConflictError {
+  constructor(
+    public readonly productId: string,
+    public readonly variantId: string,
+    public readonly variantLabel: string,
+    message: string = `${variantLabel} is archived and cannot be added to an order`,
   ) {
     super(message);
   }

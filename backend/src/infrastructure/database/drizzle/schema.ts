@@ -240,15 +240,20 @@ export const productVariants = pgTable(
     cost: integer('cost'),
     stockCount: integer('stock_count').notNull().default(0),
     imageUrl: text('image_url'),
-    position: integer('position').notNull(),
+    position: integer('position'),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
     ...timestamps,
   },
   (table) => [
     uniqueIndex('product_variants_product_position_unq').on(table.productId, table.position),
-    // Variant SKU is unique per business across archived products too.
+    // Variant SKU is unique per business across archived products and variants too.
     uniqueIndex('product_variants_business_sku_unq')
       .on(table.businessId, table.sku)
       .where(sql`${table.sku} IS NOT NULL`),
+    check(
+      'product_variants_set_aside_archived',
+      sql`${table.position} IS NOT NULL OR ${table.archivedAt} IS NOT NULL`,
+    ),
   ],
 );
 
@@ -338,6 +343,10 @@ export const orderItems = pgTable(
     index('order_items_order_idx').on(table.orderId),
     // Supports the product hard delete guard: has this product ever been ordered?
     index('order_items_business_product_idx').on(table.businessId, table.productId),
+    // Supports the per-variant hasOrders lookup, set-aside check, and ON DELETE SET NULL.
+    index('order_items_variant_idx')
+      .on(table.variantId)
+      .where(sql`${table.variantId} IS NOT NULL`),
   ],
 );
 

@@ -320,4 +320,77 @@ describe('order errors', () => {
     expect(error).toBeInstanceOf(OrderApiError);
     expect(error.body.existingOrder).toBeUndefined();
   });
+
+  it('preserves productId, variantId, and variantLabel on 409 VARIANT_ARCHIVED (spec 0011 AC-15)', async () => {
+    installedFetch(() =>
+      jsonResponse(409, {
+        error: 'VARIANT_ARCHIVED',
+        message: 'Red / XL is archived and cannot be added to an order.',
+        productId: '22222222-2222-4222-8222-222222222222',
+        variantId: '33333333-3333-4333-8333-333333333333',
+        variantLabel: 'Red / XL',
+      }),
+    );
+
+    const error = (await createOrder(
+      {
+        customerId: '11111111-1111-4111-8111-111111111111',
+        items: [
+          {
+            productId: '22222222-2222-4222-8222-222222222222',
+            variantId: '33333333-3333-4333-8333-333333333333',
+            quantity: 1,
+          },
+        ],
+        source: 'DIRECT',
+        deliveryFee: 0,
+        discount: 0,
+        shippingAddress: null,
+        notes: null,
+        deliveryDeadline: null,
+        confirmDuplicate: false,
+      },
+      'key-2',
+    ).catch((caught: unknown) => caught)) as OrderApiError;
+
+    expect(error).toBeInstanceOf(OrderApiError);
+    expect(error.status).toBe(409);
+    expect(error.code).toBe('VARIANT_ARCHIVED');
+    expect(error.body.productId).toBe('22222222-2222-4222-8222-222222222222');
+    expect(error.body.variantId).toBe('33333333-3333-4333-8333-333333333333');
+    expect(error.body.variantLabel).toBe('Red / XL');
+  });
+
+  // covers spec 0011 AC-9, AC-15: updateOrder (PATCH) preserves VARIANT_ARCHIVED conflict fields
+  it('preserves productId, variantId, and variantLabel on updateOrder 409 VARIANT_ARCHIVED', async () => {
+    installedFetch(() =>
+      jsonResponse(409, {
+        error: 'VARIANT_ARCHIVED',
+        message: 'Blue / S is archived and cannot be added to an order.',
+        productId: '22222222-2222-4222-8222-222222222222',
+        variantId: '44444444-4444-4444-8444-444444444444',
+        variantLabel: 'Blue / S',
+      }),
+    );
+
+    const error = (await updateOrder('order-1', {
+      version: 2,
+      shippingAddress: undefined,
+      notes: undefined,
+      items: [
+        {
+          productId: '22222222-2222-4222-8222-222222222222',
+          variantId: '44444444-4444-4444-8444-444444444444',
+          quantity: 1,
+        },
+      ],
+    }).catch((caught: unknown) => caught)) as OrderApiError;
+
+    expect(error).toBeInstanceOf(OrderApiError);
+    expect(error.status).toBe(409);
+    expect(error.code).toBe('VARIANT_ARCHIVED');
+    expect(error.body.productId).toBe('22222222-2222-4222-8222-222222222222');
+    expect(error.body.variantId).toBe('44444444-4444-4444-8444-444444444444');
+    expect(error.body.variantLabel).toBe('Blue / S');
+  });
 });

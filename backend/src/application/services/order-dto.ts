@@ -23,6 +23,7 @@ function toItemDto(item: OrderItem) {
     variantId: item.variantId ?? null,
     productName: item.productNameSnapshot,
     variantLabel: item.variantLabelSnapshot ?? null,
+    variantArchived: Boolean(item.variantArchived),
     price: item.priceSnapshot,
     cost: item.costSnapshot,
     quantity: item.quantity,

@@ -20,6 +20,7 @@ import {
 } from '@f-commerce/contracts';
 import {
   Alert,
+  Badge,
   Button,
   Card,
   Dialog,
@@ -32,6 +33,7 @@ import { CustomerPicker } from '@/components/orders/customer-picker';
 import { ProductPicker } from '@/components/orders/product-picker';
 import { useBusinessSettings } from '@/components/business/business-settings-provider';
 import { isTimeoutError } from '@/lib/auth-client';
+import { getProduct } from '@/lib/catalog-client';
 import { formatDateTime, formatMoney } from '@/lib/catalog-format';
 import { todayInTimeZone } from '@/lib/timezone';
 import { OrderApiError, createOrder, updateOrder } from '@/lib/order-client';
@@ -92,6 +94,7 @@ function initialLines(order: OrderDto | undefined): OrderLineState[] {
     variantId: item.variantId,
     productName: item.productName,
     variantLabel: item.variantLabel,
+    variantArchived: item.variantArchived,
     quantity: String(item.quantity),
     unitPrice: String(item.price),
     productPrice: item.price,
@@ -181,6 +184,12 @@ export function OrderForm({
   const [fieldErrors, setFieldErrors] = useState<string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState<DuplicateOrderExisting | null>(null);
+  const [archivedVariantConflict, setArchivedVariantConflict] = useState<{
+    productId: string;
+    variantId: string;
+    variantLabel: string;
+  } | null>(null);
+  const [pickerRefreshKey, setPickerRefreshKey] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
 
   const nextLineKey = useRef(1);
@@ -222,7 +231,8 @@ export function OrderForm({
 
   const handleAddProduct = (product: ProductDto): boolean => {
     const optionNames = product.options.map((option) => option.name);
-    const variants: OrderLineVariant[] = product.variants.flatMap((variant) =>
+    const activeVariants = product.variants.filter((variant) => variant.archivedAt === null);
+    const variants: OrderLineVariant[] = activeVariants.flatMap((variant) =>
       variant.id
         ? [
             {
@@ -269,6 +279,7 @@ export function OrderForm({
     setFieldErrors([]);
     setFormError(null);
     setDuplicate(null);
+    setArchivedVariantConflict(null);
 
     const parsedLines = lines.map((line) => ({
       line,
@@ -424,6 +435,51 @@ export function OrderForm({
           setDuplicate(error.body.existingOrder);
           return;
         }
+        if (error.code === 'VARIANT_ARCHIVED') {
+          const label = error.body.variantLabel ?? 'This variant';
+          setFormError(`${label} was archived. Pick another variant.`);
+          if (error.body.productId && error.body.variantId) {
+            const conflictProductId = error.body.productId;
+            const conflictVariantId = error.body.variantId;
+            setArchivedVariantConflict({
+              productId: conflictProductId,
+              variantId: conflictVariantId,
+              variantLabel: label,
+            });
+            setPickerRefreshKey((value) => value + 1);
+            // Reload the affected product so any open line variant select drops the archived option.
+            void getProduct(conflictProductId)
+              .then((freshProduct) => {
+                const freshOptionNames = freshProduct.options.map((option) => option.name);
+                const freshActiveVariants: OrderLineVariant[] = freshProduct.variants
+                  .filter((variant) => variant.archivedAt === null)
+                  .flatMap((variant) =>
+                    variant.id
+                      ? [
+                          {
+                            id: variant.id,
+                            label: variantLabel(freshOptionNames, variant.combination) ?? 'Variant',
+                            price: variant.price,
+                          },
+                        ]
+                      : [],
+                  );
+                setLines((current) =>
+                  current.map((line) =>
+                    line.lineId === undefined && line.productId === conflictProductId
+                      ? { ...line, variants: freshActiveVariants }
+                      : line,
+                  ),
+                );
+              })
+              .catch(() => {
+                // Keep the alert visible even if the background catalog reload fails.
+              });
+          } else {
+            setPickerRefreshKey((value) => value + 1);
+          }
+          return;
+        }
         if (error.status === 400) {
           setFieldErrors(error.fields);
           setFormError(error.message || 'Check the highlighted fields.');
@@ -521,15 +577,31 @@ export function OrderForm({
                 const quantityInvalid = parseQuantityInput(line.quantity) === null;
                 const priceInvalid = effectiveLinePrice(line) === null;
                 const subtotal = quantityInvalid || priceInvalid ? null : lineSubtotal(line);
+                const isArchivedConflict =
+                  line.lineId === undefined &&
+                  archivedVariantConflict !== null &&
+                  line.productId === archivedVariantConflict.productId &&
+                  line.variantId === archivedVariantConflict.variantId;
 
                 return (
                   <li key={line.key}>
-                    <Card className="grid gap-4">
+                    <Card className={`grid gap-4 ${isArchivedConflict ? 'border-danger' : ''}`}>
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <h3 className="font-semibold text-ink">{line.productName}</h3>
                           {line.variantLabel !== null && (
-                            <p className="mt-1 text-sm text-body">{line.variantLabel}</p>
+                            <div className="mt-1 flex flex-wrap items-center gap-2">
+                              <p className="text-sm text-body">{line.variantLabel}</p>
+                              {line.variantArchived && (
+                                <Badge className="bg-warning-soft text-warning">Archived</Badge>
+                              )}
+                            </div>
+                          )}
+                          {isArchivedConflict && (
+                            <p className="mt-1 text-sm text-danger" role="alert">
+                              {archivedVariantConflict.variantLabel} was archived. Pick another
+                              variant or remove this line.
+                            </p>
                           )}
                           {line.lineId !== undefined && (
                             <p className="mt-1 font-mono text-xs uppercase tracking-wide text-muted">
@@ -540,9 +612,12 @@ export function OrderForm({
                         <Button
                           aria-label={`Remove ${line.productName}`}
                           disabled={isSaving}
-                          onClick={() =>
-                            setLines((current) => current.filter((entry) => entry.key !== line.key))
-                          }
+                          onClick={() => {
+                            if (isArchivedConflict) setArchivedVariantConflict(null);
+                            setLines((current) =>
+                              current.filter((entry) => entry.key !== line.key),
+                            );
+                          }}
                           type="button"
                           variant="quiet"
                         >
@@ -560,6 +635,7 @@ export function OrderForm({
                                 const value = event.target.value;
                                 const variant =
                                   line.variants.find((entry) => entry.id === value) ?? null;
+                                if (isArchivedConflict) setArchivedVariantConflict(null);
                                 updateLine(line.key, {
                                   variantId: variant?.id ?? null,
                                   variantLabel: variant?.label ?? null,
@@ -569,6 +645,14 @@ export function OrderForm({
                               value={line.variantId ?? ''}
                             >
                               <option value="">No variant</option>
+                              {isArchivedConflict &&
+                                line.variantId !== null &&
+                                !line.variants.some((entry) => entry.id === line.variantId) && (
+                                  <option disabled value={line.variantId}>
+                                    {line.variantLabel ?? archivedVariantConflict.variantLabel}{' '}
+                                    (archived)
+                                  </option>
+                                )}
                               {line.variants.map((variant) => (
                                 <option key={variant.id} value={variant.id}>
                                   {variant.label}
@@ -637,7 +721,12 @@ export function OrderForm({
             </ul>
           )}
 
-          <ProductPicker currency={currency} disabled={isSaving} onAdd={handleAddProduct} />
+          <ProductPicker
+            currency={currency}
+            disabled={isSaving}
+            onAdd={handleAddProduct}
+            refreshKey={pickerRefreshKey}
+          />
         </section>
 
         <section aria-labelledby="order-details-heading" className="grid gap-4">

@@ -9,6 +9,7 @@ import {
   orders,
   orderStatusHistory,
   payments,
+  productVariants,
   users,
 } from '../schema.js';
 import { isUuid } from '../../../../domain/uuid.js';
@@ -94,7 +95,7 @@ function toOrder(row: typeof orders.$inferSelect): Order {
   };
 }
 
-function toItem(row: typeof orderItems.$inferSelect): OrderItem {
+function toItem(row: typeof orderItems.$inferSelect, variantArchived: boolean): OrderItem {
   return {
     id: row.id,
     orderId: row.orderId,
@@ -102,6 +103,7 @@ function toItem(row: typeof orderItems.$inferSelect): OrderItem {
     variantId: row.variantId ?? undefined,
     productNameSnapshot: row.productNameSnapshot,
     variantLabelSnapshot: row.variantLabelSnapshot ?? undefined,
+    variantArchived,
     priceSnapshot: row.priceSnapshot,
     costSnapshot: row.costSnapshot,
     quantity: row.quantity,
@@ -111,6 +113,30 @@ function toItem(row: typeof orderItems.$inferSelect): OrderItem {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+}
+
+async function selectOrderItemsWithArchived(
+  executor: Pick<DbTransaction, 'select'>,
+  businessId: string,
+  orderId: string,
+): Promise<OrderItem[]> {
+  const rows = await executor
+    .select({
+      item: orderItems,
+      variantArchived: sql<boolean>`(${productVariants.archivedAt} IS NOT NULL)`,
+    })
+    .from(orderItems)
+    .leftJoin(
+      productVariants,
+      and(
+        eq(productVariants.id, orderItems.variantId),
+        eq(productVariants.businessId, orderItems.businessId),
+      ),
+    )
+    .where(and(eq(orderItems.orderId, orderId), eq(orderItems.businessId, businessId)))
+    .orderBy(asc(orderItems.position), asc(orderItems.createdAt), asc(orderItems.id));
+
+  return rows.map((row) => toItem(row.item, Boolean(row.variantArchived)));
 }
 
 function toHistory(row: typeof orderStatusHistory.$inferSelect): OrderStatusHistory {
@@ -133,12 +159,8 @@ async function readDetailInTx(
   orderRow: typeof orders.$inferSelect,
   paymentRows: (typeof payments.$inferSelect)[],
 ): Promise<OrderDetail> {
-  const [itemRows, historyRows] = await Promise.all([
-    tx
-      .select()
-      .from(orderItems)
-      .where(and(eq(orderItems.orderId, orderRow.id), eq(orderItems.businessId, businessId)))
-      .orderBy(asc(orderItems.position), asc(orderItems.createdAt), asc(orderItems.id)),
+  const [items, historyRows] = await Promise.all([
+    selectOrderItemsWithArchived(tx, businessId, orderRow.id),
     tx
       .select()
       .from(orderStatusHistory)
@@ -153,7 +175,7 @@ async function readDetailInTx(
 
   return {
     order: toOrder(orderRow),
-    items: itemRows.map(toItem),
+    items,
     history: historyRows.map(toHistory),
     payments: paymentRows.map(toPayment),
   };
@@ -215,12 +237,8 @@ export class DrizzlePaymentRepository implements IPaymentRepository {
       .where(and(eq(orders.id, orderId), eq(orders.businessId, businessId)));
     if (orderRows.length === 0) return null;
 
-    const [itemRows, historyRows, paymentRows] = await Promise.all([
-      getDb()
-        .select()
-        .from(orderItems)
-        .where(and(eq(orderItems.orderId, orderId), eq(orderItems.businessId, businessId)))
-        .orderBy(asc(orderItems.position), asc(orderItems.createdAt), asc(orderItems.id)),
+    const [items, historyRows, paymentRows] = await Promise.all([
+      selectOrderItemsWithArchived(getDb(), businessId, orderId),
       getDb()
         .select()
         .from(orderStatusHistory)
@@ -240,7 +258,7 @@ export class DrizzlePaymentRepository implements IPaymentRepository {
 
     return {
       order: toOrder(orderRows[0]),
-      items: itemRows.map(toItem),
+      items,
       history: historyRows.map(toHistory),
       payments: paymentRows.map(toPayment),
     };

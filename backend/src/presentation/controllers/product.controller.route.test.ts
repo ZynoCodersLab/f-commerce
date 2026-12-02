@@ -801,10 +801,13 @@ describe('product and category routes against PostgreSQL', () => {
           ],
         }),
       );
-      expect(duplicateInPayload.status).toBe(400);
+      expect(duplicateInPayload.status).toBe(409);
       expect(duplicateInPayload.body).toMatchObject({
-        error: 'VALIDATION_ERROR',
-        fields: ['variants'],
+        error: 'DUPLICATE_SKU',
+        existingProductId: '',
+        existingVariantId: null,
+        archived: false,
+        field: 'variants',
       });
 
       const productVariantClash = await createProductViaApi(
@@ -812,11 +815,17 @@ describe('product and category routes against PostgreSQL', () => {
           name: 'Sixth',
           sku: 'SAME',
           options: [{ name: 'Size', values: ['One'] }],
-          variants: [{ combination: { Size: 'One' }, sku: 'SAME', stockCount: 1 }],
+          variants: [{ combination: { Size: 'One' }, sku: 'same', stockCount: 1 }],
         }),
       );
-      expect(productVariantClash.status).toBe(400);
-      expect(productVariantClash.body.fields).toEqual(['sku']);
+      expect(productVariantClash.status).toBe(409);
+      expect(productVariantClash.body).toMatchObject({
+        error: 'DUPLICATE_SKU',
+        existingProductId: '',
+        existingVariantId: null,
+        archived: false,
+        field: 'sku',
+      });
 
       const stored = await request(app)
         .get('/api/products?includeArchived=true')

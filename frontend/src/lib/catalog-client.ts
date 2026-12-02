@@ -26,6 +26,7 @@ export interface CatalogErrorBody {
   existingProductId?: string;
   existingVariantId?: string | null;
   archived?: boolean;
+  field?: 'sku' | 'variants';
   existingCategoryId?: string;
   productCount?: number;
 }
@@ -69,6 +70,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
       existingVariantId:
         typeof record.existingVariantId === 'string' ? record.existingVariantId : null,
       archived: typeof record.archived === 'boolean' ? record.archived : undefined,
+      field: record.field === 'sku' || record.field === 'variants' ? record.field : undefined,
       existingCategoryId:
         typeof record.existingCategoryId === 'string' ? record.existingCategoryId : undefined,
       productCount: typeof record.productCount === 'number' ? record.productCount : undefined,
@@ -141,6 +143,32 @@ export async function archiveProduct(id: string, version: number): Promise<Produ
 
 export async function restoreProduct(id: string, version: number): Promise<ProductDto> {
   const response = await apiFetch(`/api/products/${id}/restore`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version }),
+  });
+  return parseResponse<ProductDto>(response);
+}
+
+export async function archiveVariant(
+  productId: string,
+  variantId: string,
+  version: number,
+): Promise<ProductDto> {
+  const response = await apiFetch(`/api/products/${productId}/variants/${variantId}/archive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version }),
+  });
+  return parseResponse<ProductDto>(response);
+}
+
+export async function restoreVariant(
+  productId: string,
+  variantId: string,
+  version: number,
+): Promise<ProductDto> {
+  const response = await apiFetch(`/api/products/${productId}/variants/${variantId}/restore`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ version }),
