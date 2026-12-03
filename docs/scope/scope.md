@@ -271,7 +271,7 @@ Mobile first dashboard replacing the placeholder home screen with live sales sum
   - [x] Thin dashboard thread: contracts, window resolver, read only snapshot API, range URL sync, `/` redirect, and sample removal (AC-1, AC-2, AC-3, AC-13, AC-16, AC-17)
   - [x] Complete headline metrics: cash collected, gross profit with zero cost warning, comparison formatting, and real metric cards (AC-4, AC-5, AC-6)
   - [x] Live operations sections: order queue with overdue, money due and refunds owed, shared stock alerts, and recent orders (AC-7, AC-8, AC-9, AC-10)
-  - [ ] Getting started, quick actions, freshness, and failure states: new business panel, `?new=1` sheet links, focus throttle, error recovery, and responsive order (AC-11, AC-12, AC-14, AC-15, AC-18, AC-19)
+  - [x] Getting started, quick actions, freshness, and failure states: new business panel, `?new=1` sheet links, focus throttle, error recovery, and responsive order (AC-11, AC-12, AC-14, AC-15, AC-18, AC-19)
   - [ ] Harden and test: timezone and daylight saving, month clamp, overflow and timeout guards, tenant and role matrix, and desktop and mobile Playwright flows (AC-1 to AC-19)
 - [ ] Verify it: `/check verify dashboard`
 - [ ] Test it: `/test dashboard`

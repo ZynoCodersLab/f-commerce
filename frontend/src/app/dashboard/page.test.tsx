@@ -1,9 +1,10 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { render } from '@/test-utils/render';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DashboardDto } from '@f-commerce/contracts';
 
+import { BusinessSettingsProvider } from '@/components/business/business-settings-provider';
 import { ThemeBoundary } from '@/components/theme/theme';
 import { setAuth } from '@/lib/auth-client';
 
@@ -299,5 +300,435 @@ describe('DashboardPage', () => {
       expect(screen.getByText('No stock alerts')).toBeVisible();
     });
     expect(screen.getByText('No orders yet')).toBeVisible();
+  });
+
+  it('renders the three quick actions and shows Getting started above headline cards for a new business', async () => {
+    mockDashboardFetch(
+      makeDashboard({
+        headline: {
+          bookedSales: { current: 0, previous: 0 },
+          cashCollected: { current: 0, previous: 0 },
+          grossProfit: { current: 0, previous: 0 },
+          ordersPlaced: { current: 0, previous: 0 },
+          zeroCostLineCount: 0,
+        },
+        gettingStarted: { hasAnyOrder: false, hasAnyActiveProduct: false },
+      }),
+    );
+
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Getting started', level: 3 })).toBeVisible();
+    });
+
+    // Header quick actions (AC-12)
+    const quickActions = screen.getByRole('group', { name: 'Quick actions' });
+    expect(quickActions.querySelector('a[href="/orders/new"]')).not.toBeNull();
+    expect(quickActions.querySelector('a[href="/products?new=1"]')).not.toBeNull();
+    expect(quickActions.querySelector('a[href="/customers?new=1"]')).not.toBeNull();
+
+    // Getting started links (AC-11)
+    expect(screen.getByRole('link', { name: /add your first product/i })).toHaveAttribute(
+      'href',
+      '/products?new=1',
+    );
+    expect(screen.getByRole('link', { name: /create your first order/i })).toHaveAttribute(
+      'href',
+      '/orders/new',
+    );
+
+    // Heading hierarchy & exact DOM order (AC-19)
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { name: 'Dashboard', level: 2 })).toBeVisible();
+    const h3Headings = screen
+      .getAllByRole('heading', { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(h3Headings).toEqual([
+      'Getting started',
+      'Summary',
+      'Order queue',
+      'Money due',
+      'Stock',
+      'Recent orders',
+    ]);
+  });
+
+  it('marks Add your first product done once an active product exists while orders are still zero', async () => {
+    mockDashboardFetch(
+      makeDashboard({
+        gettingStarted: { hasAnyOrder: false, hasAnyActiveProduct: true },
+      }),
+    );
+
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Done')).toBeVisible();
+    });
+    expect(screen.queryByRole('link', { name: /add your first product/i })).toBeNull();
+    expect(screen.getByRole('link', { name: /create your first order/i })).toBeVisible();
+  });
+
+  it('shows full ErrorState with Retry on failed first load and does not auto retry on focus', async () => {
+    let dashboardCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/business/me')) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: { name: 'Shop', currency: 'BDT', timezone: 'Asia/Dhaka', logoUrl: null },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.startsWith('/api/dashboard')) {
+          dashboardCalls += 1;
+          return new Response(
+            JSON.stringify({
+              error: 'DASHBOARD_TIMEOUT',
+              message: 'Dashboard took too long to load.',
+            }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Dashboard took too long to load.');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+    expect(dashboardCalls).toBe(1);
+
+    fireEvent.focus(window);
+    expect(dashboardCalls).toBe(1);
+  });
+
+  it('keeps last good numbers and shows role=status warning on failed later refresh', async () => {
+    let dashboardCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/business/me')) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: { name: 'Shop', currency: 'BDT', timezone: 'Asia/Dhaka', logoUrl: null },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.startsWith('/api/dashboard')) {
+          dashboardCalls += 1;
+          if (dashboardCalls === 1) {
+            return new Response(
+              JSON.stringify({ success: true, data: makeDashboard(), message: 'ok' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          return new Response(
+            JSON.stringify({ error: 'DASHBOARD_TIMEOUT', message: 'Timed out' }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('14,500 BDT')).toBeVisible();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/could not refresh/i)).toBeVisible();
+    });
+    const notice = screen.getByText(/could not refresh/i).closest('[role="status"]');
+    expect(notice).not.toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('14,500 BDT')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+  });
+
+  it('throttles focus and visibility reloads to 60s and deduplicates simultaneous events', async () => {
+    let now = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    let dashboardCalls = 0;
+    let resolveSecond!: (response: Response) => void;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/business/me')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                success: true,
+                data: { name: 'Shop', currency: 'BDT', timezone: 'Asia/Dhaka', logoUrl: null },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (url.startsWith('/api/dashboard')) {
+          dashboardCalls += 1;
+          if (dashboardCalls === 1) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({ success: true, data: makeDashboard(), message: 'ok' }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+              ),
+            );
+          }
+          return new Promise<Response>((resolve) => {
+            resolveSecond = resolve;
+          });
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }),
+    );
+
+    try {
+      render(
+        <ThemeBoundary>
+          <DashboardPage />
+        </ThemeBoundary>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Updated just now')).toBeVisible();
+      });
+      expect(dashboardCalls).toBe(1);
+
+      // Within 60s: focus does not reload
+      now += 30_000;
+      fireEvent.focus(window);
+      expect(dashboardCalls).toBe(1);
+
+      // After 60s: simultaneous visibilitychange + focus fires only ONE request
+      now += 35_000;
+      document.dispatchEvent(new Event('visibilitychange'));
+      fireEvent.focus(window);
+      expect(dashboardCalls).toBe(2);
+
+      resolveSecond(
+        new Response(JSON.stringify({ success: true, data: makeDashboard(), message: 'ok' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Refresh' })).not.toBeDisabled();
+      });
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('clears previous business numbers immediately to skeletons when switching businessId', async () => {
+    let resolveBiz2!: (response: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        const biz = headers.get('x-business-id');
+        if (url.startsWith('/api/business/me')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                success: true,
+                data: {
+                  name: biz === 'biz-2' ? 'Shop Two' : 'Shop One',
+                  currency: 'BDT',
+                  timezone: 'Asia/Dhaka',
+                  logoUrl: null,
+                },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (url.startsWith('/api/dashboard')) {
+          if (biz === 'biz-1') {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({ success: true, data: makeDashboard(), message: 'ok' }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+              ),
+            );
+          }
+          return new Promise<Response>((resolve) => {
+            resolveBiz2 = resolve;
+          });
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }),
+    );
+
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('14,500 BDT')).toBeVisible();
+    });
+
+    act(() => {
+      setAuth({ accessToken: 'tok', businessId: 'biz-2' });
+    });
+
+    expect(screen.queryByText('14,500 BDT')).toBeNull();
+
+    resolveBiz2(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: makeDashboard({
+            headline: {
+              bookedSales: { current: 99000, previous: 0 },
+              cashCollected: { current: 0, previous: 0 },
+              grossProfit: { current: 0, previous: 0 },
+              ordersPlaced: { current: 1, previous: 0 },
+              zeroCostLineCount: 0,
+            },
+          }),
+          message: 'ok',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('99,000 BDT')).toBeVisible();
+    });
+  });
+
+  it('discards a slower response for an older range so the latest request wins', async () => {
+    let resolveToday!: (response: Response) => void;
+    let resolve7d!: (response: Response) => void;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/business/me')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                success: true,
+                data: { name: 'Shop', currency: 'BDT', timezone: 'Asia/Dhaka', logoUrl: null },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (url.includes('range=today')) {
+          return new Promise<Response>((resolve) => {
+            resolveToday = resolve;
+          });
+        }
+        if (url.includes('range=7d')) {
+          return new Promise<Response>((resolve) => {
+            resolve7d = resolve;
+          });
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }),
+    );
+
+    const { rerender } = render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    currentSearchParams = new URLSearchParams('range=7d');
+    rerender(
+      <BusinessSettingsProvider>
+        <ThemeBoundary>
+          <DashboardPage />
+        </ThemeBoundary>
+      </BusinessSettingsProvider>,
+    );
+
+    resolve7d(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: makeDashboard({
+            range: '7d',
+            headline: {
+              bookedSales: { current: 77700, previous: 10000 },
+              cashCollected: { current: 50000, previous: 10000 },
+              grossProfit: { current: 20000, previous: 5000 },
+              ordersPlaced: { current: 12, previous: 4 },
+              zeroCostLineCount: 0,
+            },
+          }),
+          message: 'ok',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('77,700 BDT')).toBeVisible();
+    });
+
+    // Older slower today response arrives afterwards and must be ignored.
+    resolveToday(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: makeDashboard({
+            range: 'today',
+            headline: {
+              bookedSales: { current: 11100, previous: 0 },
+              cashCollected: { current: 0, previous: 0 },
+              grossProfit: { current: 0, previous: 0 },
+              ordersPlaced: { current: 1, previous: 0 },
+              zeroCostLineCount: 0,
+            },
+          }),
+          message: 'ok',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText('77,700 BDT')).toBeVisible();
+    expect(screen.queryByText('11,100 BDT')).toBeNull();
   });
 });

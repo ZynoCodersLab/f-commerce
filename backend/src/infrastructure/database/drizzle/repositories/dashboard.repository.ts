@@ -187,6 +187,15 @@ export class DrizzleDashboardRepository implements IDashboardRepository {
           .orderBy(desc(orders.createdAt), desc(orders.id))
           .limit(5);
 
+        const [gettingStartedRow] = await tx
+          .select({
+            hasAnyOrder: sql<boolean>`exists (select 1 from ${orders} where ${orders.businessId} = ${businessId})`,
+            hasAnyActiveProduct: sql<boolean>`exists (select 1 from ${products} where ${products.businessId} = ${businessId} and ${products.isArchived} = false)`,
+          })
+          .from(businesses)
+          .where(eq(businesses.id, businessId))
+          .limit(1);
+
         const netRevenueCurrent = Number(orderTotalsRow?.netRevenueCurrent ?? 0);
         const netRevenuePrevious = Number(orderTotalsRow?.netRevenuePrevious ?? 0);
         const costCurrent = Number(itemCostRow?.costCurrent ?? 0);
@@ -236,7 +245,10 @@ export class DrizzleDashboardRepository implements IDashboardRepository {
             })),
           },
           recentOrders: recentOrderRows.map(toSummary),
-          gettingStarted: { hasAnyOrder: false, hasAnyActiveProduct: false },
+          gettingStarted: {
+            hasAnyOrder: Boolean(gettingStartedRow?.hasAnyOrder),
+            hasAnyActiveProduct: Boolean(gettingStartedRow?.hasAnyActiveProduct),
+          },
         };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },

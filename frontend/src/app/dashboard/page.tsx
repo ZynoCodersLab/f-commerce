@@ -14,6 +14,9 @@ import {
   parseDashboardRange,
 } from '@/lib/dashboard-format';
 
+const FOCUS_THROTTLE_MS = 60_000;
+const LABEL_TICK_MS = 30_000;
+
 function DashboardContent({ businessId }: { businessId: string }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -26,16 +29,26 @@ function DashboardContent({ businessId }: { businessId: string }) {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastSuccessfulLoadAt, setLastSuccessfulLoadAt] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const requestSeqRef = useRef(0);
+  const inFlightRef = useRef(false);
   const dataRef = useRef<DashboardDto | null>(null);
+  const lastSuccessfulLoadAtRef = useRef<number | null>(null);
+  const rangeRef = useRef<DashboardRange>(range);
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    rangeRef.current = range;
+  }, [range]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       requestSeqRef.current += 1;
+      inFlightRef.current = false;
     };
   }, []);
 
@@ -45,8 +58,18 @@ function DashboardContent({ businessId }: { businessId: string }) {
     }
   }, [pathname, rawRange, router, searchParams]);
 
+  useEffect(() => {
+    if (lastSuccessfulLoadAt === null) return;
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, LABEL_TICK_MS);
+    return () => clearInterval(interval);
+  }, [lastSuccessfulLoadAt]);
+
   const runFetch = useCallback(async (targetRange: DashboardRange, markBusy: boolean) => {
     const seq = ++requestSeqRef.current;
+    inFlightRef.current = true;
+
     if (markBusy && dataRef.current !== null) {
       setIsRefreshing(true);
     }
@@ -54,14 +77,19 @@ function DashboardContent({ businessId }: { businessId: string }) {
     try {
       const snapshot = await fetchDashboard(targetRange);
       if (!mountedRef.current || seq !== requestSeqRef.current) return;
+      const loadedAt = Date.now();
       dataRef.current = snapshot;
+      lastSuccessfulLoadAtRef.current = loadedAt;
       setData(snapshot);
+      setLastSuccessfulLoadAt(loadedAt);
+      setNowMs(loadedAt);
       setError(null);
     } catch (err) {
       if (!mountedRef.current || seq !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Could not load dashboard metrics.');
     } finally {
       if (mountedRef.current && seq === requestSeqRef.current) {
+        inFlightRef.current = false;
         setIsLoading(false);
         setIsRefreshing(false);
       }
@@ -72,13 +100,18 @@ function DashboardContent({ businessId }: { businessId: string }) {
     if (businessId === '') return;
 
     const seq = ++requestSeqRef.current;
+    inFlightRef.current = true;
     let cancelled = false;
 
     void fetchDashboard(range)
       .then((snapshot) => {
         if (cancelled || !mountedRef.current || seq !== requestSeqRef.current) return;
+        const loadedAt = Date.now();
         dataRef.current = snapshot;
+        lastSuccessfulLoadAtRef.current = loadedAt;
         setData(snapshot);
+        setLastSuccessfulLoadAt(loadedAt);
+        setNowMs(loadedAt);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -87,6 +120,7 @@ function DashboardContent({ businessId }: { businessId: string }) {
       })
       .finally(() => {
         if (!cancelled && mountedRef.current && seq === requestSeqRef.current) {
+          inFlightRef.current = false;
           setIsLoading(false);
           setIsRefreshing(false);
         }
@@ -96,6 +130,32 @@ function DashboardContent({ businessId }: { businessId: string }) {
       cancelled = true;
     };
   }, [businessId, range]);
+
+  useEffect(() => {
+    if (businessId === '') return;
+
+    const handleResume = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (inFlightRef.current) return;
+      const lastLoaded = lastSuccessfulLoadAtRef.current;
+      if (lastLoaded === null) return;
+      if (Date.now() - lastLoaded < FOCUS_THROTTLE_MS) return;
+      void runFetch(rangeRef.current, true);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleResume();
+      }
+    };
+
+    window.addEventListener('focus', handleResume);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', handleResume);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [businessId, runFetch]);
 
   const handleRangeChange = useCallback(
     (nextRange: DashboardRange) => {
@@ -123,6 +183,8 @@ function DashboardContent({ businessId }: { businessId: string }) {
       error={error}
       isLoading={isLoading}
       isRefreshing={isRefreshing}
+      lastSuccessfulLoadAt={lastSuccessfulLoadAt}
+      nowMs={nowMs}
       onRangeChange={handleRangeChange}
       onRefresh={handleRefresh}
       range={range}

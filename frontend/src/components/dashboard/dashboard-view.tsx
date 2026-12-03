@@ -1,11 +1,13 @@
 'use client';
 
-import { RefreshCw } from 'lucide-react';
+import { Package, Plus, RefreshCw, UserPlus } from 'lucide-react';
+import NextLink from 'next/link';
 import type { DashboardDto, DashboardRange } from '@f-commerce/contracts';
 import { Alert, Button, Card, ErrorState, Skeleton } from '@/components/ui/primitives';
 import { useBusinessSettings } from '@/components/business/business-settings-provider';
 import { formatMoney } from '@/lib/catalog-format';
-import { compareMetric, formatZeroCostWarning } from '@/lib/dashboard-format';
+import { compareMetric, formatUpdatedLabel, formatZeroCostWarning } from '@/lib/dashboard-format';
+import { GettingStartedPanel } from './getting-started-panel';
 import { MetricCard } from './metric-card';
 import { MoneyDueSection } from './money-due-section';
 import { OrderQueueSection } from './order-queue-section';
@@ -22,6 +24,8 @@ export function DashboardView({
   isLoading,
   isRefreshing,
   error,
+  lastSuccessfulLoadAt,
+  nowMs,
   onRefresh,
 }: {
   range: DashboardRange;
@@ -30,14 +34,20 @@ export function DashboardView({
   isLoading: boolean;
   isRefreshing: boolean;
   error: string | null;
+  lastSuccessfulLoadAt: number | null;
+  nowMs: number;
   onRefresh: () => void;
 }) {
   const { currency, timezone, mounted } = useBusinessSettings();
+  const updatedLabel =
+    mounted && lastSuccessfulLoadAt !== null
+      ? formatUpdatedLabel(lastSuccessfulLoadAt, nowMs)
+      : null;
 
   return (
     <div className="grid gap-8">
-      <section aria-labelledby="dashboard-heading" className="grid gap-4">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+      <section aria-labelledby="dashboard-heading" className="grid gap-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <p className="font-mono text-xs uppercase tracking-widest text-muted">Overview</p>
             <h2
@@ -47,23 +57,59 @@ export function DashboardView({
               Dashboard
             </h2>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
             <DashboardRangeSwitch onChange={onRangeChange} value={range} />
-            <Button
-              aria-busy={isRefreshing}
-              disabled={isRefreshing}
-              onClick={onRefresh}
-              type="button"
-              variant="secondary"
-            >
-              <RefreshCw
-                aria-hidden="true"
-                className={isRefreshing ? 'animate-spin motion-reduce:animate-none' : undefined}
-                size={16}
-              />
-              Refresh
-            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                aria-busy={isRefreshing}
+                disabled={isRefreshing}
+                onClick={onRefresh}
+                type="button"
+                variant="secondary"
+              >
+                <RefreshCw
+                  aria-hidden="true"
+                  className={isRefreshing ? 'animate-spin motion-reduce:animate-none' : undefined}
+                  size={16}
+                />
+                Refresh
+              </Button>
+              {updatedLabel ? (
+                <p aria-live="polite" className="text-xs font-medium text-muted" role="status">
+                  {updatedLabel}
+                </p>
+              ) : null}
+            </div>
           </div>
+        </div>
+
+        <div
+          aria-label="Quick actions"
+          className="flex flex-wrap items-center gap-2.5"
+          role="group"
+        >
+          <NextLink
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-sky px-4 text-sm font-semibold text-on-sky transition-colors hover:bg-sky-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+            href="/orders/new"
+          >
+            <Plus aria-hidden="true" size={16} />
+            Create order
+          </NextLink>
+          <NextLink
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 text-sm font-semibold text-ink transition-colors hover:border-sky focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+            href="/products?new=1"
+          >
+            <Package aria-hidden="true" size={16} />
+            Add product
+          </NextLink>
+          <NextLink
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 text-sm font-semibold text-ink transition-colors hover:border-sky focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+            href="/customers?new=1"
+          >
+            <UserPlus aria-hidden="true" size={16} />
+            Add customer
+          </NextLink>
         </div>
 
         {error && data ? (
@@ -128,6 +174,8 @@ export function DashboardView({
         </ErrorState>
       ) : data ? (
         <div className="grid gap-8">
+          <GettingStartedPanel gettingStarted={data.gettingStarted} />
+
           <section aria-labelledby="headline-heading" className="grid gap-4">
             <h3 className="text-lg font-semibold text-ink" id="headline-heading">
               Summary

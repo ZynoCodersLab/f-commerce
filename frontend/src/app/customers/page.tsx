@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Plus, Search, Users } from 'lucide-react';
 import {
   Alert,
@@ -57,6 +58,44 @@ async function fetchCustomerPage(searchText: string, cursor: string | null): Pro
     throw new Error(data.message || data.error || 'Failed to load customers');
   }
   return { items: data.data.items, nextCursor: data.data.nextCursor };
+}
+
+function NewCustomerQueryTrigger({ canOpen, onOpen }: { canOpen: boolean; onOpen: () => void }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const isNew = searchParams.get('new') === '1';
+  const consumedRef = useRef(false);
+  const onOpenRef = useRef(onOpen);
+
+  useEffect(() => {
+    onOpenRef.current = onOpen;
+  }, [onOpen]);
+
+  useEffect(() => {
+    if (!isNew) {
+      consumedRef.current = false;
+      return;
+    }
+    if (!canOpen || consumedRef.current) return;
+
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || consumedRef.current) return;
+      consumedRef.current = true;
+      const nextParams = new URLSearchParams(searchParams.toString());
+      nextParams.delete('new');
+      const nextQuery = nextParams.toString();
+      router.replace(nextQuery === '' ? pathname : `${pathname}?${nextQuery}`);
+      onOpenRef.current();
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canOpen, isNew, pathname, router, searchParams]);
+
+  return null;
 }
 
 export default function CustomersPage() {
@@ -243,6 +282,9 @@ export default function CustomersPage() {
 
   return (
     <AppShell>
+      <Suspense fallback={null}>
+        <NewCustomerQueryTrigger canOpen={ready} onOpen={openForm} />
+      </Suspense>
       <div className="grid gap-8">
         <header className="grid gap-4 sm:flex sm:items-end sm:justify-between">
           <div>
