@@ -34,7 +34,7 @@ export function MetricCard({
   warning?: string | null;
 }) {
   return (
-    <Card className="grid content-between gap-3">
+    <Card className="grid min-w-0 content-start gap-3">
       <div className="grid gap-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <p className="text-sm font-semibold text-body">{label}</p>

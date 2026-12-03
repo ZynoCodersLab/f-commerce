@@ -11,7 +11,7 @@ export function OrderQueueSection({ orderQueue }: { orderQueue: DashboardDto['or
   const hasOverdue = orderQueue.overdue > 0;
 
   return (
-    <Card aria-labelledby="order-queue-heading" className="grid content-between gap-5">
+    <Card aria-labelledby="order-queue-heading" className="grid min-w-0 content-start gap-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="font-mono text-xs uppercase tracking-widest text-muted">Live workflow</p>

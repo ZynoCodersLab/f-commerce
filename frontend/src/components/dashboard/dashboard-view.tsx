@@ -141,12 +141,9 @@ export function DashboardView({
             </div>
           </section>
 
-          <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-6 md:grid-cols-2">
             {Array.from({ length: 3 }).map((_, index) => (
-              <Card
-                className={`grid gap-4 ${index === 2 ? 'md:col-span-2 xl:col-span-1' : ''}`}
-                key={index}
-              >
+              <Card className={`grid gap-4 ${index === 2 ? 'md:col-span-2' : ''}`} key={index}>
                 <Skeleton className="h-5 w-32" />
                 <div className="grid grid-cols-2 gap-3">
                   <Skeleton className="h-20 w-full" />
@@ -222,7 +219,7 @@ export function DashboardView({
             </div>
           </section>
 
-          <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-6 md:grid-cols-2">
             <OrderQueueSection orderQueue={data.orderQueue} />
             <MoneyDueSection
               cashCollected={data.headline.cashCollected.current}
@@ -230,10 +227,7 @@ export function DashboardView({
               moneyDue={data.moneyDue}
               range={data.range}
             />
-            <StockAlertsSection
-              className="md:col-span-2 xl:col-span-1"
-              inventory={data.inventory}
-            />
+            <StockAlertsSection className="md:col-span-2" inventory={data.inventory} />
           </div>
 
           <RecentOrdersSection

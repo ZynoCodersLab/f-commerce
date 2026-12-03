@@ -30,15 +30,15 @@ export function MoneyDueSection({
   const hasRefundOwed = moneyDue.refundOwed > 0;
 
   return (
-    <Card aria-labelledby="money-due-heading" className="grid content-between gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
+    <Card aria-labelledby="money-due-heading" className="grid min-w-0 content-start gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="font-mono text-xs uppercase tracking-widest text-muted">Receivables</p>
           <h3 className="mt-1 text-lg font-semibold text-ink" id="money-due-heading">
             Money due
           </h3>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <NextLink
             className="inline-flex min-h-11 items-center gap-1 rounded-md px-1 text-sm font-semibold text-sky-strong hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
             href="/orders"
@@ -64,7 +64,7 @@ export function MoneyDueSection({
               {orderCountText(moneyDue.dueOrderCount, 'with money due')}
             </p>
           </div>
-          <dd className="font-mono text-lg font-semibold text-ink tabular-nums">
+          <dd className="shrink-0 whitespace-nowrap font-mono text-lg font-semibold text-ink tabular-nums">
             {formatMoney(moneyDue.totalDue, currency)}
           </dd>
         </div>
@@ -90,7 +90,7 @@ export function MoneyDueSection({
             </p>
           </div>
           <dd
-            className={`font-mono text-lg font-semibold tabular-nums ${
+            className={`shrink-0 whitespace-nowrap font-mono text-lg font-semibold tabular-nums ${
               hasRefundOwed ? 'text-warning' : 'text-ink'
             }`}
           >
@@ -102,7 +102,7 @@ export function MoneyDueSection({
           <dt className="text-sm font-semibold text-body">
             Cash collected ({RANGE_LABELS[range]})
           </dt>
-          <dd className="font-mono text-base font-semibold text-ink tabular-nums">
+          <dd className="shrink-0 whitespace-nowrap font-mono text-base font-semibold text-ink tabular-nums">
             {formatMoney(cashCollected, currency)}
           </dd>
         </div>

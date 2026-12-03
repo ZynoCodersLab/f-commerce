@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { getDb } from '../client.js';
 import { getTenantId } from '../context.js';
-import { businesses, orderItems, orders, payments, productVariants, products } from '../schema.js';
-import { activeVariantExists, stockStatusCondition } from '../stock-status-sql.js';
+import { businesses, orderItems, orders, payments, products } from '../schema.js';
+import { availableStockSql, stockStatusCondition } from '../stock-status-sql.js';
 import { ORDER_ITEM_COUNT, toSummary } from './order.repository.js';
 import { OrderStatus } from '../../../../domain/entities/order.entity.js';
 import { StockStatus } from '../../../../domain/entities/product.entity.js';
@@ -133,8 +133,7 @@ export class DrizzleDashboardRepository implements IDashboardRepository {
         // Stock alert counts and top 5 urgent non-archived products using the shared SQL rule.
         const outOfStockCond = stockStatusCondition(StockStatus.OUT_OF_STOCK, businessId);
         const lowStockCond = stockStatusCondition(StockStatus.LOW_STOCK, businessId);
-        const hasActiveVariants = activeVariantExists(businessId);
-        const availableStockExpr = sql<string>`(case when ${hasActiveVariants} then coalesce((select sum(${productVariants.stockCount})::bigint from ${productVariants} where ${productVariants.businessId} = ${businessId} and ${productVariants.productId} = ${products.id} and ${productVariants.archivedAt} is null), 0)::bigint else ${products.stockCount}::bigint end)`;
+        const availableStockExpr = availableStockSql(businessId);
 
         const [stockCountsRow] = await tx
           .select({

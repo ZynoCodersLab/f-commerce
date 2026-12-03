@@ -267,12 +267,13 @@ Mobile first dashboard replacing the placeholder home screen with live sales sum
 
 - [x] Design it (spec): `/architect dashboard`
       Spec [0012](../specs/0012-dashboard/index.md)
-- [ ] Build it: `/develop dashboard`
+- [x] Build it: `/develop dashboard`
   - [x] Thin dashboard thread: contracts, window resolver, read only snapshot API, range URL sync, `/` redirect, and sample removal (AC-1, AC-2, AC-3, AC-13, AC-16, AC-17)
   - [x] Complete headline metrics: cash collected, gross profit with zero cost warning, comparison formatting, and real metric cards (AC-4, AC-5, AC-6)
   - [x] Live operations sections: order queue with overdue, money due and refunds owed, shared stock alerts, and recent orders (AC-7, AC-8, AC-9, AC-10)
   - [x] Getting started, quick actions, freshness, and failure states: new business panel, `?new=1` sheet links, focus throttle, error recovery, and responsive order (AC-11, AC-12, AC-14, AC-15, AC-18, AC-19)
-  - [ ] Harden and test: timezone and daylight saving, month clamp, overflow and timeout guards, tenant and role matrix, and desktop and mobile Playwright flows (AC-1 to AC-19)
+  - [x] Harden and test: timezone and daylight saving, month clamp, overflow and timeout guards, tenant and role matrix, and desktop and mobile Playwright flows (AC-1 to AC-19)
+        Code in `packages/contracts/src/dashboard.ts`, `backend/src/domain/dashboard-window.ts`, `backend/src/application/services/dashboard.service.ts`, `backend/src/infrastructure/database/drizzle/stock-status-sql.ts`, `backend/src/infrastructure/database/drizzle/repositories/dashboard.repository.ts`, `backend/src/presentation/controllers/dashboard.controller.ts`, `frontend/src/app/page.tsx`, `frontend/src/app/dashboard/page.tsx`, `frontend/src/components/dashboard/`, `frontend/src/lib/dashboard-client.ts`, `frontend/src/lib/dashboard-format.ts`
 - [ ] Verify it: `/check verify dashboard`
 - [ ] Test it: `/test dashboard`
 - [ ] Review it (fresh model): `/check review dashboard`
