@@ -5,6 +5,7 @@ import type { DashboardDto, DashboardRange } from '@f-commerce/contracts';
 import { Alert, Button, Card, ErrorState, Skeleton } from '@/components/ui/primitives';
 import { useBusinessSettings } from '@/components/business/business-settings-provider';
 import { formatMoney } from '@/lib/catalog-format';
+import { compareMetric, formatZeroCostWarning } from '@/lib/dashboard-format';
 import { MetricCard } from './metric-card';
 import { DashboardRangeSwitch } from './range-switch';
 
@@ -79,11 +80,11 @@ export function DashboardView({
             Summary
           </h3>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {Array.from({ length: 2 }).map((_, index) => (
+            {Array.from({ length: 4 }).map((_, index) => (
               <Card className="grid gap-3" key={index}>
                 <Skeleton className="h-4 w-28" />
                 <Skeleton className="h-8 w-36" />
-                <Skeleton className="h-4 w-24" />
+                <Skeleton className="h-4 w-32" />
               </Card>
             ))}
           </div>
@@ -99,10 +100,40 @@ export function DashboardView({
           </h3>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <MetricCard
+              comparison={compareMetric(
+                data.headline.bookedSales.current,
+                data.headline.bookedSales.previous,
+                data.range,
+              )}
               label="Booked sales"
               value={formatMoney(data.headline.bookedSales.current, currency)}
             />
             <MetricCard
+              comparison={compareMetric(
+                data.headline.cashCollected.current,
+                data.headline.cashCollected.previous,
+                data.range,
+              )}
+              label="Cash collected"
+              value={formatMoney(data.headline.cashCollected.current, currency)}
+            />
+            <MetricCard
+              comparison={compareMetric(
+                data.headline.grossProfit.current,
+                data.headline.grossProfit.previous,
+                data.range,
+              )}
+              label="Gross profit"
+              qualifier="before expenses"
+              value={formatMoney(data.headline.grossProfit.current, currency)}
+              warning={formatZeroCostWarning(data.headline.zeroCostLineCount)}
+            />
+            <MetricCard
+              comparison={compareMetric(
+                data.headline.ordersPlaced.current,
+                data.headline.ordersPlaced.previous,
+                data.range,
+              )}
               label="Orders placed"
               value={INTEGER_FORMAT.format(data.headline.ordersPlaced.current)}
             />

@@ -107,6 +107,10 @@ describe('DashboardPage', () => {
     await waitFor(() => {
       expect(screen.getByText('14,500 BDT')).toBeVisible();
     });
+    expect(screen.getByText('8,200 BDT')).toBeVisible();
+    expect(screen.getByText('4,100 BDT')).toBeVisible();
+    expect(screen.getByText('before expenses')).toBeVisible();
+    expect(screen.getByText('+45% vs yesterday')).toBeVisible();
     expect(screen.getByText('6')).toBeVisible();
 
     const dashboardLinks = screen.getAllByRole('link', { name: /dashboard/i });
@@ -168,5 +172,35 @@ describe('DashboardPage', () => {
     await user.click(screen.getAllByRole('button', { name: /more/i })[0]);
     const settings = screen.getByRole('link', { name: /settings/i });
     expect(settings).toHaveAttribute('href', '/settings');
+  });
+
+  it('shows the zero cost warning on Gross profit when sold items have zero cost', async () => {
+    mockDashboardFetch(
+      makeDashboard({
+        headline: {
+          bookedSales: { current: 5000, previous: 5000 },
+          cashCollected: { current: -400, previous: 0 },
+          grossProfit: { current: 2500, previous: 0 },
+          ordersPlaced: { current: 2, previous: 2 },
+          zeroCostLineCount: 1,
+        },
+      }),
+    );
+
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('1 sold item has no cost set, so profit may be overstated'),
+      ).toBeVisible();
+    });
+    expect(screen.getByText('-400 BDT')).toBeVisible();
+    expect(screen.getByText('Down from 0')).toBeVisible();
+    expect(screen.getByText('New')).toBeVisible();
+    expect(screen.getAllByText('No change').length).toBe(2);
   });
 });
