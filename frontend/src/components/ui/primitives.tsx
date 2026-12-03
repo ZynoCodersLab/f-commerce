@@ -498,7 +498,15 @@ export function EmptyState({ children }: { children: ReactNode }) {
   );
 }
 
-export function ErrorState({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
+export function ErrorState({
+  children,
+  onRetry,
+  retryLabel = 'Try again',
+}: {
+  children: ReactNode;
+  onRetry?: () => void;
+  retryLabel?: string;
+}) {
   return (
     <div
       className="grid gap-3 rounded-lg border border-danger/30 bg-danger-soft p-6 text-danger"
@@ -507,7 +515,7 @@ export function ErrorState({ children, onRetry }: { children: ReactNode; onRetry
       <p>{children}</p>
       {onRetry && (
         <Button onClick={onRetry} variant="danger">
-          Try again
+          {retryLabel}
         </Button>
       )}
     </div>

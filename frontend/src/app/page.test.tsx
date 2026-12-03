@@ -1,43 +1,21 @@
-import { describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
-import { render } from '@/test-utils/render';
-import userEvent from '@testing-library/user-event';
-import { ThemeBoundary } from '@/components/theme/theme';
-import Home from './page';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const redirectMock = vi.fn();
 
 vi.mock('next/navigation', () => ({
-  usePathname: () => '/dashboard',
-  useRouter: () => ({ replace: vi.fn() }),
+  redirect: (...args: unknown[]) => redirectMock(...args),
 }));
 
-describe('seller console foundation', () => {
-  function renderPage() {
-    return render(
-      <ThemeBoundary>
-        <Home />
-      </ThemeBoundary>,
-    );
-  }
+import Home from './page';
 
-  it('renders the dashboard and primary navigation', () => {
-    renderPage();
-
-    expect(screen.getByRole('heading', { name: /keep today moving/i })).toBeVisible();
-    expect(screen.getAllByRole('link', { name: 'Orders' })).toHaveLength(2);
-    expect(screen.getAllByRole('link', { name: 'Orders' })[0]).toHaveAttribute('href', '/orders');
-    expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
-    expect(screen.getByText('Recent orders')).toBeVisible();
+describe('Home route redirect', () => {
+  beforeEach(() => {
+    redirectMock.mockReset();
   });
 
-  it('provides a labeled theme toggle', async () => {
-    const user = userEvent.setup();
-    renderPage();
-
-    const toggle = screen.getAllByRole('button', { name: 'Use dark theme' })[0];
-    expect(toggle).toBeVisible();
-
-    await user.click(toggle);
-
-    expect(screen.getAllByRole('button', { name: 'Use light theme' })[0]).toBeVisible();
+  it('redirects temporarily to /dashboard', () => {
+    Home();
+    expect(redirectMock).toHaveBeenCalledTimes(1);
+    expect(redirectMock).toHaveBeenCalledWith('/dashboard');
   });
 });

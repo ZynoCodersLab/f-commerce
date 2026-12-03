@@ -1,19 +1,16 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('seller console foundation', () => {
-  test('renders a complete dashboard surface', async ({ page }) => {
+  test('redirects root temporarily to /dashboard and guards signed out visitors', async ({
+    page,
+    request,
+  }) => {
+    const response = await request.get('/', { maxRedirects: 0 });
+    expect(response.status()).toBe(307);
+    expect(response.headers().location).toMatch(/\/dashboard$/);
+
     await page.goto('/');
-
-    await expect(page.getByRole('heading', { name: /keep today moving/i })).toBeVisible();
-    await expect(page.getByRole('heading', { name: "Today's pulse" })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Orders' }).first()).toHaveAttribute(
-      'href',
-      '/orders',
-    );
-
-    const viewport = page.viewportSize();
-    const navigationName =
-      viewport && viewport.width < 1024 ? 'Mobile navigation' : 'Primary navigation';
-    await expect(page.getByRole('navigation', { name: navigationName })).toBeVisible();
+    await page.waitForURL(/\/login$/, { timeout: 15_000 });
+    await expect(page.getByRole('button', { name: /^sign in$/i })).toBeVisible();
   });
 });

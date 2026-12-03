@@ -11,6 +11,7 @@ import {
 import { authRouter } from './presentation/controllers/auth.controller.js';
 import { businessRouter } from './presentation/controllers/business.controller.js';
 import { customerRouter } from './presentation/controllers/customer.controller.js';
+import { dashboardRouter } from './presentation/controllers/dashboard.controller.js';
 import { orderRouter } from './presentation/controllers/order.controller.js';
 import { paymentRouter } from './presentation/controllers/payment.controller.js';
 import { categoryRouter } from './presentation/controllers/category.controller.js';
@@ -57,6 +58,7 @@ app.use('/api/auth/refresh', refreshRateLimiter);
 app.use('/api/auth', authRouter);
 app.use('/api/business', businessRouter);
 app.use('/api/customers', customerRouter);
+app.use('/api/dashboard', dashboardRouter);
 app.use('/api/orders', orderRouter);
 app.use('/api/payments', paymentRouter);
 app.use('/api/categories', categoryRouter);

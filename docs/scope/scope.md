@@ -25,7 +25,7 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 | 11  | Inventory management              | Slice 4          | planned |
 | 12  | Delivery & shipping               | Slice 4          | planned |
 | 13  | Expenses & profit calculation     | Slice 4          | planned |
-| 14  | Dashboard                         | Slice 3 (Launch) | planned |
+| 14  | Dashboard                         | Slice 3 (Launch) | in-progress |
 | 15  | Reports                           | Slice 5          | planned |
 | 16  | Search & filters                  | Slice 5          | planned |
 | 17  | Notifications                     | Slice 5          | planned |
@@ -260,12 +260,23 @@ Let a seller retire a variant without deleting it, so past order lines keep a li
 
 Target: launch before December 14, 2026. Remaining MVP features stay planned in Slices 4 and 5 right after launch.
 
-### 14. Dashboard · needs a decision
+### 14. Dashboard · in-progress
 
 Mobile first dashboard replacing the placeholder home screen with live sales summary, order summary, payment and due summary, inventory status, and recent orders (net profit plugs in once expenses ship in feature 13).
 **Done when:** signed in sellers see live business metrics and recent orders in their business timezone on both mobile and desktop, and the hardcoded sample dashboard is gone.
 
-- [ ] Design it (spec): `/architect dashboard`
+- [x] Design it (spec): `/architect dashboard`
+      Spec [0012](../specs/0012-dashboard/index.md)
+- [ ] Build it: `/develop dashboard`
+  - [x] Thin dashboard thread: contracts, window resolver, read only snapshot API, range URL sync, `/` redirect, and sample removal (AC-1, AC-2, AC-3, AC-13, AC-16, AC-17)
+  - [ ] Complete headline metrics: cash collected, gross profit with zero cost warning, comparison formatting, and real metric cards (AC-4, AC-5, AC-6)
+  - [ ] Live operations sections: order queue with overdue, money due and refunds owed, shared stock alerts, and recent orders (AC-7, AC-8, AC-9, AC-10)
+  - [ ] Getting started, quick actions, freshness, and failure states: new business panel, `?new=1` sheet links, focus throttle, error recovery, and responsive order (AC-11, AC-12, AC-14, AC-15, AC-18, AC-19)
+  - [ ] Harden and test: timezone and daylight saving, month clamp, overflow and timeout guards, tenant and role matrix, and desktop and mobile Playwright flows (AC-1 to AC-19)
+- [ ] Verify it: `/check verify dashboard`
+- [ ] Test it: `/test dashboard`
+- [ ] Review it (fresh model): `/check review dashboard`
+- [ ] Document it: `/document dashboard`
 
 ### 24. Password reset · needs a decision
 
@@ -380,3 +391,4 @@ Out of scope for the current build pass, kept so the plan stays honest.
 - **Team follow-ups from spec 0009**: Resend bounce and complaint webhooks, an invitation retention job, email delivery metrics and alerts, team seat limits when plans and billing exist, an owner leave business flow, OAuth only acceptance when real OAuth ships, a team history view for accepted, revoked, and removed members, dropping the redundant case sensitive `users.email` unique constraint once a migration can be scheduled (identity is already enforced by `users_email_lower_unq`), and a periodic sweep of expired buckets in the in process rate limit fallback so memory does not wait for a thousand keys. None blocks the invite slice.
 - **Follow-ups from the retired `nextTask.txt`**: block disposable or temporary mail addresses at registration in production.
 - **Superuser dependency in a backend test** (resolved): `backend/src/presentation/controllers/product.controller.route.test.ts` used to manufacture a failed audit write by deleting a `users` row, first behind `ALTER TABLE ... DISABLE TRIGGER ALL` and then behind `SET session_replication_role = replica`. The first leaves foreign-key (RI) triggers firing, so the delete was refused; the second works only for a superuser. The test now installs a `reject_broken_audit` trigger on `audit_logs` that raises for the test actor only, keeps the membership row real so auth passes, and drops the trigger and function in a `finally` block. No foreign key is bypassed and no elevated role is needed. Recorded next to spec 0001 for the two dead ends, not because work remains. None blocks the invite slice.
+- **Dashboard query index tuning (from spec 0012)**: measure live queue and money due scan latency on a large tenant and add a partial index for open orders with a due balance if scans exceed 1000 ms
