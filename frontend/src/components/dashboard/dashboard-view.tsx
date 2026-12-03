@@ -7,7 +7,11 @@ import { useBusinessSettings } from '@/components/business/business-settings-pro
 import { formatMoney } from '@/lib/catalog-format';
 import { compareMetric, formatZeroCostWarning } from '@/lib/dashboard-format';
 import { MetricCard } from './metric-card';
+import { MoneyDueSection } from './money-due-section';
+import { OrderQueueSection } from './order-queue-section';
 import { DashboardRangeSwitch } from './range-switch';
+import { RecentOrdersSection } from './recent-orders-section';
+import { StockAlertsSection } from './stock-alerts-section';
 
 const INTEGER_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
@@ -28,7 +32,7 @@ export function DashboardView({
   error: string | null;
   onRefresh: () => void;
 }) {
-  const { currency } = useBusinessSettings();
+  const { currency, timezone, mounted } = useBusinessSettings();
 
   return (
     <div className="grid gap-8">
@@ -75,70 +79,122 @@ export function DashboardView({
       </section>
 
       {isLoading && !data ? (
-        <section aria-labelledby="headline-heading" className="grid gap-4">
-          <h3 className="text-lg font-semibold text-ink" id="headline-heading">
-            Summary
-          </h3>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, index) => (
-              <Card className="grid gap-3" key={index}>
-                <Skeleton className="h-4 w-28" />
-                <Skeleton className="h-8 w-36" />
-                <Skeleton className="h-4 w-32" />
+        <div className="grid gap-8">
+          <section aria-labelledby="headline-heading" className="grid gap-4">
+            <h3 className="text-lg font-semibold text-ink" id="headline-heading">
+              Summary
+            </h3>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {Array.from({ length: 4 }).map((_, index) => (
+                <Card className="grid gap-3" key={index}>
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-8 w-36" />
+                  <Skeleton className="h-4 w-32" />
+                </Card>
+              ))}
+            </div>
+          </section>
+
+          <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 3 }).map((_, index) => (
+              <Card
+                className={`grid gap-4 ${index === 2 ? 'md:col-span-2 xl:col-span-1' : ''}`}
+                key={index}
+              >
+                <Skeleton className="h-5 w-32" />
+                <div className="grid grid-cols-2 gap-3">
+                  <Skeleton className="h-20 w-full" />
+                  <Skeleton className="h-20 w-full" />
+                </div>
+                <Skeleton className="h-14 w-full" />
               </Card>
             ))}
           </div>
-        </section>
+
+          <section aria-labelledby="recent-orders-heading" className="grid gap-4">
+            <h3 className="text-lg font-semibold text-ink" id="recent-orders-heading">
+              Recent orders
+            </h3>
+            <Card className="grid gap-3">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </Card>
+          </section>
+        </div>
       ) : error && !data ? (
         <ErrorState onRetry={onRefresh} retryLabel="Retry">
           {error}
         </ErrorState>
       ) : data ? (
-        <section aria-labelledby="headline-heading" className="grid gap-4">
-          <h3 className="text-lg font-semibold text-ink" id="headline-heading">
-            Summary
-          </h3>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <MetricCard
-              comparison={compareMetric(
-                data.headline.bookedSales.current,
-                data.headline.bookedSales.previous,
-                data.range,
-              )}
-              label="Booked sales"
-              value={formatMoney(data.headline.bookedSales.current, currency)}
+        <div className="grid gap-8">
+          <section aria-labelledby="headline-heading" className="grid gap-4">
+            <h3 className="text-lg font-semibold text-ink" id="headline-heading">
+              Summary
+            </h3>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <MetricCard
+                comparison={compareMetric(
+                  data.headline.bookedSales.current,
+                  data.headline.bookedSales.previous,
+                  data.range,
+                )}
+                label="Booked sales"
+                value={formatMoney(data.headline.bookedSales.current, currency)}
+              />
+              <MetricCard
+                comparison={compareMetric(
+                  data.headline.cashCollected.current,
+                  data.headline.cashCollected.previous,
+                  data.range,
+                )}
+                label="Cash collected"
+                value={formatMoney(data.headline.cashCollected.current, currency)}
+              />
+              <MetricCard
+                comparison={compareMetric(
+                  data.headline.grossProfit.current,
+                  data.headline.grossProfit.previous,
+                  data.range,
+                )}
+                label="Gross profit"
+                qualifier="before expenses"
+                value={formatMoney(data.headline.grossProfit.current, currency)}
+                warning={formatZeroCostWarning(data.headline.zeroCostLineCount)}
+              />
+              <MetricCard
+                comparison={compareMetric(
+                  data.headline.ordersPlaced.current,
+                  data.headline.ordersPlaced.previous,
+                  data.range,
+                )}
+                label="Orders placed"
+                value={INTEGER_FORMAT.format(data.headline.ordersPlaced.current)}
+              />
+            </div>
+          </section>
+
+          <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+            <OrderQueueSection orderQueue={data.orderQueue} />
+            <MoneyDueSection
+              cashCollected={data.headline.cashCollected.current}
+              currency={currency}
+              moneyDue={data.moneyDue}
+              range={data.range}
             />
-            <MetricCard
-              comparison={compareMetric(
-                data.headline.cashCollected.current,
-                data.headline.cashCollected.previous,
-                data.range,
-              )}
-              label="Cash collected"
-              value={formatMoney(data.headline.cashCollected.current, currency)}
-            />
-            <MetricCard
-              comparison={compareMetric(
-                data.headline.grossProfit.current,
-                data.headline.grossProfit.previous,
-                data.range,
-              )}
-              label="Gross profit"
-              qualifier="before expenses"
-              value={formatMoney(data.headline.grossProfit.current, currency)}
-              warning={formatZeroCostWarning(data.headline.zeroCostLineCount)}
-            />
-            <MetricCard
-              comparison={compareMetric(
-                data.headline.ordersPlaced.current,
-                data.headline.ordersPlaced.previous,
-                data.range,
-              )}
-              label="Orders placed"
-              value={INTEGER_FORMAT.format(data.headline.ordersPlaced.current)}
+            <StockAlertsSection
+              className="md:col-span-2 xl:col-span-1"
+              inventory={data.inventory}
             />
           </div>
-        </section>
+
+          <RecentOrdersSection
+            currency={currency}
+            mounted={mounted}
+            orders={data.recentOrders}
+            timezone={timezone}
+          />
+        </div>
       ) : null}
     </div>
   );

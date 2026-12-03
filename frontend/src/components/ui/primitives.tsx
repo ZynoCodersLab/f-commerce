@@ -147,9 +147,20 @@ export function FormMessage({ children, id }: { children: ReactNode; id?: string
   );
 }
 
-export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
+export function Card({
+  children,
+  className = '',
+  'aria-labelledby': ariaLabelledBy,
+}: {
+  children: ReactNode;
+  className?: string;
+  'aria-labelledby'?: string;
+}) {
   return (
-    <section className={`rounded-lg border border-border bg-surface p-5 shadow-card ${className}`}>
+    <section
+      aria-labelledby={ariaLabelledBy}
+      className={`rounded-lg border border-border bg-surface p-5 shadow-card ${className}`}
+    >
       {children}
     </section>
   );

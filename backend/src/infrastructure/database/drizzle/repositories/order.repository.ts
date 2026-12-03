@@ -171,7 +171,7 @@ function toHistory(row: typeof orderStatusHistory.$inferSelect): OrderStatusHist
   };
 }
 
-function toSummary(row: {
+export function toSummary(row: {
   id: string;
   orderNumber: string;
   status: OrderStatus;
@@ -221,7 +221,7 @@ function itemValues(
   }));
 }
 
-const ORDER_ITEM_COUNT = sql<number>`(
+export const ORDER_ITEM_COUNT = sql<number>`(
   select count(*)::int from ${orderItems}
   where ${orderItems.orderId} = ${sql.raw('"orders"."id"')}
 )`;

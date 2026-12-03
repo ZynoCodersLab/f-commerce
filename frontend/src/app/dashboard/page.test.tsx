@@ -107,7 +107,7 @@ describe('DashboardPage', () => {
     await waitFor(() => {
       expect(screen.getByText('14,500 BDT')).toBeVisible();
     });
-    expect(screen.getByText('8,200 BDT')).toBeVisible();
+    expect(screen.getAllByText('8,200 BDT').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('4,100 BDT')).toBeVisible();
     expect(screen.getByText('before expenses')).toBeVisible();
     expect(screen.getByText('+45% vs yesterday')).toBeVisible();
@@ -198,9 +198,106 @@ describe('DashboardPage', () => {
         screen.getByText('1 sold item has no cost set, so profit may be overstated'),
       ).toBeVisible();
     });
-    expect(screen.getByText('-400 BDT')).toBeVisible();
+    expect(screen.getAllByText('-400 BDT').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Down from 0')).toBeVisible();
     expect(screen.getByText('New')).toBeVisible();
     expect(screen.getAllByText('No change').length).toBe(2);
+  });
+
+  it('renders order queue, money due, urgent stock alerts, and recent orders with section links', async () => {
+    mockDashboardFetch(
+      makeDashboard({
+        orderQueue: { pending: 3, toShip: 2, shipped: 4, overdue: 1 },
+        moneyDue: {
+          totalDue: 6300,
+          dueOrderCount: 3,
+          refundOwed: 900,
+          refundOwedOrderCount: 1,
+        },
+        inventory: {
+          lowStockCount: 1,
+          outOfStockCount: 1,
+          urgent: [
+            { id: 'prod-1', name: 'Silk Scarf', stockStatus: 'outOfStock', availableStock: 0 },
+            { id: 'prod-2', name: 'Cotton Kurta', stockStatus: 'lowStock', availableStock: 2 },
+          ],
+        },
+        recentOrders: [
+          {
+            id: 'ord-1',
+            orderNumber: 'ORD-0042',
+            status: 'CONFIRMED',
+            customerName: 'Amina Rahman',
+            total: 3200,
+            paidAmount: 1500,
+            dueAmount: 1700,
+            refundOwed: 0,
+            paymentStatus: 'PARTIAL',
+            source: 'FACEBOOK',
+            deliveryDeadline: '2026-04-16',
+            itemCount: 2,
+            createdAt: '2026-04-14T08:30:00.000Z',
+            updatedAt: '2026-04-14T08:30:00.000Z',
+          },
+        ],
+      }),
+    );
+
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Order queue', level: 3 })).toBeVisible();
+    });
+    expect(screen.getByRole('heading', { name: 'Money due', level: 3 })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Stock', level: 3 })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Recent orders', level: 3 })).toBeVisible();
+
+    expect(screen.getByText('6,300 BDT')).toBeVisible();
+    expect(screen.getByText('3 orders with money due')).toBeVisible();
+    expect(screen.getByText('900 BDT')).toBeVisible();
+    expect(screen.getByText('1 order to refund')).toBeVisible();
+
+    const scarfLink = screen.getByRole('link', { name: /silk scarf/i });
+    expect(scarfLink).toHaveAttribute('href', '/products/prod-1');
+    expect(screen.getByText('0 left')).toBeVisible();
+
+    const orderLinks = screen.getAllByRole('link', { name: 'ORD-0042' });
+    expect(orderLinks.length).toBeGreaterThan(0);
+    expect(orderLinks[0]).toHaveAttribute('href', '/orders/ord-1');
+    expect(screen.getAllByText('Amina Rahman').length).toBeGreaterThan(0);
+
+    expect(screen.getAllByRole('link', { name: /open orders/i }).length).toBe(3);
+    expect(screen.getByRole('link', { name: /view payments/i })).toHaveAttribute(
+      'href',
+      '/payments',
+    );
+    expect(screen.getByRole('link', { name: /review stock/i })).toHaveAttribute(
+      'href',
+      '/products',
+    );
+  });
+
+  it('shows empty states when stock has no alerts and there are no orders yet', async () => {
+    mockDashboardFetch(
+      makeDashboard({
+        inventory: { lowStockCount: 0, outOfStockCount: 0, urgent: [] },
+        recentOrders: [],
+      }),
+    );
+
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('No stock alerts')).toBeVisible();
+    });
+    expect(screen.getByText('No orders yet')).toBeVisible();
   });
 });
