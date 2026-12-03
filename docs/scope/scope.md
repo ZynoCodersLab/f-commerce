@@ -10,31 +10,32 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 
 ## At a glance
 
-| #   | Feature                           | Phase      | Status  |
-| --- | --------------------------------- | ---------- | ------- |
-| 1   | Stack & architecture              | Foundation | done    |
-| 2   | Data model                        | Foundation | done    |
-| 3   | Coding standards & tooling        | Foundation | done    |
-| 4   | Design system & UI foundation     | Foundation | done    |
-| 5   | Authentication & tenant isolation | Slice 1    | done    |
-| 6   | Business profile & onboarding     | Slice 1    | done    |
-| 7   | Customers                         | Slice 1    | done    |
-| 8   | Products & categories             | Slice 2    | done    |
-| 9   | Orders (CRUD + status workflow)   | Slice 2    | done    |
-| 10  | Payments                          | Slice 2    | done    |
-| 11  | Inventory management              | Slice 4    | planned |
-| 12  | Delivery & shipping               | Slice 4    | planned |
-| 13  | Expenses & profit calculation     | Slice 4    | planned |
-| 14  | Dashboard                         | Slice 4    | planned |
-| 15  | Reports                           | Slice 5    | planned |
-| 16  | Search & filters                  | Slice 5    | planned |
-| 17  | Notifications                     | Slice 5    | planned |
-| 18  | Invoice generation                | Slice 5    | planned |
-| 19  | OAuth provider login              | Slice 3    | planned |
-| 20  | Marketing site                    | Launch     | planned |
-| 21  | Product variant archiving         | Slice 2    | done    |
-| 22  | Business timezone                 | Slice 1    | done    |
-| 23  | Team & staff invites              | Slice 1    | done    |
+| #   | Feature                           | Phase            | Status  |
+| --- | --------------------------------- | ---------------- | ------- |
+| 1   | Stack & architecture              | Foundation       | done    |
+| 2   | Data model                        | Foundation       | done    |
+| 3   | Coding standards & tooling        | Foundation       | done    |
+| 4   | Design system & UI foundation     | Foundation       | done    |
+| 5   | Authentication & tenant isolation | Slice 1          | done    |
+| 6   | Business profile & onboarding     | Slice 1          | done    |
+| 7   | Customers                         | Slice 1          | done    |
+| 8   | Products & categories             | Slice 2          | done    |
+| 9   | Orders (CRUD + status workflow)   | Slice 2          | done    |
+| 10  | Payments                          | Slice 2          | done    |
+| 11  | Inventory management              | Slice 4          | planned |
+| 12  | Delivery & shipping               | Slice 4          | planned |
+| 13  | Expenses & profit calculation     | Slice 4          | planned |
+| 14  | Dashboard                         | Slice 3 (Launch) | planned |
+| 15  | Reports                           | Slice 5          | planned |
+| 16  | Search & filters                  | Slice 5          | planned |
+| 17  | Notifications                     | Slice 5          | planned |
+| 18  | Invoice generation                | Slice 4          | planned |
+| 19  | OAuth provider login              | Slice 5          | planned |
+| 20  | Marketing site                    | Slice 3 (Launch) | planned |
+| 21  | Product variant archiving         | Slice 2          | done    |
+| 22  | Business timezone                 | Slice 1          | done    |
+| 23  | Team & staff invites              | Slice 1          | done    |
+| 24  | Password reset                    | Slice 3 (Launch) | planned |
 
 ## Foundations
 
@@ -255,21 +256,38 @@ Let a seller retire a variant without deleting it, so past order lines keep a li
 - [x] Review it (fresh model): `/check review product variant archiving` — See [2026-12-02 c](../reviews/2026-12-02-feat-product-variant-archiving-c.md), changes requested on moonshotai/kimi-k3.1-pro, 1 major and no blockers: the archived-variant 409 guard ran before the required 400 merge and total validation. Fixed in `c0cd0b3` (deferring `VARIANT_ARCHIVED` until after `mergeOrderLines` and `computeOrderTotals` across service and locked repository paths) and pinned by unit, HTTP, and direct repository tests. Earlier passes: [2026-11-30](../reviews/2026-11-30-feat-product-variant-archiving.md) (DeepSeek V4.1 Flash, approve with nits), [2026-12-01](../reviews/2026-12-01-feat-product-variant-archiving.md) (gpt-6-luna, approve with nits), [2026-12-01 b](../reviews/2026-12-01-feat-product-variant-archiving-b.md) (GLM-5.3-Flash, approve with nits), [2026-12-02](../reviews/2026-12-02-feat-product-variant-archiving.md) (MiniMax-M2.7, approve with nits), and [2026-12-02 b](../reviews/2026-12-02-feat-product-variant-archiving-b.md) (Kimi K3.1 Pro, locked snapshots and variant labels fixed in `9800946`; pre-existing stock lost-update gap deferred to Feature 11 in spec 0011). Latest pass: [2026-12-02 d](../reviews/2026-12-02-feat-product-variant-archiving-d.md), approve with nits on Kimi K3.1 Pro, no blockers or majors, 1 minor: padded combination text in the pre-validation effective-SKU matching could reject a valid returning set-aside row with a misleading duplicate SKU 409 (now fixed by trimming keys and values in `combinationKey` and pinned by domain, service, and PostgreSQL route tests); the AC-9 precedence fix is verified and all configured suites pass.
 - [x] Document it: `/document product variant archiving` · PR description drafted on 2026-12-02.
 
-## Slice 3: OAuth login
+## Slice 3: Launch
 
-### 19. OAuth provider login · needs a decision
+Target: launch before December 14, 2026. Remaining MVP features stay planned in Slices 4 and 5 right after launch.
 
-Real Google and Facebook sign in end to end: the backend verifies the provider token and links the identity to an existing account by email, and the sign in screen offers both provider buttons. This replaces the development mock route, which returns 501 in production.
-**Done when:** a seller signs in with Google or Facebook through the browser, an existing email account links rather than fails (spec 0003 AC-6), a bad or expired provider token is rejected, and the mock route is gone.
+### 14. Dashboard · needs a decision
 
-- [ ] Design it (spec): `/architect oauth provider login`
+Mobile first dashboard replacing the placeholder home screen with live sales summary, order summary, payment and due summary, inventory status, and recent orders (net profit plugs in once expenses ship in feature 13).
+**Done when:** signed in sellers see live business metrics and recent orders in their business timezone on both mobile and desktop, and the hardcoded sample dashboard is gone.
 
-## Slice 4: Inventory & Financials
+- [ ] Design it (spec): `/architect dashboard`
+
+### 24. Password reset · needs a decision
+
+Self serve forgot password flow from the sign in screen so an owner or staff member who forgets their password can request a time limited reset link by email, choose a new password, and revoke existing sessions without admin help.
+**Done when:** a seller can request a reset email from sign in without leaking whether the address exists, follow a single use expiring link to set a new password, sign in with the new password, and any old refresh session is invalidated.
+
+- [ ] Design it (spec): `/architect password reset`
+
+### 20. Marketing site · needs a decision
+
+A public multipage site that explains the product, builds trust, and sends visitors into sign up. The first version covers Home, Features, Pricing, About, Contact, FAQ, Customer Stories, Privacy, and Terms. The pricing page presents the plans and a sign up path while subscription billing stays deferred.
+
+**Done when:** Home is the public root route and every listed page is reachable from shared public navigation, works on mobile and desktop, has a clear call to action, and routes interested visitors to register or sign in while signed in sellers can reach the dashboard.
+
+- [ ] Design it (spec): `/architect marketing site`
+
+## Slice 4: Operations & Financials
 
 ### 11. Inventory management · needs a decision
 
-Stock reservation on create, deduction on confirm, restoration on cancel/return, transaction history.
-**Done when:** inventory transactions are auditable and negative stock is prevented.
+Stock reservation on create, deduction on confirm, restoration on cancel or return, transaction history, safe handling of archived variants, and protection against stale product edits overwriting moved stock.
+**Done when:** inventory transactions are auditable, negative stock is prevented, and concurrent order moves and product edits never clobber stock counts.
 
 - [ ] Design it (spec): `/architect inventory`
 
@@ -280,21 +298,28 @@ Courier selection, tracking number, shipping address, delivery status history (m
 
 - [ ] Design it (spec): `/architect delivery`
 
+### 18. Invoice generation · needs a decision
+
+Printable invoice with business info, customer info, items, totals, payment method.
+**Done when:** user can print invoice or save as PDF via browser print.
+
+- [ ] Design it (spec): `/architect invoices`
+
 ### 13. Expenses & profit calculation · needs a decision
 
-Expense categories, expense CRUD, profit formula (revenue - cost - delivery - expenses).
+Expense categories, expense CRUD, profit formula (revenue minus cost, delivery, and expenses).
 **Done when:** user can record expenses and see accurate profit on dashboard.
 
 - [ ] Design it (spec): `/architect expenses & profit`
 
-### 14. Dashboard · needs a decision
+## Slice 5: Growth, Reporting & Polish
 
-Mobile-first dashboard with sales summary, order summary, financial summary, inventory status, recent orders.
-**Done when:** user sees aggregated metrics on both mobile and desktop.
+### 19. OAuth provider login · needs a decision
 
-- [ ] Design it (spec): `/architect dashboard`
+Real Google and Facebook sign in end to end: the backend verifies the provider token and links the identity to an existing account by email, and the sign in screen offers both provider buttons. This replaces the development mock route, which returns 501 in production.
+**Done when:** a seller signs in with Google or Facebook through the browser, an existing email account links rather than fails (spec 0003 AC-6), a bad or expired provider token is rejected, and the mock route is gone.
 
-## Slice 5: Reporting & Polish
+- [ ] Design it (spec): `/architect oauth provider login`
 
 ### 15. Reports · needs a decision
 
@@ -305,40 +330,23 @@ Sales, orders, products, customer, source reports with date filters.
 
 ### 16. Search & filters · needs a decision
 
-Global search (order number, customer, product, tracking); order/product/customer filters.
+Global search (order number, customer, product, tracking); order, product, and customer filters.
 **Done when:** user finds records quickly with debounced search and persistent filter state.
 
 - [ ] Design it (spec): `/architect search & filters`
 
 ### 17. Notifications · needs a decision
 
-Email/SMS notifications for order updates, payment reminders, low stock alerts.
-**Done when:** user receives configured notifications through their email/SMS.
+Email and SMS notifications for order updates, payment reminders, and low stock alerts.
+**Done when:** user receives configured notifications through their email or SMS.
 
 - [ ] Design it (spec): `/architect notifications`
 
-### 18. Invoice generation · needs a decision
-
-Printable invoice with business info, customer info, items, totals, payment method.
-**Done when:** user can print invoice or save as PDF via browser print.
-
-- [ ] Design it (spec): `/architect invoices`
-
-## Launch
-
-### 20. Marketing site · needs a decision
-
-A public multipage site that explains the product, builds trust, and sends visitors into sign up. The first version covers Home, Features, Pricing, About, Contact, FAQ, Customer Stories, Privacy, and Terms. The pricing page presents the plans and a sign up path while subscription billing stays deferred.
-
-**Done when:** Home is the public root route and every listed page is reachable from shared public navigation, works on mobile and desktop, has a clear call to action, and routes interested visitors to register or sign in while signed in sellers can reach the dashboard.
-
-- [ ] Design it (spec): `/architect marketing site`
-
 ## /scope replan · F-Commerce Order Manager
 
-**3 foundation features are in the current pass (1 done, 2 in progress, 0 deferred), build approach Tracer Bullet, workflow GA.**
-Next: `/develop data model`, then `/check verify tooling`, then `/architect design system & UI foundation`
-Heads up: the backend scaffold smoke test currently times out while waiting for the startup message. Frontend and contracts tests pass. The remaining product work includes the UI system, auth, onboarding, and the data model build path. Scope written to `docs/scope/scope.md`.
+**11 features planned (13 done, 0 in progress, 9 deferred), build approach Tracer Bullet, workflow GA.**
+Next: `/architect dashboard`, then `/architect password reset`, then `/architect marketing site`
+Heads up: shipping Dashboard (14), Password reset (24), and Marketing site (20, nine public pages) at GA rigor before December 14 is a tight sprint; keep each spec lean and build Dashboard on live order, payment, and stock data without waiting on feature 13. Scope written to `docs/scope/scope.md`.
 
 ## Legend
 
