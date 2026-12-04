@@ -36,7 +36,7 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 | 22  | Business timezone                 | Slice 1          | done    |
 | 23  | Team & staff invites              | Slice 1          | done    |
 | 24  | Password reset                    | Slice 3 (Launch) | planned |
-| 25  | Owner name on registration        | Slice 3 (Launch) | planned |
+| 25  | Owner name on registration        | Slice 3 (Launch) | in-progress |
 
 ## Foundations
 
@@ -280,12 +280,23 @@ Mobile first dashboard replacing the placeholder home screen with live sales sum
 - [x] Review it (fresh model): `/check review dashboard`
 - [x] Document it: `/document dashboard`
 
-### 25. Owner name on registration · planned
+### 25. Owner name on registration · in-progress
 
 Collect the owner's name on the registration screen alongside business name, email, and password instead of deriving it from the email address. Trimmed and validated through the existing registration contract so the header greeting and activity trail show the real person from day one.
 **Done when:** registering a new business requires the owner's name on the sign up form, rejects blank or whitespace only names cleanly, stores the trimmed name on the user account, and greets the owner by that name after sign in.
 
-- [ ] Build it: `/develop owner name on registration`
+- [x] Design it (spec): `/architect owner name on registration`
+      Spec [0013](../specs/0013-owner-name-registration/index.md)
+- [x] Build it: `/develop owner name on registration`
+  - [x] Shared contracts and database migration: `PersonNameSchema`, `BusinessNameSchema`, `UpdateOwnNameSchema`, optional `needsNameConfirmation`, migration `0013` backfill, and auth repository updates (AC-1, AC-2, AC-3, AC-6, AC-7)
+  - [x] Registration end to end: `AuthService.register`, enriched `400` validation `fields`, `/login` `Your name` field, `noValidate` client and server inline error mapping, and mode switch reset (AC-1, AC-3, AC-4, AC-9, AC-10, AC-12)
+  - [x] Existing owner confirmation backend: invite acceptance alignment (`maySetPassword`), `GET /api/auth/me` and `GET /api/business/me` flags, `PATCH /api/auth/me/name`, and per user rate limiter (AC-5, AC-6, AC-7, AC-8, AC-10)
+  - [x] Existing owner banner and end to end tests: `BusinessSettingsProvider` session and fetch guards, accessible `AppShell` confirmation banner, component tests, and Playwright flows (AC-10, AC-11, AC-12)
+        Code in `packages/contracts/src/name.ts`, `backend/drizzle/migrations/0013_user_name_confirmed_at.sql`, `backend/src/application/services/auth.service.ts`, `backend/src/presentation/controllers/auth.controller.ts`, `backend/src/presentation/controllers/business.controller.ts`, `backend/src/presentation/middlewares/rate-limit.middleware.ts`, `backend/src/infrastructure/database/drizzle/repositories/team.repository.ts`, `frontend/src/app/login/page.tsx`, `frontend/src/lib/auth-client.ts`, `frontend/src/components/business/business-settings-provider.tsx`, `frontend/src/components/shell/owner-name-banner.tsx`, `frontend/src/components/shell/shell.tsx`, `frontend/e2e/owner-name-registration.spec.ts`
+- [ ] Verify it: `/check verify owner name on registration`
+- [ ] Test it: `/test owner name on registration`
+- [ ] Review it (fresh model): `/check review owner name on registration`
+- [ ] Document it: `/document owner name on registration`
 
 ### 24. Password reset · needs a decision
 
