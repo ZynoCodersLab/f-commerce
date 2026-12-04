@@ -137,4 +137,27 @@ describe('business response contract', () => {
     expect(omitted.data.userName).toBeUndefined();
     expect(omitted.data.userEmail).toBeUndefined();
   });
+
+  // covers spec 0013 AC-1 and AC-6: optional needsNameConfirmation and permissive legacy business name reads
+  it('accepts optional boolean needsNameConfirmation and permissive legacy business names', () => {
+    expect(
+      BusinessResponseSchema.parse(baseResponse({ needsNameConfirmation: true })).data
+        .needsNameConfirmation,
+    ).toBe(true);
+    expect(
+      BusinessResponseSchema.parse(baseResponse({ needsNameConfirmation: false })).data
+        .needsNameConfirmation,
+    ).toBe(false);
+    expect(BusinessResponseSchema.parse(baseResponse()).data.needsNameConfirmation).toBeUndefined();
+    expect(
+      BusinessResponseSchema.safeParse(baseResponse({ needsNameConfirmation: 'yes' })).success,
+    ).toBe(false);
+
+    const legacyName = `Legacy\n${'x'.repeat(130)}`;
+    const legacy = BusinessResponseSchema.parse(
+      baseResponse({ name: legacyName, onboardingDraft: { name: legacyName } }),
+    );
+    expect(legacy.data.name).toBe(legacyName);
+    expect(legacy.data.onboardingDraft?.name).toBe(legacyName);
+  });
 });

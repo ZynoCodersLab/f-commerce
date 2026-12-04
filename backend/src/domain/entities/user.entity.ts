@@ -10,6 +10,8 @@ export interface User extends BaseEntity {
   /** Absent for accounts that only sign in through an OAuth provider. */
   passwordHash?: string;
   name: string;
+  /** Server timestamp recording when the user's display name was confirmed, or null when unconfirmed. */
+  nameConfirmedAt: Date | null;
   oauth: { provider: string; providerId: string }[];
   isActive: boolean;
 }

@@ -22,6 +22,7 @@ describe('AuthService', () => {
       createBusiness: vi.fn(),
       findUserById: vi.fn(),
       updateUser: vi.fn(),
+      updateUserName: vi.fn(),
       createBusinessMember: vi.fn(),
       findBusinessMember: vi.fn(),
       findUserBusinesses: vi.fn(),

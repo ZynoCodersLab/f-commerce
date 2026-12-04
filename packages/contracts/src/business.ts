@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BusinessNameSchema } from './name.js';
 import { TeamRoleEnum } from './team.js';
 
 export const CurrencyEnum = z.enum(['BDT', 'USD', 'EUR', 'GBP']);
@@ -82,7 +83,7 @@ export const AddressSchema = z.object({
 });
 
 export const BusinessProfileSchema = z.object({
-  name: z.string().min(1, 'Business name is required'),
+  name: BusinessNameSchema,
   currency: CurrencyEnum,
   timezone: TimezoneSchema,
   logoUrl: z.string().url('Invalid logo URL').optional().or(z.literal('')),
@@ -96,7 +97,7 @@ export const BusinessProfileSchema = z.object({
  * does not silently reset the stored value.
  */
 export const BusinessProfileUpdateSchema = z.object({
-  name: z.string().min(1, 'Business name is required').optional(),
+  name: BusinessNameSchema.optional(),
   currency: CurrencyEnum.optional(),
   timezone: TimezoneSchema.optional(),
   logoUrl: z.string().url('Invalid logo URL').optional().or(z.literal('')).optional(),
@@ -134,7 +135,7 @@ export const OnboardingDraftSchema = z.object({
  * incomplete; completion still requires the full AddressSchema.
  */
 export const DraftSaveSchema = z.discriminatedUnion('field', [
-  z.object({ field: z.literal('name'), value: z.string().min(1) }),
+  z.object({ field: z.literal('name'), value: BusinessNameSchema }),
   z.object({ field: z.literal('currency'), value: CurrencyEnum }),
   z.object({ field: z.literal('timezone'), value: TimezoneSchema }),
   z.object({ field: z.literal('address'), value: DraftAddressSchema }),
@@ -155,6 +156,8 @@ export const BusinessResponseSchema = z.object({
     /** Present on GET /me for the signed-in user's header greeting (with email fallback). */
     userName: z.string().optional(),
     userEmail: z.string().optional(),
+    /** Present on GET /me: true only for active owners whose name is not yet confirmed. */
+    needsNameConfirmation: z.boolean().optional(),
     /**
      * Present on GET /me and GET /onboarding. Absent from the payload shape of
      * the write routes, so it stays optional; null once onboarding completes.
