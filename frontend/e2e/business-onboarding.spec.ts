@@ -111,7 +111,7 @@ test.describe('business onboarding flow', () => {
 
     await page.goto('/onboarding');
     await page.waitForURL(/\/dashboard/, { timeout: 15_000 });
-    await expect(page.getByRole('heading', { name: /keep today moving/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Dashboard', level: 2 })).toBeVisible();
   });
 
   // Covers the post sign in redirect: the destination is chosen from the profile,
@@ -153,7 +153,7 @@ test.describe('business onboarding flow', () => {
 
     await signIn(completeEmail);
     await page.waitForURL(/\/dashboard$/, { timeout: 15_000 });
-    await expect(page.getByRole('heading', { name: /keep today moving/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Dashboard', level: 2 })).toBeVisible();
     expect(wizardSeen).toEqual([]);
 
     // covers AC-7: the provider loads the profile after setAuth without a layout
@@ -211,7 +211,7 @@ test.describe('business onboarding flow', () => {
     await page.getByRole('button', { name: /enter order desk/i }).click();
 
     await page.waitForURL('/dashboard', { timeout: 15_000 });
-    await expect(page.getByRole('heading', { name: /keep today moving/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Dashboard', level: 2 })).toBeVisible();
 
     // The workspace badge lives in the sidebar on desktop and in the header on mobile.
     const badge =

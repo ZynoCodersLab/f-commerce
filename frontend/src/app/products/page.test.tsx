@@ -5,14 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CategoryDto, ProductDto } from '@f-commerce/contracts';
 
 import { ThemeBoundary } from '@/components/theme/theme';
-import { setAuth } from '@/lib/auth-client';
+import { clearAuth, setAuth } from '@/lib/auth-client';
 
 const replaceMock = vi.fn();
 const pushMock = vi.fn();
+let currentSearchParams = new URLSearchParams();
 vi.mock('next/navigation', () => ({
   usePathname: () => '/products',
   useRouter: () => ({ replace: replaceMock, push: pushMock }),
   useParams: () => ({ id: 'product-1' }),
+  useSearchParams: () => currentSearchParams,
 }));
 
 import ProductsPage from './page';
@@ -87,6 +89,7 @@ describe('ProductsPage', () => {
   beforeEach(() => {
     replaceMock.mockReset();
     pushMock.mockReset();
+    currentSearchParams = new URLSearchParams();
     setAuth({ accessToken: 'tok', businessId: 'biz-1' });
   });
 
@@ -810,5 +813,109 @@ describe('ProductsPage', () => {
     expect(
       within(dialog).queryByRole('link', { name: 'Open the existing product' }),
     ).not.toBeInTheDocument();
+  });
+
+  // covers spec 0012 AC-12
+  it('waits for initial categories before opening the Add product sheet on ?new=1 and preserves other params (AC-12)', async () => {
+    currentSearchParams = new URLSearchParams('new=1&tab=all');
+    let resolveCategories!: (response: Response) => void;
+    const categoriesPromise = new Promise<Response>((resolve) => {
+      resolveCategories = resolve;
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/categories') return categoriesPromise;
+        if (url.startsWith('/api/products?')) {
+          return Promise.resolve(
+            jsonResponse(200, { success: true, data: { items: [], nextCursor: null } }),
+          );
+        }
+        if (url === '/api/business/me') {
+          return Promise.resolve(jsonResponse(200, { success: true, data: { currency: 'BDT' } }));
+        }
+        return Promise.resolve(jsonResponse(404, { error: 'NOT_FOUND' }));
+      }),
+    );
+
+    renderPage();
+    await screen.findByText('No products yet');
+    expect(screen.queryByRole('dialog', { name: 'Add product' })).toBeNull();
+    expect(replaceMock).not.toHaveBeenCalled();
+
+    resolveCategories(jsonResponse(200, { success: true, data: [category] }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Add product' });
+    expect(within(dialog).getByLabelText('Category')).toHaveValue(category.id);
+    expect(replaceMock).toHaveBeenCalledWith('/products?tab=all');
+  });
+
+  // covers spec 0012 AC-12
+  it('still opens the Add product sheet on ?new=1 when the business has zero categories (AC-12)', async () => {
+    currentSearchParams = new URLSearchParams('new=1');
+    installedFetch((url) => {
+      if (url === '/api/categories') {
+        return jsonResponse(200, { success: true, data: [] });
+      }
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, { success: true, data: { items: [], nextCursor: null } });
+      }
+      if (url === '/api/business/me') {
+        return jsonResponse(200, { success: true, data: { currency: 'BDT' } });
+      }
+      return undefined;
+    });
+
+    renderPage();
+
+    const dialog = await screen.findByRole('dialog', { name: 'Add product' });
+    expect(dialog).toBeVisible();
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/products');
+    });
+  });
+
+  // covers spec 0012 AC-12
+  it('still opens the Add product sheet on ?new=1 when initial listCategories fails (AC-12)', async () => {
+    currentSearchParams = new URLSearchParams('new=1&tab=low');
+    installedFetch((url) => {
+      if (url === '/api/categories') {
+        return jsonResponse(500, { error: 'INTERNAL_ERROR', message: 'Category error' });
+      }
+      if (url.startsWith('/api/products?')) {
+        return jsonResponse(200, { success: true, data: { items: [], nextCursor: null } });
+      }
+      if (url === '/api/business/me') {
+        return jsonResponse(200, { success: true, data: { currency: 'BDT' } });
+      }
+      return undefined;
+    });
+
+    renderPage();
+
+    expect(await screen.findByRole('dialog', { name: 'Add product' })).toBeVisible();
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/products?tab=low');
+    });
+  });
+
+  // covers spec 0012 AC-12
+  it('does not open Add product or consume ?new=1 while signed out (AC-12)', async () => {
+    clearAuth();
+    currentSearchParams = new URLSearchParams('new=1&tab=all');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse(401, { error: 'UNAUTHORIZED' }))),
+    );
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/login');
+    });
+    expect(screen.queryByRole('dialog', { name: 'Add product' })).toBeNull();
+    expect(replaceMock).not.toHaveBeenCalledWith('/products?tab=all');
   });
 });

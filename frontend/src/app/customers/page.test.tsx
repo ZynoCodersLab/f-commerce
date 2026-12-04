@@ -1,17 +1,19 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { render } from '@/test-utils/render';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CustomerDto } from '@f-commerce/contracts';
 
 import { ThemeBoundary } from '@/components/theme/theme';
-import { setAuth } from '@/lib/auth-client';
+import { clearAuth, setAuth } from '@/lib/auth-client';
 
 const replaceMock = vi.fn();
 const pushMock = vi.fn();
+let currentSearchParams = new URLSearchParams();
 vi.mock('next/navigation', () => ({
   usePathname: () => '/customers',
   useRouter: () => ({ replace: replaceMock, push: pushMock }),
   useParams: () => ({ id: 'customer-1' }),
+  useSearchParams: () => currentSearchParams,
 }));
 
 import CustomersPage from './page';
@@ -51,6 +53,7 @@ describe('CustomersPage', () => {
   beforeEach(() => {
     replaceMock.mockReset();
     pushMock.mockReset();
+    currentSearchParams = new URLSearchParams();
     setAuth({ accessToken: 'tok', businessId: 'biz-1' });
   });
 
@@ -151,5 +154,71 @@ describe('CustomersPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(listCalls).toBe(2);
+  });
+
+  // covers spec 0012 AC-12
+  it('opens the create customer sheet on ?new=1 once ready and removes only new from the URL (AC-12)', async () => {
+    currentSearchParams = new URLSearchParams('new=1&source=dashboard');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/customers?')) {
+          return Promise.resolve(
+            jsonResponse(200, { success: true, data: { items: [], nextCursor: null } }),
+          );
+        }
+        return Promise.resolve(jsonResponse(404, { error: 'NOT_FOUND' }));
+      }),
+    );
+
+    renderPage();
+
+    expect(await screen.findByRole('dialog', { name: 'Add customer' })).toBeVisible();
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/customers?source=dashboard');
+    });
+  });
+
+  // covers spec 0012 AC-12
+  it('does not open the create sheet or consume ?new=1 while signed out (AC-12)', async () => {
+    clearAuth();
+    currentSearchParams = new URLSearchParams('new=1&keep=yes');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse(401, { error: 'UNAUTHORIZED' }))),
+    );
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/login');
+    });
+    expect(screen.queryByRole('dialog', { name: 'Add customer' })).toBeNull();
+    expect(replaceMock).not.toHaveBeenCalledWith('/customers?keep=yes');
+  });
+
+  // covers spec 0012 AC-12
+  it('rewrites to /customers without a trailing query when ?new=1 is the only parameter (AC-12)', async () => {
+    currentSearchParams = new URLSearchParams('new=1');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/customers?')) {
+          return Promise.resolve(
+            jsonResponse(200, { success: true, data: { items: [], nextCursor: null } }),
+          );
+        }
+        return Promise.resolve(jsonResponse(404, { error: 'NOT_FOUND' }));
+      }),
+    );
+
+    renderPage();
+
+    expect(await screen.findByRole('dialog', { name: 'Add customer' })).toBeVisible();
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/customers');
+    });
   });
 });

@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { FolderTree, Package, Plus, Search, X } from 'lucide-react';
 import type {
   CategoryDto,
@@ -111,6 +112,44 @@ function ProductNameCell({ product }: { product: ProductDto }) {
   );
 }
 
+function NewProductQueryTrigger({ canOpen, onOpen }: { canOpen: boolean; onOpen: () => void }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const isNew = searchParams.get('new') === '1';
+  const consumedRef = useRef(false);
+  const onOpenRef = useRef(onOpen);
+
+  useEffect(() => {
+    onOpenRef.current = onOpen;
+  }, [onOpen]);
+
+  useEffect(() => {
+    if (!isNew) {
+      consumedRef.current = false;
+      return;
+    }
+    if (!canOpen || consumedRef.current) return;
+
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || consumedRef.current) return;
+      consumedRef.current = true;
+      const nextParams = new URLSearchParams(searchParams.toString());
+      nextParams.delete('new');
+      const nextQuery = nextParams.toString();
+      router.replace(nextQuery === '' ? pathname : `${pathname}?${nextQuery}`);
+      onOpenRef.current();
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canOpen, isNew, pathname, router, searchParams]);
+
+  return null;
+}
+
 export default function ProductsPage() {
   const ready = useRequireAuth();
   const { currency } = useBusinessSettings();
@@ -130,6 +169,7 @@ export default function ProductsPage() {
   const [reloadToken, setReloadToken] = useState(0);
 
   const [categories, setCategories] = useState<CategoryDto[]>([]);
+  const [categoriesReady, setCategoriesReady] = useState(false);
   const [categoryError, setCategoryError] = useState<string | null>(null);
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -192,6 +232,9 @@ export default function ProductsPage() {
       })
       .catch((err: unknown) => {
         if (!cancelled) setCategoryError(catalogMessage(err));
+      })
+      .finally(() => {
+        if (!cancelled) setCategoriesReady(true);
       });
 
     return () => {
@@ -488,6 +531,9 @@ export default function ProductsPage() {
 
   return (
     <AppShell>
+      <Suspense fallback={null}>
+        <NewProductQueryTrigger canOpen={ready && categoriesReady} onOpen={openCreate} />
+      </Suspense>
       <div className="grid gap-8">
         <header className="grid gap-4 lg:flex lg:items-end lg:justify-between">
           <div>

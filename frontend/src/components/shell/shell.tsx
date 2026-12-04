@@ -3,7 +3,6 @@
 import type { ComponentType, ReactNode } from 'react';
 import { useState } from 'react';
 import {
-  ChevronRight,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -19,20 +18,11 @@ import {
 import Image from 'next/image';
 import NextLink from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import {
-  Badge,
-  Button,
-  Card,
-  DataTable,
-  EmptyState,
-  RecordCard,
-  Sheet,
-  StatusPill,
-} from '@/components/ui/primitives';
+import { Badge, Button, Sheet } from '@/components/ui/primitives';
 import { ThemeToggle } from '@/components/theme/theme';
 import { useBusinessSettings } from '@/components/business/business-settings-provider';
 import { logout } from '@/lib/auth-client';
-import { formatBusinessDayLabel, todayInTimeZone } from '@/lib/timezone';
+import { formatBusinessDayLabel, formatBusinessGreeting, todayInTimeZone } from '@/lib/timezone';
 
 type RouteItem = {
   href: string;
@@ -52,11 +42,12 @@ const paymentsRoute: RouteItem = { href: '/payments', label: 'Payments', icon: W
 /** Desktop sidebar shows Payments directly; phone bottom bar stays at 5 slots (4 + More). */
 const desktopRoutes: RouteItem[] = [...routes, paymentsRoute];
 
-const secondaryRoutes: RouteItem[] = [
-  paymentsRoute,
+const desktopSecondaryRoutes: RouteItem[] = [
   { href: '/settings', label: 'Settings', icon: Settings },
   { href: '/settings/team', label: 'Team', icon: UsersRound },
 ];
+
+const mobileSecondaryRoutes: RouteItem[] = [paymentsRoute, ...desktopSecondaryRoutes];
 
 function activeHref(pathname: string, items: RouteItem[]): string | null {
   let active: string | null = null;
@@ -104,17 +95,19 @@ function LogoutButton({ loggingOut, onLogout }: { loggingOut: boolean; onLogout:
 }
 
 function MoreMenu({
+  items,
   loggingOut,
   onClose,
   onLogout,
   pathname,
 }: {
+  items: RouteItem[];
   loggingOut: boolean;
   onClose: () => void;
   onLogout: () => void;
   pathname: string;
 }) {
-  const currentHref = activeHref(pathname, secondaryRoutes);
+  const currentHref = activeHref(pathname, items);
 
   return (
     <div className="grid gap-2">
@@ -122,8 +115,12 @@ function MoreMenu({
         Utilities and secondary areas live here as they are added.
       </p>
       <nav aria-label="Secondary navigation" className="grid gap-1">
-        {secondaryRoutes.map((item) => (
-          <div key={item.href} onClick={onClose}>
+        {items.map((item) => (
+          <div
+            className={item.href === paymentsRoute.href ? 'lg:hidden' : undefined}
+            key={item.href}
+            onClick={onClose}
+          >
             <RouteLink active={currentHref === item.href} item={item} />
           </div>
         ))}
@@ -203,12 +200,29 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const currentHref = activeHref(pathname, desktopRoutes);
   const router = useRouter();
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [moreSource, setMoreSource] = useState<'desktop' | 'mobile' | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
-  const { currency, timezone, name: businessName, logoUrl, mounted } = useBusinessSettings();
+  const {
+    currency,
+    timezone,
+    name: businessName,
+    logoUrl,
+    role,
+    userName,
+    userEmail,
+    mounted,
+  } = useBusinessSettings();
   const businessDay = mounted ? todayInTimeZone(timezone) : null;
   const businessDayLabel = mounted ? formatBusinessDayLabel(timezone) : null;
+  const greetingPrefix = mounted ? formatBusinessGreeting(timezone) : null;
+  const displayPerson = (userName ?? '').trim() || (userEmail ?? '').trim();
+  const headerGreeting = greetingPrefix
+    ? displayPerson
+      ? `${greetingPrefix}, ${displayPerson}`
+      : greetingPrefix
+    : 'Welcome';
   const badgeLabel = currency ? `${timezone} · ${currency}` : timezone;
+  const workspaceLabel = role === 'STAFF' ? 'Staff workspace' : 'Owner workspace';
 
   const handleLogout = async () => {
     if (loggingOut) return;
@@ -242,7 +256,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
           <button
             className="flex min-h-11 items-center gap-3 rounded-md px-3 text-left text-sm font-semibold text-body transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-            onClick={() => setMoreOpen(true)}
+            onClick={() => setMoreSource('desktop')}
             type="button"
           >
             <MoreHorizontal aria-hidden="true" size={18} />
@@ -256,7 +270,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <p className="truncate text-sm font-semibold text-ink">
                 {businessName || 'Your business'}
               </p>
-              <p className="text-xs text-muted">Owner workspace</p>
+              <p className="text-xs text-muted">{workspaceLabel}</p>
             </div>
           </div>
           <div className="flex min-w-0 items-center justify-between gap-2">
@@ -290,7 +304,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <button
                       aria-label="Open navigation"
                       className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-                      onClick={() => setMoreOpen(true)}
+                      onClick={() => setMoreSource('mobile')}
                       type="button"
                     >
                       <Menu aria-hidden="true" size={18} />
@@ -300,9 +314,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
                 <div className="mt-2 pl-13 lg:mt-0 lg:pl-0">
                   <Badge className="whitespace-nowrap lg:hidden">{badgeLabel}</Badge>
-                  <h1 className="mt-2 text-lg font-semibold text-ink lg:mt-1">
-                    Good morning, Maya
-                  </h1>
+                  <h1 className="mt-2 text-lg font-semibold text-ink lg:mt-1">{headerGreeting}</h1>
                 </div>
               </div>
             </div>
@@ -322,7 +334,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
           <button
             className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-md text-xs font-semibold text-body focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-            onClick={() => setMoreOpen(true)}
+            onClick={() => setMoreSource('mobile')}
             type="button"
           >
             <MoreHorizontal aria-hidden="true" size={18} />
@@ -331,187 +343,15 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
       </div>
 
-      <Sheet onClose={() => setMoreOpen(false)} open={moreOpen} title="More">
+      <Sheet onClose={() => setMoreSource(null)} open={moreSource !== null} title="More">
         <MoreMenu
+          items={moreSource === 'desktop' ? desktopSecondaryRoutes : mobileSecondaryRoutes}
           loggingOut={loggingOut}
-          onClose={() => setMoreOpen(false)}
+          onClose={() => setMoreSource(null)}
           onLogout={handleLogout}
           pathname={pathname}
         />
       </Sheet>
     </div>
-  );
-}
-
-type Order = {
-  customer: string;
-  id: string;
-  status: 'success' | 'warning' | 'danger' | 'neutral';
-  total: string;
-};
-
-const orders: Order[] = [
-  { id: '#1048', customer: 'Nusrat Jahan', status: 'success', total: '৳ 4,850' },
-  { id: '#1047', customer: 'Tanvir Ahmed', status: 'warning', total: '৳ 2,240' },
-  { id: '#1046', customer: 'Sadia Karim', status: 'neutral', total: '৳ 1,680' },
-];
-
-export function DashboardSurface() {
-  const columns = [
-    { key: 'id' as const, label: 'Order' },
-    { key: 'customer' as const, label: 'Customer' },
-    {
-      key: 'status' as const,
-      label: 'Status',
-      render: (row: Order) => <StatusPill status={row.status} />,
-    },
-    {
-      key: 'total' as const,
-      label: 'Total',
-      render: (row: Order) => <span className="font-mono text-ink">{row.total}</span>,
-    },
-  ];
-
-  return (
-    <div className="grid gap-8">
-      <section className="grid gap-6 rounded-xl border border-border bg-surface p-6 shadow-card sm:p-8 lg:grid-cols-[1fr_auto] lg:items-end">
-        <div className="max-w-2xl">
-          <p className="mb-3 font-mono text-xs uppercase tracking-[0.18em] text-sky-strong">
-            Your daily order desk
-          </p>
-          <h2 className="max-w-xl text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
-            Keep today moving, one clear handoff at a time.
-          </h2>
-          <p className="mt-4 max-w-xl text-base leading-7 text-body">
-            You have a healthy start to the week. Confirm the orders that are ready, then check the
-            stock notes before the afternoon rush.
-          </p>
-        </div>
-        <Button className="w-full sm:w-auto">
-          <ShoppingBag aria-hidden="true" size={18} />
-          Create order
-        </Button>
-      </section>
-
-      <section aria-labelledby="overview-title" className="grid gap-4">
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <p className="font-mono text-xs uppercase tracking-widest text-muted">At a glance</p>
-            <h2 className="mt-1 text-2xl font-semibold text-ink" id="overview-title">
-              Today&apos;s pulse
-            </h2>
-          </div>
-          <NextLink
-            className="hidden min-h-11 items-center gap-1 text-sm font-semibold text-sky-strong hover:underline sm:inline-flex"
-            href="/reports"
-          >
-            View reports <ChevronRight aria-hidden="true" size={16} />
-          </NextLink>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <MetricCard
-            label="Revenue"
-            value="৳ 28,640"
-            note="+12.4% from yesterday"
-            tone="positive"
-          />
-          <MetricCard label="Orders" value="18" note="6 need confirmation" tone="attention" />
-          <MetricCard label="Items to ship" value="11" note="3 due before 4 pm" tone="neutral" />
-          <MetricCard label="Low stock" value="4" note="Review before restock" tone="warning" />
-        </div>
-      </section>
-
-      <section aria-labelledby="orders-title" className="grid gap-4">
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <p className="font-mono text-xs uppercase tracking-widest text-muted">Live queue</p>
-            <h2 className="mt-1 text-2xl font-semibold text-ink" id="orders-title">
-              Recent orders
-            </h2>
-          </div>
-          <NextLink
-            className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-sky-strong hover:underline"
-            href="/orders"
-          >
-            Open orders <ChevronRight aria-hidden="true" size={16} />
-          </NextLink>
-        </div>
-        <Card className="overflow-hidden p-0">
-          <DataTable columns={columns} rows={orders} />
-          <div className="grid gap-3 p-4 md:hidden">
-            {orders.map((order) => (
-              <RecordCard key={order.id}>
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="font-mono text-sm text-sky-strong">{order.id}</p>
-                    <h3 className="mt-1 font-semibold text-ink">{order.customer}</h3>
-                  </div>
-                  <StatusPill status={order.status} />
-                </div>
-                <div className="flex items-center justify-between border-t border-border pt-3">
-                  <span className="text-sm text-muted">Order total</span>
-                  <span className="font-mono font-semibold text-ink">{order.total}</span>
-                </div>
-              </RecordCard>
-            ))}
-          </div>
-        </Card>
-      </section>
-
-      <section aria-labelledby="next-title" className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <p className="font-mono text-xs uppercase tracking-widest text-muted">Next best action</p>
-          <h2 className="mt-2 text-xl font-semibold text-ink" id="next-title">
-            Four products are close to their stock floor.
-          </h2>
-          <p className="mt-2 text-sm leading-6 text-body">
-            A quick review now keeps tomorrow&apos;s order confirmations from turning into
-            backorders.
-          </p>
-          <NextLink
-            className="mt-5 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-sky-strong hover:underline"
-            href="/products"
-          >
-            Review stock <ChevronRight aria-hidden="true" size={16} />
-          </NextLink>
-        </Card>
-        <EmptyState>
-          <div>
-            <p className="font-semibold text-ink">No unresolved delivery alerts</p>
-            <p className="mt-1 text-sm text-body">Your courier follow ups are clear for now.</p>
-          </div>
-        </EmptyState>
-      </section>
-    </div>
-  );
-}
-
-function MetricCard({
-  label,
-  note,
-  tone,
-  value,
-}: {
-  label: string;
-  note: string;
-  tone: 'positive' | 'attention' | 'neutral' | 'warning';
-  value: string;
-}) {
-  const accents = {
-    positive: 'bg-success-soft text-success',
-    attention: 'bg-sky-soft text-sky-strong',
-    neutral: 'bg-surface-muted text-body',
-    warning: 'bg-warning-soft text-warning',
-  };
-
-  return (
-    <Card className="grid gap-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-semibold text-body">{label}</p>
-        <span className={`size-2 rounded-full ${accents[tone]}`} />
-      </div>
-      <p className="font-mono text-2xl font-semibold text-ink">{value}</p>
-      <p className="text-sm text-muted">{note}</p>
-    </Card>
   );
 }

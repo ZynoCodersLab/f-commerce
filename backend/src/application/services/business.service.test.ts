@@ -321,4 +321,24 @@ describe('BusinessService', () => {
       expect(result?.logoUrl).toBe(logoUrl);
     });
   });
+
+  describe('getUserIdentity', () => {
+    it('returns the signed in user name and email when auth repository is wired and null otherwise', async () => {
+      expect(await businessService.getUserIdentity(ACTOR_USER_ID)).toBeNull();
+
+      const findUserById = vi
+        .fn()
+        .mockResolvedValueOnce({ id: ACTOR_USER_ID, name: 'Ziaus Rahman', email: 'z@example.com' })
+        .mockResolvedValueOnce(null);
+      const serviceWithAuth = new BusinessService(mockBusinessRepository, mockCloudinaryService, {
+        findUserById,
+      });
+
+      expect(await serviceWithAuth.getUserIdentity(ACTOR_USER_ID)).toEqual({
+        name: 'Ziaus Rahman',
+        email: 'z@example.com',
+      });
+      expect(await serviceWithAuth.getUserIdentity('missing-user')).toBeNull();
+    });
+  });
 });

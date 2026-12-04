@@ -147,9 +147,20 @@ export function FormMessage({ children, id }: { children: ReactNode; id?: string
   );
 }
 
-export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
+export function Card({
+  children,
+  className = '',
+  'aria-labelledby': ariaLabelledBy,
+}: {
+  children: ReactNode;
+  className?: string;
+  'aria-labelledby'?: string;
+}) {
   return (
-    <section className={`rounded-lg border border-border bg-surface p-5 shadow-card ${className}`}>
+    <section
+      aria-labelledby={ariaLabelledBy}
+      className={`rounded-lg border border-border bg-surface p-5 shadow-card ${className}`}
+    >
       {children}
     </section>
   );
@@ -498,7 +509,15 @@ export function EmptyState({ children }: { children: ReactNode }) {
   );
 }
 
-export function ErrorState({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
+export function ErrorState({
+  children,
+  onRetry,
+  retryLabel = 'Try again',
+}: {
+  children: ReactNode;
+  onRetry?: () => void;
+  retryLabel?: string;
+}) {
   return (
     <div
       className="grid gap-3 rounded-lg border border-danger/30 bg-danger-soft p-6 text-danger"
@@ -507,7 +526,7 @@ export function ErrorState({ children, onRetry }: { children: ReactNode; onRetry
       <p>{children}</p>
       {onRetry && (
         <Button onClick={onRetry} variant="danger">
-          Try again
+          {retryLabel}
         </Button>
       )}
     </div>

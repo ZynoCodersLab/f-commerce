@@ -14,6 +14,7 @@ The contracts package contains shared TypeScript DTOs, Zod schemas, enums, and A
 | `src/team.ts`         | Team member, invitation, accept, and role schemas shared by the API and UI          |
 | `src/datetime.ts`     | Shared calendar date schemas (`IsoDateSchema`, `CreateOptionalDateSchema`)          |
 | `src/payment.ts`      | Payment methods, currency filter helper, ledger schemas, audit actions, and errors  |
+| `src/dashboard.ts`    | Dashboard range, query, snapshot, section, and error schemas                        |
 | `src/index.test.ts`   | Contract validation tests                                                           |
 | `tsconfig.build.json` | Production build program; excludes `src/**/*.test.ts` so `dist/` ships no test code |
 | `package.json`        | Package exports and scripts                                                         |

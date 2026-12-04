@@ -74,6 +74,9 @@ Host agnostic. The frontend and the API deploy as two independent services to an
 - integration: on
 - branch prefix: `feat/`
 - commit: per milestone
+- NEVER include `Co-Authored-By:` trailers in Git commit messages.
+- NEVER add AI attribution footers, generated-by badges, or mentions of Antigravity, Claude, Gemini, Copilot, or any AI tool in commit messages or PR descriptions.
+- Keep commit messages strictly limited to the summary and technical description of the changes.
 
 ## Agent skills
 
@@ -105,3 +108,5 @@ MCP servers: `@modelcontextprotocol/server-postgres` (recommended), `@modelconte
 - [packages/contracts/AGENTS.md](packages/contracts/AGENTS.md) (shared DTO and schema boundary)
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._
+
+# Repository Instructions

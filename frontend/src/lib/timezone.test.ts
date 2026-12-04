@@ -3,6 +3,7 @@ import {
   DEFAULT_TIME_ZONE,
   browserTimeZone,
   formatBusinessDayLabel,
+  formatBusinessGreeting,
   getDateTimeFormatter,
   isValidTimeZone,
   normalizeTimeZone,
@@ -102,6 +103,36 @@ describe('formatBusinessDayLabel', () => {
 
   it('falls back to Asia/Dhaka for a bad zone', () => {
     expect(formatBusinessDayLabel('Mars/Olympus', LATE_UTC)).toBe('Monday, 26 October');
+  });
+});
+
+describe('formatBusinessGreeting', () => {
+  it('picks morning, afternoon, and evening using the business timezone hour', () => {
+    // 20:00 UTC is 02:00 next day in Asia/Dhaka (morning) and 16:00 in America/New_York (afternoon).
+    expect(formatBusinessGreeting('Asia/Dhaka', LATE_UTC)).toBe('Good morning');
+    expect(formatBusinessGreeting('America/New_York', LATE_UTC)).toBe('Good afternoon');
+
+    // 12:00 UTC is 18:00 in Asia/Dhaka (evening) and 08:00 in America/New_York (morning).
+    expect(formatBusinessGreeting('Asia/Dhaka', MIDDAY_UTC)).toBe('Good evening');
+    expect(formatBusinessGreeting('America/New_York', MIDDAY_UTC)).toBe('Good morning');
+
+    // Exact boundaries in UTC: 01:59 -> evening, 02:00 -> morning, 12:00 -> afternoon, 17:00 -> evening.
+    expect(formatBusinessGreeting('UTC', new Date('2026-10-25T01:59:00.000Z'))).toBe(
+      'Good evening',
+    );
+    expect(formatBusinessGreeting('UTC', new Date('2026-10-25T02:00:00.000Z'))).toBe(
+      'Good morning',
+    );
+    expect(formatBusinessGreeting('UTC', new Date('2026-10-25T12:00:00.000Z'))).toBe(
+      'Good afternoon',
+    );
+    expect(formatBusinessGreeting('UTC', new Date('2026-10-25T17:00:00.000Z'))).toBe(
+      'Good evening',
+    );
+  });
+
+  it('falls back to Asia/Dhaka for a bad zone', () => {
+    expect(formatBusinessGreeting('Mars/Olympus', MIDDAY_UTC)).toBe('Good evening');
   });
 });
 
