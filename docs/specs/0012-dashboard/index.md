@@ -1,7 +1,7 @@
 # 0012. Live seller dashboard from one aggregate read
 
 **Date**: 2026-12-03
-**Status**: In Progress
+**Status**: Accepted
 
 ## Summary
 
@@ -64,14 +64,14 @@ Reasoning and options: see [rationale.md](rationale.md).
 
 **Data model sketch**: no new table, column, index, or migration. The endpoint reads:
 
-| Table              | Columns read                                                                                           | Used for                         |
-| ------------------ | ------------------------------------------------------------------------------------------------------ | -------------------------------- |
-| `businesses`       | `timezone`, `currency` (currency is shown from the provider, not the API)                              | Window bounds                    |
+| Table              | Columns read                                                                                                                                     | Used for                          |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| `businesses`       | `timezone`, `currency` (currency is shown from the provider, not the API)                                                                        | Window bounds                     |
 | `orders`           | `id`, `status`, `total`, `subtotal`, `discount`, `paid_amount`, `due_amount`, `delivery_deadline`, `created_at`, plus the `OrderSummary` columns | Sales, profit, queue, due, recent |
-| `order_items`      | `order_id`, `cost_snapshot`, `quantity`                                                                | Item cost, zero cost lines       |
-| `payments`         | `kind`, `amount`, `payment_date`, `voided_at`                                                          | Cash collected                   |
-| `products`         | `id`, `name`, `stock_count`, `low_stock_threshold`, `is_archived`                                      | Stock counts and urgent list     |
-| `product_variants` | `product_id`, `stock_count`, `archived_at`                                                             | Active variant stock             |
+| `order_items`      | `order_id`, `cost_snapshot`, `quantity`                                                                                                          | Item cost, zero cost lines        |
+| `payments`         | `kind`, `amount`, `payment_date`, `voided_at`                                                                                                    | Cash collected                    |
+| `products`         | `id`, `name`, `stock_count`, `low_stock_threshold`, `is_archived`                                                                                | Stock counts and urgent list      |
+| `product_variants` | `product_id`, `stock_count`, `archived_at`                                                                                                       | Active variant stock              |
 
 All rows are tenant scoped by `business_id`. Indexes already present serve the hot paths: `orders_business_created_idx` (window and recent orders), `orders_business_status_created_idx` (queue counts), `payments_business_date_idx` (cash collected), `order_items_order_idx` (cost join).
 
@@ -79,8 +79,8 @@ All rows are tenant scoped by `business_id`. Indexes already present serve the h
 
 **API surface**:
 
-| Endpoint         | Method | Key inputs                                        | Key outputs                                                                                                   | Auth                         | Key errors                                                     |
-| ---------------- | ------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------- |
+| Endpoint         | Method | Key inputs                                                 | Key outputs                                                                                               | Auth                       | Key errors                                                                      |
+| ---------------- | ------ | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------- |
 | `/api/dashboard` | GET    | `range`: `today` \| `7d` \| `month` (opt, default `today`) | `{ success: true, data: DashboardDto, message: 'Dashboard retrieved' }`, header `Cache-Control: no-store` | bearer, `OWNER` or `STAFF` | 400 `VALIDATION_ERROR` (`fields: ['range']`), 401, 403, 503 `DASHBOARD_TIMEOUT` |
 
 Contract (new `packages/contracts/src/dashboard.ts`, exported from `src/index.ts`):
@@ -152,29 +152,29 @@ export type DashboardDto = z.infer<typeof DashboardSchema>;
 
 **Value sourcing**:
 
-| Action                 | Value produced / displayed                 | Source                                                                                                  |
-| ---------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| Resolve tenant         | `businessId`                               | `getTenantId()` from the request context (spec 0003)                                                    |
-| Resolve window         | business zone                              | `businesses.timezone`, canonicalized with `resolveTimeZone` and falling back to `Asia/Dhaka` (including on `22023` retry) |
-| Resolve window         | `today` (D)                                | `todayInTimeZone(zone)` at request time (`backend/src/domain/timezone.ts`)                              |
-| Resolve window         | `from`, `to`, `previousFrom`, `previousTo` | `resolveDashboardWindows(range, today)`; `range` from the query, default `today`                        |
-| Headline               | Booked sales, Orders placed                | `orders.total`, count; filter `created_at` bounds (AC-3) and status not `CANCELLED`/`RETURNED`          |
-| Headline               | Cash collected                             | `payments.amount` by `kind`, `voided_at IS NULL`, `payment_date` in `[from, to]`                        |
-| Headline               | Gross profit                               | `orders.subtotal`, `orders.discount` minus `order_items.cost_snapshot::bigint × quantity` over the AC-3 set |
-| Headline               | `zeroCostLineCount`                        | count of `order_items` in the AC-3 set with `cost_snapshot = 0`                                         |
-| Headline               | Comparison text, icon, and tone            | derived in `compareMetric(current, previous, range)` from the two values and the range                  |
-| Order queue            | Pending, To ship, Shipped                  | count of `orders.status` values (AC-7)                                                                   |
-| Order queue            | Overdue                                    | `orders.delivery_deadline < today` and active status                                                    |
-| Money due              | Total due, order count                     | `orders.due_amount`, status not closed, `due_amount > 0`                                                |
-| Money due              | Refunds owed, order count                  | `orders.paid_amount` on `CANCELLED`/`RETURNED` with `paid_amount > 0`                                   |
-| Stock                  | Low and out counts                         | `stockStatusCondition` over non archived `products` with active `product_variants`                      |
-| Stock                  | Urgent rows' available stock               | `products.stock_count` when no active variant, else sum of active `product_variants.stock_count`        |
-| Recent orders          | Order rows                                 | `orders` plus `ORDER_ITEM_COUNT` through `toSummary` and `toOrderSummaryDto`                             |
-| Getting started        | `hasAnyOrder`, `hasAnyActiveProduct`       | `EXISTS` on `orders`; `EXISTS` on `products` with `is_archived = false`                                 |
-| Render                 | Currency                                   | `BusinessSettingsProvider` (`businesses.currency`), formatted by `formatMoney`                          |
-| Render                 | Placed time, updated label                 | `formatDateTime(createdAt, provider timeZone)`; last successful load time held in page state            |
-| Render                 | Selected range                             | `?range` in the URL, `today` or unknown removed via `router.replace`                                    |
-| Response               | `generatedAt`                              | server clock at the start of the transaction                                                            |
+| Action          | Value produced / displayed                 | Source                                                                                                                    |
+| --------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| Resolve tenant  | `businessId`                               | `getTenantId()` from the request context (spec 0003)                                                                      |
+| Resolve window  | business zone                              | `businesses.timezone`, canonicalized with `resolveTimeZone` and falling back to `Asia/Dhaka` (including on `22023` retry) |
+| Resolve window  | `today` (D)                                | `todayInTimeZone(zone)` at request time (`backend/src/domain/timezone.ts`)                                                |
+| Resolve window  | `from`, `to`, `previousFrom`, `previousTo` | `resolveDashboardWindows(range, today)`; `range` from the query, default `today`                                          |
+| Headline        | Booked sales, Orders placed                | `orders.total`, count; filter `created_at` bounds (AC-3) and status not `CANCELLED`/`RETURNED`                            |
+| Headline        | Cash collected                             | `payments.amount` by `kind`, `voided_at IS NULL`, `payment_date` in `[from, to]`                                          |
+| Headline        | Gross profit                               | `orders.subtotal`, `orders.discount` minus `order_items.cost_snapshot::bigint × quantity` over the AC-3 set               |
+| Headline        | `zeroCostLineCount`                        | count of `order_items` in the AC-3 set with `cost_snapshot = 0`                                                           |
+| Headline        | Comparison text, icon, and tone            | derived in `compareMetric(current, previous, range)` from the two values and the range                                    |
+| Order queue     | Pending, To ship, Shipped                  | count of `orders.status` values (AC-7)                                                                                    |
+| Order queue     | Overdue                                    | `orders.delivery_deadline < today` and active status                                                                      |
+| Money due       | Total due, order count                     | `orders.due_amount`, status not closed, `due_amount > 0`                                                                  |
+| Money due       | Refunds owed, order count                  | `orders.paid_amount` on `CANCELLED`/`RETURNED` with `paid_amount > 0`                                                     |
+| Stock           | Low and out counts                         | `stockStatusCondition` over non archived `products` with active `product_variants`                                        |
+| Stock           | Urgent rows' available stock               | `products.stock_count` when no active variant, else sum of active `product_variants.stock_count`                          |
+| Recent orders   | Order rows                                 | `orders` plus `ORDER_ITEM_COUNT` through `toSummary` and `toOrderSummaryDto`                                              |
+| Getting started | `hasAnyOrder`, `hasAnyActiveProduct`       | `EXISTS` on `orders`; `EXISTS` on `products` with `is_archived = false`                                                   |
+| Render          | Currency                                   | `BusinessSettingsProvider` (`businesses.currency`), formatted by `formatMoney`                                            |
+| Render          | Placed time, updated label                 | `formatDateTime(createdAt, provider timeZone)`; last successful load time held in page state                              |
+| Render          | Selected range                             | `?range` in the URL, `today` or unknown removed via `router.replace`                                                      |
+| Response        | `generatedAt`                              | server clock at the start of the transaction                                                                              |
 
 **Key invariants**:
 
