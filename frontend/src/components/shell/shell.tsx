@@ -326,9 +326,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <main className="mx-auto max-w-7xl px-4 pb-28 pt-8 sm:px-6 lg:px-10 lg:pb-10">
           {needsNameConfirmation ? <OwnerNameBanner key={`${businessId}:${userEmail}`} /> : null}
-          {needsNameConfirmation ? (
-            <OwnerNameBanner key={`${businessId}:${userEmail}`} />
-          ) : null}
           {children}
         </main>
 
