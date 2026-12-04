@@ -7,6 +7,7 @@ export const GENERAL_RATE_LIMIT_PREFIXES = [
   'ratelimit:register:*',
   'ratelimit:refresh:*',
   'ratelimit:upload:*',
+  'ratelimit:name-update:*',
 ] as const;
 
 /**

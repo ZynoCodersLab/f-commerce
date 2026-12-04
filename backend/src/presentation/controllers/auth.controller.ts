@@ -3,7 +3,13 @@ import type { ZodError } from 'zod';
 import { AuthService } from '../../application/services/auth.service.js';
 import { requireAuth } from '../middlewares/auth.middleware.js';
 import { config } from '../../infrastructure/config.js';
-import { RegisterSchema, LoginSchema, OAuthLoginSchema } from '@f-commerce/contracts';
+import {
+  RegisterSchema,
+  LoginSchema,
+  OAuthLoginSchema,
+  UpdateOwnNameSchema,
+} from '@f-commerce/contracts';
+import { nameUpdateRateLimiter } from '../middlewares/rate-limit.middleware.js';
 import { DrizzleAuthRepository } from '../../infrastructure/database/drizzle/repositories/auth.repository.js';
 import { DuplicateEmailError, UnauthorizedError, NotFoundError } from '../../domain/errors.js';
 import { sendInternalError } from './internal-error.js';
@@ -200,3 +206,38 @@ authRouter.get('/me', requireAuth, async (req: Request, res: Response) => {
     }
   }
 });
+
+authRouter.patch(
+  '/me/name',
+  requireAuth,
+  nameUpdateRateLimiter,
+  async (req: Request, res: Response) => {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        res.status(401).json({ error: 'Unauthorized' });
+        return;
+      }
+
+      const parsed = UpdateOwnNameSchema.safeParse(req.body);
+      if (!parsed.success) {
+        const { message, fields } = extractValidationPayload(parsed.error);
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message,
+          fields,
+        });
+        return;
+      }
+
+      const updated = await authService.updateOwnName(userId, parsed.data.name);
+      res.status(200).json(updated);
+    } catch (error) {
+      if (error instanceof NotFoundError) {
+        res.status(404).json({ error: 'NOT_FOUND', message: 'User not found' });
+      } else {
+        sendInternalError(res, error);
+      }
+    }
+  },
+);

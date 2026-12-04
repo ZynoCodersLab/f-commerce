@@ -11,6 +11,7 @@ import {
   globalRateLimiter,
   loginAccountRateLimiter,
   loginIpRateLimiter,
+  nameUpdateRateLimiter,
   registerRateLimiter,
   uploadRateLimiter,
 } from './rate-limit.middleware.js';
@@ -76,6 +77,21 @@ beforeAll(async () => {
       next();
     },
     uploadRateLimiter,
+    (_request, response) => {
+      response.status(200).json({ ok: true });
+    },
+  );
+
+  app.patch(
+    '/me/name',
+    (request, _response, next) => {
+      request.user = {
+        userId: String(request.header('x-test-user') ?? 'anonymous'),
+        memberships: [],
+      };
+      next();
+    },
+    nameUpdateRateLimiter,
     (_request, response) => {
       response.status(200).json({ ok: true });
     },
@@ -210,6 +226,44 @@ describe('rate limiting', () => {
       .set('X-Forwarded-For', uniqueIp())
       .set('x-test-user', secondUser)
       .send();
+
+    expect(otherUser.status).toBe(200);
+  });
+
+  // covers spec 0013 AC-8: 10 requests per 15 minutes per userId for PATCH /api/auth/me/name
+  it('limits display name updates per authenticated user without blocking another user', async () => {
+    const firstUser = `name-user-${uniqueIp()}`;
+    const secondUser = `name-user-${uniqueIp()}`;
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const response = await request(server)
+        .patch('/me/name')
+        .set('X-Forwarded-For', uniqueIp())
+        .set('x-test-user', firstUser)
+        .send({ name: 'Farhana Rahman' });
+
+      expect(response.status).toBe(200);
+    }
+
+    const blocked = await request(server)
+      .patch('/me/name')
+      .set('X-Forwarded-For', uniqueIp())
+      .set('x-test-user', firstUser)
+      .send({ name: 'Farhana Rahman' });
+
+    expect(blocked.status).toBe(429);
+    expect(blocked.body).toEqual({
+      error: 'RATE_LIMITED',
+      message: 'Too many requests. Please try again later.',
+    });
+    expect(blocked.headers['ratelimit']).toBeDefined();
+    expect(blocked.headers['retry-after']).toBeDefined();
+
+    const otherUser = await request(server)
+      .patch('/me/name')
+      .set('X-Forwarded-For', uniqueIp())
+      .set('x-test-user', secondUser)
+      .send({ name: 'Other Owner' });
 
     expect(otherUser.status).toBe(200);
   });

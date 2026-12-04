@@ -223,8 +223,30 @@ export class AuthService {
     const businesses = memberships.filter((membership) => membership.status === 'ACTIVE');
 
     return {
-      user: { id: user.id, email: user.email, name: user.name, isActive: user.isActive },
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        isActive: user.isActive,
+        nameConfirmedAt: user.nameConfirmedAt ? user.nameConfirmedAt.toISOString() : null,
+      },
       businesses,
+    };
+  }
+
+  async updateOwnName(
+    userId: string,
+    name: string,
+  ): Promise<{ name: string; nameConfirmedAt: string }> {
+    const trimmedName = name.trim();
+    const confirmedAt = new Date();
+    const updated = await this.authRepository.updateUserName(userId, trimmedName, confirmedAt);
+    if (!updated) {
+      throw new NotFoundError('User not found');
+    }
+    return {
+      name: updated.name,
+      nameConfirmedAt: (updated.nameConfirmedAt ?? confirmedAt).toISOString(),
     };
   }
 }

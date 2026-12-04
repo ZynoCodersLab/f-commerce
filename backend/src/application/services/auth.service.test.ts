@@ -4,7 +4,7 @@ import { IAuthRepository } from '../../domain/repositories/auth.repository.js';
 import { User } from '../../domain/entities/user.entity.js';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
-import { DuplicateEmailError, UnauthorizedError } from '../../domain/errors.js';
+import { DuplicateEmailError, NotFoundError, UnauthorizedError } from '../../domain/errors.js';
 
 vi.mock('bcrypt');
 vi.mock('jsonwebtoken');
@@ -260,11 +260,13 @@ describe('AuthService', () => {
   });
 
   describe('getProfile', () => {
-    it('returns the user and only active businesses', async () => {
+    it('returns the user with nameConfirmedAt and only active businesses (AC-6)', async () => {
+      const confirmedAt = new Date('2026-12-04T08:00:00.000Z');
       mockAuthRepository.findUserById.mockResolvedValueOnce({
         id: 'u1',
         email: 'e',
         name: 'n',
+        nameConfirmedAt: confirmedAt,
         isActive: true,
       } as User);
       mockAuthRepository.findUserBusinesses.mockResolvedValueOnce([
@@ -274,8 +276,67 @@ describe('AuthService', () => {
 
       const result = await authService.getProfile('u1');
 
-      expect(result.user).toEqual({ id: 'u1', email: 'e', name: 'n', isActive: true });
+      expect(result.user).toEqual({
+        id: 'u1',
+        email: 'e',
+        name: 'n',
+        isActive: true,
+        nameConfirmedAt: confirmedAt.toISOString(),
+      });
       expect(result.businesses).toHaveLength(1);
+    });
+
+    it('returns null nameConfirmedAt when the user name is unconfirmed (AC-6)', async () => {
+      mockAuthRepository.findUserById.mockResolvedValueOnce({
+        id: 'u1',
+        email: 'e',
+        name: 'e',
+        nameConfirmedAt: null,
+        isActive: true,
+      } as User);
+      mockAuthRepository.findUserBusinesses.mockResolvedValueOnce([]);
+
+      const result = await authService.getProfile('u1');
+
+      expect(result.user.nameConfirmedAt).toBeNull();
+    });
+  });
+
+  describe('updateOwnName', () => {
+    it('trims the name and updates with one confirmedAt timestamp (AC-7)', async () => {
+      mockAuthRepository.updateUserName.mockImplementationOnce(
+        async (_id, trimmed, confirmedAt) => {
+          return {
+            id: 'u1',
+            email: 'owner@shop.com',
+            name: trimmed,
+            nameConfirmedAt: confirmedAt,
+            oauth: [],
+            isActive: true,
+            createdAt: confirmedAt,
+            updatedAt: confirmedAt,
+          };
+        },
+      );
+
+      const result = await authService.updateOwnName('u1', '  Farhana Rahman  ');
+
+      expect(mockAuthRepository.updateUserName).toHaveBeenCalledWith(
+        'u1',
+        'Farhana Rahman',
+        expect.any(Date),
+      );
+      const passedDate = mockAuthRepository.updateUserName.mock.calls[0][2];
+      expect(result).toEqual({
+        name: 'Farhana Rahman',
+        nameConfirmedAt: passedDate.toISOString(),
+      });
+    });
+
+    it('throws NotFoundError when user is missing or inactive (AC-7)', async () => {
+      mockAuthRepository.updateUserName.mockResolvedValueOnce(null);
+
+      await expect(authService.updateOwnName('missing', 'Farhana')).rejects.toThrow(NotFoundError);
     });
   });
 });

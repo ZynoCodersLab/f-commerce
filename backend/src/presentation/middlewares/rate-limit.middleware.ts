@@ -133,3 +133,17 @@ export const uploadRateLimiter = createGeneralLimiter('upload', {
       ? `upload:${request.user.userId}`
       : `upload:ip:${ipKeyGenerator(request.ip ?? '')}`,
 });
+
+/**
+ * Limits self-service display name updates per verified user (spec 0013 AC-8).
+ * Mounted after `requireAuth` so keys isolate authenticated accounts without
+ * penalizing other users on a shared IP.
+ */
+export const nameUpdateRateLimiter = createGeneralLimiter('name-update', {
+  windowMs: 15 * 60_000,
+  limit: 10,
+  keyGenerator: (request) =>
+    request.user?.userId
+      ? `name-update:${request.user.userId}`
+      : `name-update:ip:${ipKeyGenerator(request.ip ?? '')}`,
+});

@@ -31,11 +31,13 @@ export class BusinessService {
     return this.businessRepository.findById(businessId);
   }
 
-  async getUserIdentity(userId: string): Promise<{ name: string; email: string } | null> {
+  async getUserIdentity(
+    userId: string,
+  ): Promise<{ name: string; email: string; nameConfirmedAt: Date | null } | null> {
     if (!this.authRepository) return null;
     const user = await this.authRepository.findUserById(userId);
     if (!user) return null;
-    return { name: user.name, email: user.email };
+    return { name: user.name, email: user.email, nameConfirmedAt: user.nameConfirmedAt ?? null };
   }
 
   async updateBusiness(

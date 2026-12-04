@@ -5,9 +5,16 @@ import cookieParser from 'cookie-parser';
 import { authRouter } from './auth.controller.js';
 import { AuthService } from '../../application/services/auth.service.js';
 import { requireAuth } from '../middlewares/auth.middleware.js';
-import { DuplicateEmailError, UnauthorizedError } from '../../domain/errors.js';
+import { DuplicateEmailError, NotFoundError, UnauthorizedError } from '../../domain/errors.js';
 
 vi.mock('../../application/services/auth.service.js');
+vi.mock('../middlewares/rate-limit.middleware.js', () => ({
+  nameUpdateRateLimiter: (
+    _req: import('express').Request,
+    _res: import('express').Response,
+    next: import('express').NextFunction,
+  ) => next(),
+}));
 vi.mock('../middlewares/auth.middleware.js', () => ({
   requireAuth: vi.fn((req, res, next) => {
     req.user = { userId: '123', memberships: [] };
@@ -427,7 +434,13 @@ describe('Auth Controller', () => {
   describe('GET /api/auth/me', () => {
     it('returns 200 and profile', async () => {
       vi.mocked(AuthService.prototype.getProfile).mockResolvedValueOnce({
-        user: { id: '1', email: 'test@test.com', name: 'Test', isActive: true },
+        user: {
+          id: '1',
+          email: 'test@test.com',
+          name: 'Test',
+          isActive: true,
+          nameConfirmedAt: '2026-12-04T09:00:00.000Z',
+        },
         businesses: [],
       });
 
@@ -439,6 +452,7 @@ describe('Auth Controller', () => {
         email: 'test@test.com',
         name: 'Test',
         isActive: true,
+        nameConfirmedAt: '2026-12-04T09:00:00.000Z',
       });
       expect(requireAuth).toHaveBeenCalled();
     });
@@ -455,7 +469,13 @@ describe('Auth Controller', () => {
 
     it('returns 200 with profile data when authenticated', async () => {
       vi.mocked(AuthService.prototype.getProfile).mockResolvedValueOnce({
-        user: { id: '1', email: 'test@test.com', name: 'Test', isActive: true },
+        user: {
+          id: '1',
+          email: 'test@test.com',
+          name: 'Test',
+          isActive: true,
+          nameConfirmedAt: null,
+        },
         businesses: [{ businessId: 'biz-1', role: 'OWNER' }],
       });
 
@@ -463,7 +483,66 @@ describe('Auth Controller', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.user.id).toBe('1');
+      expect(res.body.user.nameConfirmedAt).toBeNull();
       expect(res.body.businesses).toHaveLength(1);
+    });
+  });
+
+  describe('PATCH /api/auth/me/name', () => {
+    it('returns 200 with trimmed name and ignores any userId in body (AC-7)', async () => {
+      vi.mocked(AuthService.prototype.updateOwnName).mockResolvedValueOnce({
+        name: 'Farhana Rahman',
+        nameConfirmedAt: '2026-12-04T10:00:00.000Z',
+      });
+
+      const res = await request(app)
+        .patch('/api/auth/me/name')
+        .send({ name: '  Farhana Rahman  ', userId: 'attacker-id' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        name: 'Farhana Rahman',
+        nameConfirmedAt: '2026-12-04T10:00:00.000Z',
+      });
+      expect(AuthService.prototype.updateOwnName).toHaveBeenCalledWith('123', 'Farhana Rahman');
+    });
+
+    it('returns 400 VALIDATION_ERROR with fields on invalid names and {} on root errors (AC-7)', async () => {
+      const blankRes = await request(app).patch('/api/auth/me/name').send({ name: '   ' });
+      expect(blankRes.status).toBe(400);
+      expect(blankRes.body).toEqual({
+        error: 'VALIDATION_ERROR',
+        message: 'Name is required',
+        fields: { name: 'Name is required' },
+      });
+
+      const rootRes = await request(app).patch('/api/auth/me/name').send([]);
+      expect(rootRes.status).toBe(400);
+      expect(rootRes.body.error).toBe('VALIDATION_ERROR');
+      expect(rootRes.body.fields).toEqual({});
+      expect(typeof rootRes.body.message).toBe('string');
+      expect(AuthService.prototype.updateOwnName).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 NOT_FOUND when the user is missing or inactive (AC-7)', async () => {
+      vi.mocked(AuthService.prototype.updateOwnName).mockRejectedValueOnce(
+        new NotFoundError('User not found'),
+      );
+
+      const res = await request(app).patch('/api/auth/me/name').send({ name: 'Farhana' });
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: 'NOT_FOUND', message: 'User not found' });
+    });
+
+    it('returns 401 when unauthenticated (AC-7)', async () => {
+      vi.mocked(requireAuth).mockImplementationOnce((_req, res) => {
+        res.status(401).json({ error: 'Unauthorized' });
+      });
+
+      const res = await request(app).patch('/api/auth/me/name').send({ name: 'Farhana' });
+
+      expect(res.status).toBe(401);
     });
   });
 });

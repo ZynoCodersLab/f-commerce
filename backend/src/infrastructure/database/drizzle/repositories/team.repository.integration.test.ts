@@ -748,4 +748,85 @@ describe('DrizzleTeamRepository accept', () => {
       expect(rotateResult).toEqual({ status: 'fulfilled', value: null });
     }
   });
+
+  // covers spec 0013 AC-5: name_confirmed_at updates only when requestedName is supplied
+  it('sets name_confirmed_at on invite acceptance only when requestedName is supplied (AC-5)', async () => {
+    // 1. New account with requestedName -> confirmed
+    const tokenWithName = 'confirm-with-name';
+    const idWithName = await seedInvitation('with-name@example.com', { token: tokenWithName });
+    const acceptedWithName = await repo.acceptInvitation({
+      invitationId: idWithName,
+      tokenHash: hashInviteToken(tokenWithName),
+      name: 'with-name',
+      requestedName: '  Farhana Staff  ',
+      passwordHash: 'hashed',
+    });
+    const [rowWithName] = await getDb()
+      .select({ name: users.name, nameConfirmedAt: users.nameConfirmedAt })
+      .from(users)
+      .where(eq(users.id, acceptedWithName.userId));
+    expect(rowWithName.name).toBe('Farhana Staff');
+    expect(rowWithName.nameConfirmedAt).toBeInstanceOf(Date);
+
+    // 2. New account without requestedName (fallback prefix) -> stays NULL
+    const tokenNoName = 'confirm-no-name';
+    const idNoName = await seedInvitation('no-name@example.com', { token: tokenNoName });
+    const acceptedNoName = await repo.acceptInvitation({
+      invitationId: idNoName,
+      tokenHash: hashInviteToken(tokenNoName),
+      name: 'no-name',
+      passwordHash: 'hashed',
+    });
+    const [rowNoName] = await getDb()
+      .select({ name: users.name, nameConfirmedAt: users.nameConfirmedAt })
+      .from(users)
+      .where(eq(users.id, acceptedNoName.userId));
+    expect(rowNoName.name).toBe('no-name');
+    expect(rowNoName.nameConfirmedAt).toBeNull();
+
+    // 3. Existing passwordless user supplying the same name -> still confirms nameConfirmedAt
+    const tokenSameName = 'confirm-same-name';
+    const idSameName = await seedInvitation('newcomer@example.com', { token: tokenSameName });
+    await repo.acceptInvitation({
+      invitationId: idSameName,
+      tokenHash: hashInviteToken(tokenSameName),
+      name: 'newcomer',
+      requestedName: 'New Comer',
+      passwordHash: 'hashed',
+      existingUserId: NEWCOMER,
+    });
+    const [rowSameName] = await getDb()
+      .select({ name: users.name, nameConfirmedAt: users.nameConfirmedAt })
+      .from(users)
+      .where(eq(users.id, NEWCOMER));
+    expect(rowSameName.name).toBe('New Comer');
+    expect(rowSameName.nameConfirmedAt).toBeInstanceOf(Date);
+
+    // 4. Existing account accepting without requestedName keeps prior name and nameConfirmedAt unchanged
+    const priorConfirmedAt = rowSameName.nameConfirmedAt;
+    const tokenSecondBiz = 'confirm-second-biz';
+    const secondInvite = await getDb()
+      .insert(invitations)
+      .values({
+        businessId: OTHER_BIZ,
+        email: 'newcomer@example.com',
+        role: 'STAFF',
+        tokenHash: hashInviteToken(tokenSecondBiz),
+        invitedByUserId: OWNER,
+        expiresAt: later(7),
+      })
+      .returning({ id: invitations.id });
+    await repo.acceptInvitation({
+      invitationId: secondInvite[0].id,
+      tokenHash: hashInviteToken(tokenSecondBiz),
+      name: 'newcomer',
+      existingUserId: NEWCOMER,
+    });
+    const [rowAfterSecond] = await getDb()
+      .select({ name: users.name, nameConfirmedAt: users.nameConfirmedAt })
+      .from(users)
+      .where(eq(users.id, NEWCOMER));
+    expect(rowAfterSecond.name).toBe('New Comer');
+    expect(rowAfterSecond.nameConfirmedAt?.toISOString()).toBe(priorConfirmedAt?.toISOString());
+  });
 });
