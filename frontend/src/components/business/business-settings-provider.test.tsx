@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAuth, setAuth } from '@/lib/auth-client';
@@ -580,5 +581,316 @@ describe('BusinessSettingsProvider', () => {
 
     act(() => clearAuth());
     expect(screen.getByTestId('user-identity')).toHaveTextContent('||');
+  });
+
+  // covers spec 0013 AC-11: in-memory needsNameConfirmation, requestSeq ordering, session/user guards, and cross-business reconciliation
+  describe('needsNameConfirmation and confirmActorName (spec 0013 AC-11)', () => {
+    function jwtFor(userId: string): string {
+      const segment = btoa(JSON.stringify({ userId }))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      return `header.${segment}.sig`;
+    }
+
+    function profileResponse(overrides: Record<string, unknown> = {}): Response {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            name: 'Maya Traders',
+            logoUrl: null,
+            currency: 'BDT',
+            timezone: 'Asia/Dhaka',
+            role: 'OWNER',
+            userName: 'maya',
+            userEmail: 'maya@shop.com',
+            needsNameConfirmation: true,
+            ...overrides,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    it('keeps needsNameConfirmation in memory only, defaults to false when omitted or malformed, and clears immediately on switch or sign out', async () => {
+      function ConfirmationConsumer() {
+        const { userName, needsNameConfirmation } = useBusinessSettings();
+        return <p data-testid="confirm-state">{`${userName}|${String(needsNameConfirmation)}`}</p>;
+      }
+
+      let resolveFirst: (response: Response) => void = () => {};
+      let resolveSecond: (response: Response) => void = () => {};
+      const fetchMock = vi
+        .fn()
+        .mockImplementationOnce(() => new Promise<Response>((resolve) => (resolveFirst = resolve)))
+        .mockImplementationOnce(
+          () => new Promise<Response>((resolve) => (resolveSecond = resolve)),
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      setAuth({ accessToken: jwtFor('user-1'), businessId: 'biz-conf-1' });
+
+      render(
+        <BusinessSettingsProvider>
+          <ConfirmationConsumer />
+        </BusinessSettingsProvider>,
+      );
+
+      // Defaults to false while loading
+      expect(screen.getByTestId('confirm-state')).toHaveTextContent('|false');
+
+      act(() => resolveFirst(profileResponse({ needsNameConfirmation: true })));
+      await waitFor(() =>
+        expect(screen.getByTestId('confirm-state')).toHaveTextContent('maya|true'),
+      );
+
+      // Never persisted to localStorage
+      const cached = window.localStorage.getItem(businessSettingsCacheKey('biz-conf-1'));
+      expect(cached).not.toBeNull();
+      expect(cached).not.toContain('needsNameConfirmation');
+
+      // Switching business resets needsNameConfirmation to false immediately before fetch settles
+      act(() => setAuth({ accessToken: jwtFor('user-1'), businessId: 'biz-conf-2' }));
+      expect(screen.getByTestId('confirm-state')).toHaveTextContent('|false');
+
+      // Non-boolean / omitted value parses defensively as false
+      act(() => resolveSecond(profileResponse({ needsNameConfirmation: 'yes' })));
+      await waitFor(() =>
+        expect(screen.getByTestId('confirm-state')).toHaveTextContent('maya|false'),
+      );
+
+      act(() => clearAuth());
+      expect(screen.getByTestId('confirm-state')).toHaveTextContent('|false');
+    });
+
+    it('updates userName immediately on confirmActorName and rejects older out-of-order GET /api/business/me responses', async () => {
+      const confirmHolder: {
+        current: ((name: string, userId: string | null, bizId: string) => void) | null;
+      } = { current: null };
+
+      function OrderConsumer() {
+        const { userName, needsNameConfirmation, confirmActorName } = useBusinessSettings();
+        useEffect(() => {
+          confirmHolder.current = confirmActorName;
+        }, [confirmActorName]);
+        return <p data-testid="confirm-order">{`${userName}|${String(needsNameConfirmation)}`}</p>;
+      }
+
+      let resolveStaleRead: (response: Response) => void = () => {};
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(profileResponse({ userName: 'maya', needsNameConfirmation: true }))
+        .mockImplementationOnce(
+          () => new Promise<Response>((resolve) => (resolveStaleRead = resolve)),
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const token = jwtFor('user-a');
+      setAuth({ accessToken: token, businessId: 'biz-order-1' });
+
+      render(
+        <BusinessSettingsProvider>
+          <OrderConsumer />
+        </BusinessSettingsProvider>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId('confirm-order')).toHaveTextContent('maya|true'),
+      );
+
+      act(() => clearAuth());
+      setAuth({ accessToken: token, businessId: 'biz-order-1' });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+      fetchMock.mockResolvedValueOnce(
+        profileResponse({ userName: 'Farhana Rahman', needsNameConfirmation: false }),
+      );
+      act(() => {
+        confirmHolder.current!('Farhana Rahman', 'user-a', 'biz-order-1');
+      });
+
+      await waitFor(() =>
+        expect(screen.getByTestId('confirm-order')).toHaveTextContent('Farhana Rahman|false'),
+      );
+
+      // Now the older fetch (which had needsNameConfirmation: true) resolves late: must be dropped!
+      await act(async () => {
+        resolveStaleRead(profileResponse({ userName: 'maya', needsNameConfirmation: true }));
+        await Promise.resolve();
+      });
+
+      expect(screen.getByTestId('confirm-order')).toHaveTextContent('Farhana Rahman|false');
+    });
+
+    it('drops confirmActorName when a different user signs into the same business (JWT and non-JWT)', async () => {
+      const capturedForA: {
+        current: ((name: string, userId: string | null, bizId: string) => void) | null;
+      } = { current: null };
+
+      function SwitchGuardConsumer() {
+        const { userName, needsNameConfirmation, confirmActorName } = useBusinessSettings();
+        useEffect(() => {
+          if (!capturedForA.current) {
+            capturedForA.current = confirmActorName;
+          }
+        }, [confirmActorName]);
+        return <p data-testid="switch-guard">{`${userName}|${String(needsNameConfirmation)}`}</p>;
+      }
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(profileResponse({ userName: 'usera', needsNameConfirmation: true }))
+        .mockResolvedValueOnce(profileResponse({ userName: 'userb', needsNameConfirmation: true }))
+        .mockResolvedValueOnce(
+          profileResponse({ userName: 'nonjwta', needsNameConfirmation: true }),
+        )
+        .mockResolvedValueOnce(
+          profileResponse({ userName: 'nonjwtb', needsNameConfirmation: true }),
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      // 1. JWT user A signs in, then user B signs into the same business
+      setAuth({ accessToken: jwtFor('user-a'), businessId: 'biz-shared' });
+
+      const { unmount } = render(
+        <BusinessSettingsProvider>
+          <SwitchGuardConsumer />
+        </BusinessSettingsProvider>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId('switch-guard')).toHaveTextContent('usera|true'),
+      );
+
+      act(() => {
+        clearAuth();
+        setAuth({ accessToken: jwtFor('user-b'), businessId: 'biz-shared' });
+      });
+
+      await waitFor(() =>
+        expect(screen.getByTestId('switch-guard')).toHaveTextContent('userb|true'),
+      );
+
+      // User A's late PATCH commit must be dropped
+      act(() => {
+        capturedForA.current!('User A Real Name', 'user-a', 'biz-shared');
+      });
+      expect(screen.getByTestId('switch-guard')).toHaveTextContent('userb|true');
+
+      unmount();
+
+      // 2. Non-JWT token (targetUserId === null) uses authSessionGeneration fallback
+      capturedForA.current = null;
+      setAuth({ accessToken: 'opaque-token-a', businessId: 'biz-shared' });
+      render(
+        <BusinessSettingsProvider>
+          <SwitchGuardConsumer />
+        </BusinessSettingsProvider>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId('switch-guard')).toHaveTextContent('nonjwta|true'),
+      );
+      const confirmFromGenA = capturedForA.current!;
+
+      act(() => {
+        clearAuth();
+        setAuth({ accessToken: 'opaque-token-b', businessId: 'biz-shared' });
+      });
+
+      await waitFor(() =>
+        expect(screen.getByTestId('switch-guard')).toHaveTextContent('nonjwtb|true'),
+      );
+
+      act(() => {
+        confirmFromGenA('Opaque A Name', null, 'biz-shared');
+      });
+      expect(screen.getByTestId('switch-guard')).toHaveTextContent('nonjwtb|true');
+    });
+
+    it('updates immediately or refreshes cleanly when the same user switches businesses while PATCH is in flight', async () => {
+      const confirmHolder: {
+        current: ((name: string, userId: string | null, bizId: string) => void) | null;
+      } = { current: null };
+
+      function CrossBizConsumer() {
+        const { businessId, userName, needsNameConfirmation, confirmActorName } =
+          useBusinessSettings();
+        useEffect(() => {
+          confirmHolder.current = confirmActorName;
+        }, [confirmActorName]);
+        return (
+          <p data-testid="cross-biz">{`${businessId}|${userName}|${String(needsNameConfirmation)}`}</p>
+        );
+      }
+
+      let resolveBiz2Pending: (response: Response) => void = () => {};
+      const fetchMock = vi
+        .fn()
+        // 1: biz-1 initial load
+        .mockResolvedValueOnce(profileResponse({ userName: 'maya', needsNameConfirmation: true }))
+        // 2: biz-2 already-loaded case
+        .mockResolvedValueOnce(
+          profileResponse({ name: 'Second Shop', userName: 'maya', needsNameConfirmation: true }),
+        )
+        // 3: biz-3 pending initial load (will be superseded by confirmActorName)
+        .mockImplementationOnce(
+          () => new Promise<Response>((resolve) => (resolveBiz2Pending = resolve)),
+        )
+        // 4: biz-3 fresh fetch triggered by confirmActorName
+        .mockResolvedValueOnce(
+          profileResponse({
+            name: 'Third Shop',
+            userName: 'Farhana Rahman',
+            needsNameConfirmation: false,
+          }),
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const userToken = jwtFor('user-multi');
+      setAuth({ accessToken: userToken, businessId: 'biz-1' });
+
+      render(
+        <BusinessSettingsProvider>
+          <CrossBizConsumer />
+        </BusinessSettingsProvider>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId('cross-biz')).toHaveTextContent('biz-1|maya|true'),
+      );
+
+      // Case A: same user switches to biz-2 whose liveSnapshot loads before PATCH returns
+      act(() => setAuth({ accessToken: userToken, businessId: 'biz-2' }));
+      await waitFor(() =>
+        expect(screen.getByTestId('cross-biz')).toHaveTextContent('biz-2|maya|true'),
+      );
+
+      act(() => {
+        confirmHolder.current!('Farhana Rahman', 'user-multi', 'biz-1');
+      });
+      expect(screen.getByTestId('cross-biz')).toHaveTextContent('biz-2|Farhana Rahman|false');
+
+      // Case B: same user switches to biz-3 whose liveSnapshot has NOT loaded yet
+      act(() => setAuth({ accessToken: userToken, businessId: 'biz-3' }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+      expect(screen.getByTestId('cross-biz')).toHaveTextContent('biz-3||false');
+
+      act(() => {
+        confirmHolder.current!('Farhana Rahman', 'user-multi', 'biz-2');
+      });
+
+      await waitFor(() =>
+        expect(screen.getByTestId('cross-biz')).toHaveTextContent('biz-3|Farhana Rahman|false'),
+      );
+
+      // Late stale biz-3 response resolving afterwards must be dropped
+      await act(async () => {
+        resolveBiz2Pending(profileResponse({ userName: 'maya', needsNameConfirmation: true }));
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId('cross-biz')).toHaveTextContent('biz-3|Farhana Rahman|false');
+    });
   });
 });

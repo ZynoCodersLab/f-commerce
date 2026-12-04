@@ -5,6 +5,7 @@ import {
   clearAuth,
   getAuth,
   getAuthHeaders,
+  getAuthSessionGeneration,
   getUserIdFromToken,
   isTimeoutError,
   logout,
@@ -327,6 +328,57 @@ describe('auth-client', () => {
       expect(response.status).toBe(401);
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(getAuth()).toEqual({ accessToken: 'tok', businessId: 'biz-1' });
+    });
+
+    // covers spec 0013 AC-11: PATCH /api/auth/me/name refreshes on 401 and clears auth when refresh is rejected
+    it('refreshes an expired token on PATCH /api/auth/me/name without bumping session generation', async () => {
+      setAuth({ accessToken: 'expired', businessId: 'biz-1' });
+      const generationBefore = getAuthSessionGeneration();
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response('expired', { status: 401 }))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ accessToken: 'fresh' }), { status: 200 }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ name: 'Farhana', nameConfirmedAt: '2026-12-04T10:00:00.000Z' }),
+            { status: 200 },
+          ),
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const response = await apiFetch('/api/auth/me/name', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Farhana' }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock.mock.calls[1][0]).toBe('/api/auth/refresh');
+      expect(getAuth()).toEqual({ accessToken: 'fresh', businessId: 'biz-1' });
+      expect(getAuthSessionGeneration()).toBe(generationBefore);
+    });
+
+    it('clears the session when refresh is rejected for PATCH /api/auth/me/name', async () => {
+      setAuth({ accessToken: 'expired', businessId: 'biz-1' });
+      const generationBefore = getAuthSessionGeneration();
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response('expired', { status: 401 }))
+        .mockResolvedValueOnce(new Response('expired refresh', { status: 401 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const response = await apiFetch('/api/auth/me/name', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Farhana' }),
+      });
+
+      expect(response.status).toBe(401);
+      expect(getAuth()).toBeNull();
+      expect(getAuthSessionGeneration()).toBeGreaterThan(generationBefore);
     });
 
     it('does not refresh when there is no session', async () => {

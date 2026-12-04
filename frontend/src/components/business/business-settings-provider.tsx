@@ -9,7 +9,13 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { CurrencyEnum, TeamRoleEnum, TimezoneSchema, type TeamRole } from '@f-commerce/contracts';
-import { apiFetch, getAuth, subscribeToAuth } from '@/lib/auth-client';
+import {
+  apiFetch,
+  getAuth,
+  getAuthSessionGeneration,
+  getUserIdFromToken,
+  subscribeToAuth,
+} from '@/lib/auth-client';
 import {
   normalizeLogoUrl,
   pruneBusinessSettingsCache,
@@ -37,6 +43,7 @@ interface LiveActorIdentity {
   role: TeamRole | null;
   userName: string;
   userEmail: string;
+  needsNameConfirmation: boolean;
 }
 
 interface BusinessSettingsSnapshot extends BusinessSettings, LiveActorIdentity {
@@ -44,14 +51,21 @@ interface BusinessSettingsSnapshot extends BusinessSettings, LiveActorIdentity {
   businessId: string;
   /** False on the server and the hydration render, true once client storage is read. */
   mounted: boolean;
+  /** Internal auth generation at snapshot time for non-JWT session change checks. */
+  sessionGeneration: number;
 }
 
-interface BusinessSettingsContextValue extends BusinessSettingsSnapshot {
+interface BusinessSettingsContextValue extends Omit<BusinessSettingsSnapshot, 'sessionGeneration'> {
   /**
    * Persist settings for the business that owned the save. Pass the id captured
    * before the request so a sign out or a switch in flight drops the commit.
    */
   updateSettings: (settings: BusinessSettingsInput, targetBusinessId: string) => void;
+  /**
+   * Commit a confirmed owner display name after `PATCH /api/auth/me/name` returns 200.
+   * Guards against sign-out, user switch, business switch, and out-of-order fetches.
+   */
+  confirmActorName: (name: string, targetUserId: string | null, targetBusinessId: string) => void;
 }
 
 const FALLBACK_SETTINGS: BusinessSettings = {
@@ -65,6 +79,7 @@ const EMPTY_ACTOR: LiveActorIdentity = {
   role: null,
   userName: '',
   userEmail: '',
+  needsNameConfirmation: false,
 };
 
 const SERVER_SNAPSHOT: BusinessSettingsSnapshot = {
@@ -72,16 +87,19 @@ const SERVER_SNAPSHOT: BusinessSettingsSnapshot = {
   ...EMPTY_ACTOR,
   businessId: '',
   mounted: false,
+  sessionGeneration: 0,
 };
 
 /**
  * Settings fetched or saved during this app load. It wins over the cache while
  * it belongs to the active business; a sign out or a business switch drops it.
- * Role and signed-in user identity stay in memory only, never in localStorage.
+ * Role, user identity, and name confirmation state stay in memory only, never in localStorage.
  */
 let liveSnapshot: (BusinessSettings & LiveActorIdentity & { businessId: string }) | null = null;
 let snapshot: BusinessSettingsSnapshot = SERVER_SNAPSHOT;
 let snapshotKey = '';
+let requestSeq = 0;
+let activeProviders = 0;
 
 const listeners = new Set<() => void>();
 
@@ -94,6 +112,7 @@ function settingsKey(settings: BusinessSettings, actor: LiveActorIdentity): stri
     actor.role,
     actor.userName,
     actor.userEmail,
+    actor.needsNameConfirmation,
   ]);
 }
 
@@ -114,8 +133,17 @@ function pruneLiveSnapshot(businessId: string): void {
 }
 
 function computeSnapshot(): BusinessSettingsSnapshot {
+  const sessionGeneration = getAuthSessionGeneration();
   const auth = getAuth();
-  if (!auth) return { ...FALLBACK_SETTINGS, ...EMPTY_ACTOR, businessId: '', mounted: true };
+  if (!auth) {
+    return {
+      ...FALLBACK_SETTINGS,
+      ...EMPTY_ACTOR,
+      businessId: '',
+      mounted: true,
+      sessionGeneration,
+    };
+  }
 
   pruneLiveSnapshot(auth.businessId);
 
@@ -133,7 +161,9 @@ function computeSnapshot(): BusinessSettingsSnapshot {
     role: hasLive ? liveSnapshot!.role : null,
     userName: hasLive ? liveSnapshot!.userName : '',
     userEmail: hasLive ? liveSnapshot!.userEmail : '',
+    needsNameConfirmation: hasLive ? liveSnapshot!.needsNameConfirmation : false,
     mounted: true,
+    sessionGeneration,
   };
 }
 
@@ -141,7 +171,7 @@ function getSnapshot(): BusinessSettingsSnapshot {
   if (typeof window === 'undefined') return SERVER_SNAPSHOT;
 
   const next = computeSnapshot();
-  const nextKey = `${next.businessId}|${next.currency}|${next.timezone}|${next.name}|${next.logoUrl ?? ''}|${next.role ?? ''}|${next.userName}|${next.userEmail}|${next.mounted}`;
+  const nextKey = `${next.businessId}|${next.currency}|${next.timezone}|${next.name}|${next.logoUrl ?? ''}|${next.role ?? ''}|${next.userName}|${next.userEmail}|${next.needsNameConfirmation}|${next.mounted}|${next.sessionGeneration}`;
   if (nextKey !== snapshotKey) {
     snapshotKey = nextKey;
     snapshot = next;
@@ -167,6 +197,7 @@ function settingsFromProfile(payload: unknown): (BusinessSettings & LiveActorIde
   const name = typeof record.name === 'string' ? record.name.trim() : '';
   const userName = typeof record.userName === 'string' ? record.userName.trim() : '';
   const userEmail = typeof record.userEmail === 'string' ? record.userEmail.trim() : '';
+  const needsNameConfirmation = record.needsNameConfirmation === true;
 
   return {
     currency: currency.success ? currency.data : '',
@@ -176,6 +207,7 @@ function settingsFromProfile(payload: unknown): (BusinessSettings & LiveActorIde
     role: role.success ? role.data : null,
     userName,
     userEmail,
+    needsNameConfirmation,
   };
 }
 
@@ -188,6 +220,67 @@ function commitSettings(
   liveSnapshot = { businessId, ...settings, ...actor };
   writeBusinessSettingsCache(businessId, settings);
   emit();
+}
+
+/**
+ * Fetch `GET /api/business/me` for the expected business, guarding against
+ * out-of-order responses, sign-out, business switches, user switches, and
+ * confirmations that superseded this read.
+ */
+function fetchActiveBusinessProfile(expectedBusinessId: string): void {
+  const auth = getAuth();
+  if (!auth || auth.businessId !== expectedBusinessId) return;
+  const targetBusinessId = auth.businessId;
+  const targetUserId = getUserIdFromToken(auth.accessToken);
+  const targetSessionGeneration = getAuthSessionGeneration();
+  const seq = ++requestSeq;
+
+  apiFetch('/api/business/me')
+    .then(async (response) => {
+      if (!response.ok) return;
+      const payload: unknown = await response.json();
+      const next = settingsFromProfile(payload);
+      if (!next) return;
+
+      if (activeProviders === 0 || seq !== requestSeq) return;
+
+      // A sign out, business switch, or different user signing in must win.
+      const active = getAuth();
+      if (!active || active.businessId !== targetBusinessId) return;
+      const activeUserId = getUserIdFromToken(active.accessToken);
+      if (targetUserId !== null) {
+        if (activeUserId !== targetUserId) return;
+      } else if (getAuthSessionGeneration() !== targetSessionGeneration) {
+        return;
+      }
+
+      const currentSnap = getSnapshot();
+      const { role, userName, userEmail, needsNameConfirmation, ...profileSettings } = next;
+      const nextActor: LiveActorIdentity = {
+        role,
+        userName,
+        userEmail,
+        needsNameConfirmation,
+      };
+      const currentActor: LiveActorIdentity = {
+        role: currentSnap.role,
+        userName: currentSnap.userName,
+        userEmail: currentSnap.userEmail,
+        needsNameConfirmation: currentSnap.needsNameConfirmation,
+      };
+      if (
+        liveSnapshot !== null &&
+        liveSnapshot.businessId === targetBusinessId &&
+        settingsKey(profileSettings, nextActor) === settingsKey(currentSnap, currentActor)
+      ) {
+        return;
+      }
+
+      commitSettings(targetBusinessId, profileSettings, nextActor);
+    })
+    .catch(() => {
+      // Keep the cache or the fallback; the page handles its own errors.
+    });
 }
 
 /**
@@ -216,8 +309,8 @@ function sanitizeSettings(
 
 function subscribeToAuthChanges(listener: () => void): () => void {
   return subscribeToAuth(() => {
-    // setAuth and clearAuth both change the active business, so a value that
-    // came from a fetch or save for the previous one must not survive.
+    // setAuth and clearAuth both change the active session, so live actor state
+    // and confirmation flags from the previous session must clear immediately.
     liveSnapshot = null;
     listener();
   });
@@ -237,6 +330,17 @@ const BusinessSettingsContext = createContext<BusinessSettingsContextValue | nul
 export function BusinessSettingsProvider({ children }: { children: React.ReactNode }) {
   const current = useSyncExternalStore(subscribeToSettings, getSnapshot, getServerSnapshot);
   const businessId = current.businessId;
+  const capturedSessionGeneration = current.sessionGeneration;
+
+  useEffect(() => {
+    activeProviders += 1;
+    return () => {
+      activeProviders = Math.max(0, activeProviders - 1);
+      if (activeProviders === 0) {
+        requestSeq += 1;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (businessId === '') return;
@@ -245,50 +349,17 @@ export function BusinessSettingsProvider({ children }: { children: React.ReactNo
     // commit, where a storage write is allowed.
     pruneBusinessSettingsCache(businessId);
 
-    let cancelled = false;
-
     const load = () => {
-      const auth = getAuth();
       // An auth listener can fire before React runs this effect's cleanup, so
       // its captured business may already be stale. Skip that duplicate; the
       // effect for the new business makes the one request that matters.
-      if (!auth || auth.businessId !== businessId) return;
-      const targetBusinessId = auth.businessId;
-
-      apiFetch('/api/business/me')
-        .then(async (response) => {
-          if (!response.ok) return;
-          const payload: unknown = await response.json();
-          const next = settingsFromProfile(payload);
-          if (!next || cancelled) return;
-
-          // A sign out or a switch while the request was in flight must win.
-          const active = getAuth();
-          if (!active || active.businessId !== targetBusinessId) return;
-          const currentSnap = getSnapshot();
-          const { role, userName, userEmail, ...profileSettings } = next;
-          const nextActor: LiveActorIdentity = { role, userName, userEmail };
-          const currentActor: LiveActorIdentity = {
-            role: currentSnap.role,
-            userName: currentSnap.userName,
-            userEmail: currentSnap.userEmail,
-          };
-          if (settingsKey(profileSettings, nextActor) === settingsKey(currentSnap, currentActor)) {
-            return;
-          }
-
-          commitSettings(targetBusinessId, profileSettings, nextActor);
-        })
-        .catch(() => {
-          // Keep the cache or the fallback; the page handles its own errors.
-        });
+      fetchActiveBusinessProfile(businessId);
     };
 
     load();
     const unsubscribe = subscribeToAuth(load);
 
     return () => {
-      cancelled = true;
       unsubscribe();
     };
   }, [businessId]);
@@ -304,10 +375,50 @@ export function BusinessSettingsProvider({ children }: { children: React.ReactNo
             role: liveSnapshot.role,
             userName: liveSnapshot.userName,
             userEmail: liveSnapshot.userEmail,
+            needsNameConfirmation: liveSnapshot.needsNameConfirmation,
           }
         : EMPTY_ACTOR;
     commitSettings(targetBusinessId, sanitizeSettings(next, getSnapshot()), currentActor);
   }, []);
+
+  const confirmActorName = useCallback(
+    (name: string, targetUserId: string | null, targetBusinessId: string) => {
+      const trimmedName = name.trim();
+      if (!trimmedName) return;
+
+      const active = getAuth();
+      if (!active) return;
+
+      const activeUserId = getUserIdFromToken(active.accessToken);
+      if (targetUserId !== null) {
+        if (activeUserId !== targetUserId) return;
+      } else if (
+        getAuthSessionGeneration() !== capturedSessionGeneration ||
+        active.businessId !== targetBusinessId
+      ) {
+        return;
+      }
+
+      // Advance requestSeq so older in-flight GET /api/business/me reads cannot
+      // overwrite the confirmed name or flip needsNameConfirmation back on.
+      requestSeq += 1;
+
+      if (liveSnapshot !== null && liveSnapshot.businessId === active.businessId) {
+        liveSnapshot = {
+          ...liveSnapshot,
+          userName: trimmedName,
+          needsNameConfirmation: false,
+        };
+        emit();
+        return;
+      }
+
+      // Same user switched to another business whose live profile has not loaded
+      // yet (or whose in-flight read was just superseded): fetch fresh state now.
+      fetchActiveBusinessProfile(active.businessId);
+    },
+    [capturedSessionGeneration],
+  );
 
   const value = useMemo<BusinessSettingsContextValue>(
     () => ({
@@ -319,15 +430,19 @@ export function BusinessSettingsProvider({ children }: { children: React.ReactNo
       role: current.role,
       userName: current.userName,
       userEmail: current.userEmail,
+      needsNameConfirmation: current.needsNameConfirmation,
       mounted: current.mounted,
       updateSettings,
+      confirmActorName,
     }),
     [
+      confirmActorName,
       current.businessId,
       current.currency,
       current.logoUrl,
       current.mounted,
       current.name,
+      current.needsNameConfirmation,
       current.role,
       current.timezone,
       current.userEmail,
