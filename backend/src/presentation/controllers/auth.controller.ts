@@ -1,4 +1,5 @@
 import { Request, Response, Router } from 'express';
+import type { ZodError } from 'zod';
 import { AuthService } from '../../application/services/auth.service.js';
 import { requireAuth } from '../middlewares/auth.middleware.js';
 import { config } from '../../infrastructure/config.js';
@@ -14,11 +15,34 @@ export const authRouter = Router();
 const authRepository = new DrizzleAuthRepository();
 const authService = new AuthService(authRepository);
 
+function extractValidationPayload(error: ZodError): {
+  message: string;
+  fields: Record<string, string>;
+} {
+  const fields: Record<string, string> = {};
+  for (const issue of error.issues) {
+    if (issue.path.length > 0) {
+      const key = String(issue.path[0]);
+      if (!(key in fields)) {
+        fields[key] = issue.message;
+      }
+    }
+  }
+  const message = error.issues[0]?.message || 'Invalid input';
+  return { message, fields };
+}
+
 authRouter.post('/register', async (req: Request, res: Response) => {
   try {
     const parsed = RegisterSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid input', details: parsed.error.format() });
+      const { message, fields } = extractValidationPayload(parsed.error);
+      res.status(400).json({
+        error: 'Invalid input',
+        message,
+        fields,
+        details: parsed.error.format(),
+      });
       return;
     }
     const { email, password, name, businessName } = parsed.data;

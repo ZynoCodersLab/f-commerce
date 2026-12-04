@@ -40,7 +40,7 @@ describe('LoginPage', () => {
     expect(screen.getByRole('button', { name: /^sign in$/i })).toBeEnabled();
   });
 
-  it('toggles to the register form and shows the business name field', async () => {
+  it('toggles to the register form and shows Business name, Your name, Email, and Password in order (AC-9, AC-12)', async () => {
     const user = userEvent.setup();
 
     render(
@@ -52,7 +52,37 @@ describe('LoginPage', () => {
     await user.click(screen.getByRole('button', { name: /^register$/i }));
 
     expect(screen.getByRole('heading', { name: /create your account/i })).toBeVisible();
-    expect(screen.getByRole('textbox', { name: /business name/i })).toBeVisible();
+    const businessInput = screen.getByLabelText(/business name/i);
+    const ownerInput = screen.getByLabelText(/your name/i);
+    const emailInput = screen.getByLabelText(/^email$/i);
+    const passwordInput = screen.getByLabelText(/^password$/i);
+
+    expect(businessInput).toHaveAttribute('id', 'business-name');
+    expect(businessInput).toHaveAttribute('name', 'businessName');
+    expect(businessInput).toHaveAttribute('autocomplete', 'organization');
+    expect(businessInput).toHaveAttribute('maxlength', '120');
+
+    expect(ownerInput).toHaveAttribute('id', 'owner-name');
+    expect(ownerInput).toHaveAttribute('name', 'name');
+    expect(ownerInput).toHaveAttribute('autocomplete', 'name');
+    expect(ownerInput).toHaveAttribute('maxlength', '120');
+
+    expect(emailInput).toHaveAttribute('id', 'email');
+    expect(emailInput).toHaveAttribute('name', 'email');
+    expect(emailInput).toHaveAttribute('type', 'email');
+    expect(emailInput).toHaveAttribute('autocomplete', 'email');
+
+    expect(passwordInput).toHaveAttribute('id', 'password');
+    expect(passwordInput).toHaveAttribute('name', 'password');
+    expect(passwordInput).toHaveAttribute('type', 'password');
+    expect(passwordInput).toHaveAttribute('autocomplete', 'new-password');
+
+    const form = businessInput.closest('form');
+    expect(form).not.toBeNull();
+    expect(form).toHaveAttribute('novalidate');
+    const orderedIds = Array.from(form!.querySelectorAll('input')).map((el) => el.id);
+    expect(orderedIds).toEqual(['business-name', 'owner-name', 'email', 'password']);
+
     expect(screen.getByRole('button', { name: /^create account$/i })).toBeEnabled();
   });
 
@@ -186,10 +216,10 @@ describe('LoginPage', () => {
     });
   });
 
-  it('sends businessName in the register request body', async () => {
+  it('submits trimmed owner name and business name on registration without deriving from email (AC-9)', async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValue(jsonResponse(200, { accessToken: 'tok', businessId: 'biz' }));
+      .mockResolvedValue(jsonResponse(201, { accessToken: 'tok', businessId: 'biz' }));
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
 
@@ -200,15 +230,181 @@ describe('LoginPage', () => {
     );
 
     await user.click(screen.getByRole('button', { name: /^register$/i }));
-    await user.type(screen.getByRole('textbox', { name: /business name/i }), 'Maya Traders');
-    await user.type(screen.getByRole('textbox', { name: /email/i }), 'a@b.com');
-    await user.type(screen.getByLabelText(/password/i), 'password123');
+    await user.type(screen.getByLabelText(/business name/i), '  Maya Traders  ');
+    await user.type(screen.getByLabelText(/your name/i), '  Farhana Rahman  ');
+    await user.type(screen.getByLabelText(/^email$/i), 'owner@shop.com');
+    await user.type(screen.getByLabelText(/^password$/i), 'password123');
     await user.click(screen.getByRole('button', { name: /^create account$/i }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(body.businessName).toBe('Maya Traders');
-    expect(body.email).toBe('a@b.com');
+    expect(body).toEqual({
+      businessName: 'Maya Traders',
+      name: 'Farhana Rahman',
+      email: 'owner@shop.com',
+      password: 'password123',
+    });
+  });
+
+  it('validates client-side with RegisterSchema, focuses the first invalid input, and clears errors on edit (AC-9, AC-12)', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /^register$/i }));
+    await user.type(screen.getByLabelText(/business name/i), 'Maya Traders');
+    await user.type(screen.getByLabelText(/your name/i), '   ');
+    await user.type(screen.getByLabelText(/^email$/i), 'bad-email');
+    await user.type(screen.getByLabelText(/^password$/i), 'short');
+    await user.click(screen.getByRole('button', { name: /^create account$/i }));
+
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const ownerInput = screen.getByLabelText(/your name/i);
+    const emailInput = screen.getByLabelText(/^email$/i);
+    const passwordInput = screen.getByLabelText(/^password$/i);
+
+    expect(ownerInput).toHaveAttribute('aria-invalid', 'true');
+    expect(ownerInput).toHaveAttribute('aria-describedby', 'owner-name-error');
+    expect(document.getElementById('owner-name-error')).toHaveTextContent('Name is required');
+    expect(ownerInput).toHaveFocus();
+
+    expect(emailInput).toHaveAttribute('aria-invalid', 'true');
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'true');
+
+    // Editing clears only that field's error
+    await user.clear(ownerInput);
+    await user.type(ownerInput, 'Farhana');
+    expect(ownerInput).not.toHaveAttribute('aria-invalid');
+    expect(document.getElementById('owner-name-error')).toBeNull();
+    expect(emailInput).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('maps server 400 field errors inline and surfaces unmapped or root errors in the top alert (AC-9)', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse(400, {
+        error: 'Invalid input',
+        message: 'Name cannot include control characters or line breaks',
+        fields: {
+          name: 'Name cannot include control characters or line breaks',
+          plan: 'Unsupported plan',
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /^register$/i }));
+    await user.type(screen.getByLabelText(/business name/i), 'Maya Traders');
+    await user.type(screen.getByLabelText(/your name/i), 'Farhana');
+    await user.type(screen.getByLabelText(/^email$/i), 'owner@shop.com');
+    await user.type(screen.getByLabelText(/^password$/i), 'password123');
+    await user.click(screen.getByRole('button', { name: /^create account$/i }));
+
+    await waitFor(() => {
+      expect(document.getElementById('owner-name-error')).toHaveTextContent(
+        'Name cannot include control characters or line breaks',
+      );
+    });
+    expect(screen.getByLabelText(/your name/i)).toHaveFocus();
+    expect(document.getElementById('login-error')).toHaveTextContent('Unsupported plan');
+  });
+
+  it('shows server 400 root errors and 409, 429, 500 errors in the top alert (AC-9)', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(400, {
+          error: 'Invalid input',
+          message: 'Body must be a JSON object',
+          fields: {},
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse(409, { error: 'Email already exists' }))
+      .mockResolvedValueOnce(
+        jsonResponse(429, { error: 'RATE_LIMITED', message: 'Too many requests.' }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(500, { error: 'INTERNAL_ERROR', message: 'The server failed.' }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /^register$/i }));
+    await user.type(screen.getByLabelText(/business name/i), 'Maya Traders');
+    await user.type(screen.getByLabelText(/your name/i), 'Farhana');
+    await user.type(screen.getByLabelText(/^email$/i), 'owner@shop.com');
+    await user.type(screen.getByLabelText(/^password$/i), 'password123');
+
+    const submit = screen.getByRole('button', { name: /^create account$/i });
+    await user.click(submit);
+    expect(await screen.findByText('Body must be a JSON object')).toBeVisible();
+
+    await user.click(submit);
+    expect(await screen.findByText('Email already exists')).toBeVisible();
+
+    await user.click(submit);
+    expect(await screen.findByText('Too many requests.')).toBeVisible();
+
+    await user.click(submit);
+    expect(await screen.findByText('The server failed.')).toBeVisible();
+  });
+
+  it('clears errors and password while keeping email, businessName, and name when switching modes (AC-9)', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(409, { error: 'Email exists' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /^register$/i }));
+    await user.type(screen.getByLabelText(/business name/i), 'Maya Traders');
+    await user.type(screen.getByLabelText(/your name/i), 'Farhana Rahman');
+    await user.type(screen.getByLabelText(/^email$/i), 'owner@shop.com');
+    await user.type(screen.getByLabelText(/^password$/i), 'password123');
+    await user.click(screen.getByRole('button', { name: /^create account$/i }));
+
+    expect(await screen.findByText('Email exists')).toBeVisible();
+
+    // Switch to Sign in: clears alert & password, keeps email
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }));
+    expect(document.getElementById('login-error')).toBeNull();
+    expect(screen.getByLabelText(/^email$/i)).toHaveValue('owner@shop.com');
+    expect(screen.getByLabelText(/^password$/i)).toHaveValue('');
+
+    // Trigger inline validation error in Sign in mode
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }));
+    expect(document.getElementById('password-error')).toHaveTextContent('Password is required');
+
+    // Switch back to Register: clears inline error & password, keeps businessName, name, email
+    await user.click(screen.getByRole('button', { name: /^register$/i }));
+    expect(document.getElementById('password-error')).toBeNull();
+    expect(screen.getByLabelText(/business name/i)).toHaveValue('Maya Traders');
+    expect(screen.getByLabelText(/your name/i)).toHaveValue('Farhana Rahman');
+    expect(screen.getByLabelText(/^email$/i)).toHaveValue('owner@shop.com');
+    expect(screen.getByLabelText(/^password$/i)).toHaveValue('');
   });
 
   it('shows an error when authentication fails', async () => {

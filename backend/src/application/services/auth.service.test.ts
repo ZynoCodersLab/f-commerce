@@ -60,13 +60,17 @@ describe('AuthService', () => {
       const result = await authService.register(
         '  Test@TEST.com  ',
         'pass',
-        'Test User',
-        'Test Biz',
+        '  Test User  ',
+        '  Test Biz  ',
       );
 
       expect(mockAuthRepository.findUserByEmail).toHaveBeenCalledWith('test@test.com');
       expect(mockAuthRepository.createUser).toHaveBeenCalledWith(
-        expect.objectContaining({ email: 'test@test.com' }),
+        expect.objectContaining({
+          email: 'test@test.com',
+          name: 'Test User',
+          nameConfirmedAt: expect.any(Date),
+        }),
       );
       expect(mockAuthRepository.createBusiness).toHaveBeenCalledWith('Test Biz');
       expect(mockAuthRepository.createBusinessMember).toHaveBeenCalledWith(

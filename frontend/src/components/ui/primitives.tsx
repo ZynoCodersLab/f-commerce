@@ -5,6 +5,7 @@ import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
   ReactNode,
+  Ref,
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from 'react';
@@ -48,11 +49,21 @@ export function IconButton({ label, className = '', ...props }: ButtonProps & { 
   return <Button {...props} className={`min-w-11 px-2 ${className}`} aria-label={label} />;
 }
 
-export function Input({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({
+  className = '',
+  ref,
+  ...props
+}: InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement> }) {
   const field = useContext(FieldControlContext);
+  const isInvalid = Boolean(
+    props['aria-invalid'] === true ||
+    props['aria-invalid'] === 'true' ||
+    (props['aria-invalid'] === undefined && field?.invalid),
+  );
   return (
     <input
-      className={`${controlClassName} w-full ${className}`}
+      ref={ref}
+      className={`${controlClassName} w-full ${isInvalid ? 'border-danger focus-visible:border-danger focus-visible:ring-danger/30' : ''} ${className}`}
       {...props}
       id={props.id ?? field?.id}
       aria-describedby={

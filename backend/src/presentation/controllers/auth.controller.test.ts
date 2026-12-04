@@ -138,6 +138,101 @@ describe('Auth Controller', () => {
         .send({ email: 'test@test.com', password: 'password123' });
 
       expect(res.status).toBe(400);
+      expect(res.body.error).toBe('Invalid input');
+      expect(typeof res.body.message).toBe('string');
+      expect(res.body.fields).toMatchObject({
+        name: expect.any(String),
+        businessName: expect.any(String),
+      });
+      expect(res.body.details).toBeDefined();
+      expect(AuthService.prototype.register).not.toHaveBeenCalled();
+    });
+
+    it('trims padded owner and business names before calling AuthService.register (AC-3)', async () => {
+      vi.mocked(AuthService.prototype.register).mockResolvedValueOnce({
+        accessToken: 'access',
+        refreshToken: 'refresh',
+      });
+
+      const res = await request(app).post('/api/auth/register').send({
+        email: '  Owner@Shop.com ',
+        password: 'password123',
+        name: '  Farhana Rahman  ',
+        businessName: '  Maya Traders  ',
+      });
+
+      expect(res.status).toBe(201);
+      expect(AuthService.prototype.register).toHaveBeenCalledWith(
+        'owner@shop.com',
+        'password123',
+        'Farhana Rahman',
+        'Maya Traders',
+      );
+    });
+
+    it('returns 400 with flat fields map and details for blank, overlong, or control character names (AC-1, AC-3, AC-4)', async () => {
+      const blankRes = await request(app).post('/api/auth/register').send({
+        email: 'owner@shop.com',
+        password: 'password123',
+        name: '  \u00A0  ',
+        businessName: '   ',
+      });
+
+      expect(blankRes.status).toBe(400);
+      expect(blankRes.body).toMatchObject({
+        error: 'Invalid input',
+        message: 'Name is required',
+        fields: {
+          name: 'Name is required',
+          businessName: 'Business name is required',
+        },
+      });
+      expect(blankRes.body.details).toBeDefined();
+
+      const controlRes = await request(app).post('/api/auth/register').send({
+        email: 'owner@shop.com',
+        password: 'password123',
+        name: 'Maya\u2028Admin',
+        businessName: 'Maya\nShop',
+      });
+
+      expect(controlRes.status).toBe(400);
+      expect(controlRes.body).toMatchObject({
+        error: 'Invalid input',
+        message: 'Name cannot include control characters or line breaks',
+        fields: {
+          name: 'Name cannot include control characters or line breaks',
+          businessName: 'Business name cannot include control characters or line breaks',
+        },
+      });
+
+      const overlongRes = await request(app)
+        .post('/api/auth/register')
+        .send({
+          email: 'owner@shop.com',
+          password: 'password123',
+          name: `${'a'.repeat(121)}\n`,
+          businessName: 'b'.repeat(121),
+        });
+
+      expect(overlongRes.status).toBe(400);
+      expect(overlongRes.body.fields).toEqual({
+        name: 'Name must be 120 characters or fewer',
+        businessName: 'Business name must be 120 characters or fewer',
+      });
+      expect(AuthService.prototype.register).not.toHaveBeenCalled();
+    });
+
+    it('returns fields as {} and populates message on root-level validation errors (AC-4)', async () => {
+      const res = await request(app).post('/api/auth/register').send([]);
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('Invalid input');
+      expect(typeof res.body.message).toBe('string');
+      expect(res.body.message.length).toBeGreaterThan(0);
+      expect(res.body.fields).toEqual({});
+      expect(res.body.details).toBeDefined();
+      expect(AuthService.prototype.register).not.toHaveBeenCalled();
     });
   });
 

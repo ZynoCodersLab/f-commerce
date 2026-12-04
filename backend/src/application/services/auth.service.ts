@@ -23,6 +23,8 @@ export class AuthService {
     businessName: string,
   ): Promise<AuthTokens> {
     email = normaliseEmail(email);
+    const trimmedName = name.trim();
+    const trimmedBusinessName = businessName.trim();
     const existingUser = await this.authRepository.findUserByEmail(email);
     if (existingUser) {
       throw new DuplicateEmailError('Email already exists');
@@ -36,7 +38,8 @@ export class AuthService {
       user = await this.authRepository.createUser({
         email,
         passwordHash: hashed,
-        name,
+        name: trimmedName,
+        nameConfirmedAt: new Date(),
         oauth: [],
         isActive: true,
       });
@@ -48,7 +51,7 @@ export class AuthService {
       throw error;
     }
 
-    const business = await this.authRepository.createBusiness(businessName);
+    const business = await this.authRepository.createBusiness(trimmedBusinessName);
 
     await this.authRepository.createBusinessMember({
       businessId: business._id,
