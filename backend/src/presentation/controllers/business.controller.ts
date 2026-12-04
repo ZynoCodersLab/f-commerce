@@ -3,6 +3,7 @@ import multer from 'multer';
 import { BusinessService } from '../../application/services/business.service.js';
 import { requireAuth, requireBusinessRole } from '../middlewares/auth.middleware.js';
 import { uploadRateLimiter } from '../middlewares/rate-limit.middleware.js';
+import { DrizzleAuthRepository } from '../../infrastructure/database/drizzle/repositories/auth.repository.js';
 import { DrizzleBusinessRepository } from '../../infrastructure/database/drizzle/repositories/business.repository.js';
 import { CloudinaryService } from '../../infrastructure/services/cloudinary.service.js';
 import { detectImageType } from '../../domain/image-type.js';
@@ -41,8 +42,9 @@ const upload = multer({
 export const businessRouter = Router();
 
 const businessRepository = new DrizzleBusinessRepository();
+const authRepository = new DrizzleAuthRepository();
 const cloudinaryService = new CloudinaryService();
-const businessService = new BusinessService(businessRepository, cloudinaryService);
+const businessService = new BusinessService(businessRepository, cloudinaryService, authRepository);
 
 businessRouter.use(requireAuth);
 
@@ -130,6 +132,8 @@ businessRouter.get(
       }
 
       const role = requestContext.getStore()?.role;
+      const actorUserId = getActorUserId(req);
+      const actorIdentity = actorUserId ? await businessService.getUserIdentity(actorUserId) : null;
 
       res.status(200).json({
         success: true,
@@ -141,6 +145,9 @@ businessRouter.get(
           address: business.address ?? null,
           onboardingComplete: business.onboardingComplete,
           ...(role !== undefined ? { role } : {}),
+          ...(actorIdentity
+            ? { userName: actorIdentity.name, userEmail: actorIdentity.email }
+            : {}),
           onboardingDraft: business.onboardingDraft,
         },
         message: 'Business profile retrieved',

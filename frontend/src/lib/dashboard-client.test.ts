@@ -37,23 +37,37 @@ describe('dashboard-client', () => {
     vi.unstubAllGlobals();
   });
 
-  it('fetches and parses a valid dashboard snapshot', async () => {
+  // covers: AC-2, AC-15
+  it('fetches the encoded range URL and parses wrapped or direct dashboard snapshots (AC-2, AC-15)', async () => {
     const expected = sampleDashboard();
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      requestedUrls.push(String(input));
+      return new Response(JSON.stringify({ success: true, data: expected, message: 'ok' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchDashboard('7d')).resolves.toEqual(expected);
+    expect(requestedUrls[0]).toBe('/api/dashboard?range=7d');
+
     vi.stubGlobal(
       'fetch',
       vi.fn(
         async () =>
-          new Response(JSON.stringify({ success: true, data: expected, message: 'ok' }), {
+          new Response(JSON.stringify(expected), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           }),
       ),
     );
-
     await expect(fetchDashboard('7d')).resolves.toEqual(expected);
   });
 
-  it('throws DashboardApiError on 503 DASHBOARD_TIMEOUT and unhandled 401 when refresh is unreachable', async () => {
+  // covers: AC-15, AC-16
+  it('throws DashboardApiError on 503 DASHBOARD_TIMEOUT and unhandled 401 when refresh is unreachable (AC-15, AC-16)', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(
@@ -93,7 +107,8 @@ describe('dashboard-client', () => {
     });
   });
 
-  it('maps client TimeoutError to DASHBOARD_TIMEOUT and rejects malformed payloads', async () => {
+  // covers: AC-15
+  it('maps client TimeoutError to DASHBOARD_TIMEOUT and rejects malformed payloads (AC-15)', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
@@ -119,5 +134,91 @@ describe('dashboard-client', () => {
     );
 
     await expect(fetchDashboard('today')).rejects.toBeInstanceOf(DashboardApiError);
+  });
+
+  // covers: AC-15
+  it('maps network errors, non-JSON error responses, fallback timeout messages, and non-JSON 200 bodies (AC-15)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }),
+    );
+
+    await expect(fetchDashboard('today')).rejects.toMatchObject({
+      name: DashboardApiError.name,
+      status: 0,
+      message: 'Could not reach the server. Please try again.',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response('upstream gateway error', {
+            status: 502,
+            headers: { 'Content-Type': 'text/plain' },
+          }),
+      ),
+    );
+
+    await expect(fetchDashboard('today')).rejects.toMatchObject({
+      name: DashboardApiError.name,
+      status: 502,
+      message: 'Could not load dashboard metrics.',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: DashboardErrorCode.DASHBOARD_TIMEOUT }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    );
+
+    await expect(fetchDashboard('today')).rejects.toMatchObject({
+      name: DashboardApiError.name,
+      status: 503,
+      code: DashboardErrorCode.DASHBOARD_TIMEOUT,
+      message: 'Dashboard took too long to load. Please try again.',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: 'FORBIDDEN', message: 'Access denied' }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    );
+
+    await expect(fetchDashboard('today')).rejects.toMatchObject({
+      name: DashboardApiError.name,
+      status: 403,
+      code: 'FORBIDDEN',
+      message: 'Access denied',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response('<html>not json</html>', {
+            status: 200,
+            headers: { 'Content-Type': 'text/html' },
+          }),
+      ),
+    );
+
+    await expect(fetchDashboard('today')).rejects.toMatchObject({
+      name: DashboardApiError.name,
+      status: 200,
+      message: 'Received an unexpected dashboard response.',
+    });
   });
 });

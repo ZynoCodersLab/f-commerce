@@ -28,9 +28,17 @@ function DashboardContent({ businessId }: { businessId: string }) {
   const [data, setData] = useState<DashboardDto | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [trackedRange, setTrackedRange] = useState<DashboardRange>(range);
   const [error, setError] = useState<string | null>(null);
   const [lastSuccessfulLoadAt, setLastSuccessfulLoadAt] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  if (trackedRange !== range) {
+    setTrackedRange(range);
+    if (businessId !== '' && data !== null) {
+      setIsRefreshing(true);
+    }
+  }
 
   const requestSeqRef = useRef(0);
   const inFlightRef = useRef(false);
@@ -66,17 +74,9 @@ function DashboardContent({ businessId }: { businessId: string }) {
     return () => clearInterval(interval);
   }, [lastSuccessfulLoadAt]);
 
-  const runFetch = useCallback(async (targetRange: DashboardRange, markBusy: boolean) => {
-    const seq = ++requestSeqRef.current;
-    inFlightRef.current = true;
-
-    if (markBusy && dataRef.current !== null) {
-      setIsRefreshing(true);
-    }
-
-    try {
-      const snapshot = await fetchDashboard(targetRange);
-      if (!mountedRef.current || seq !== requestSeqRef.current) return;
+  const applyFetchSuccess = useCallback(
+    (snapshot: DashboardDto, seq: number, cancelled = false) => {
+      if (cancelled || !mountedRef.current || seq !== requestSeqRef.current) return;
       const loadedAt = Date.now();
       dataRef.current = snapshot;
       lastSuccessfulLoadAtRef.current = loadedAt;
@@ -84,17 +84,38 @@ function DashboardContent({ businessId }: { businessId: string }) {
       setLastSuccessfulLoadAt(loadedAt);
       setNowMs(loadedAt);
       setError(null);
-    } catch (err) {
-      if (!mountedRef.current || seq !== requestSeqRef.current) return;
-      setError(err instanceof Error ? err.message : 'Could not load dashboard metrics.');
-    } finally {
-      if (mountedRef.current && seq === requestSeqRef.current) {
-        inFlightRef.current = false;
-        setIsLoading(false);
-        setIsRefreshing(false);
-      }
+    },
+    [],
+  );
+
+  const applyFetchError = useCallback((err: unknown, seq: number, cancelled = false) => {
+    if (cancelled || !mountedRef.current || seq !== requestSeqRef.current) return;
+    setError(err instanceof Error ? err.message : 'Could not load dashboard metrics.');
+  }, []);
+
+  const finishFetch = useCallback((seq: number, cancelled = false) => {
+    if (!cancelled && mountedRef.current && seq === requestSeqRef.current) {
+      inFlightRef.current = false;
+      setIsLoading(false);
+      setIsRefreshing(false);
     }
   }, []);
+
+  const runRefreshFetch = useCallback(
+    (targetRange: DashboardRange) => {
+      const seq = ++requestSeqRef.current;
+      inFlightRef.current = true;
+      if (dataRef.current !== null) {
+        setIsRefreshing(true);
+      }
+
+      void fetchDashboard(targetRange)
+        .then((snapshot) => applyFetchSuccess(snapshot, seq))
+        .catch((err: unknown) => applyFetchError(err, seq))
+        .finally(() => finishFetch(seq));
+    },
+    [applyFetchError, applyFetchSuccess, finishFetch],
+  );
 
   useEffect(() => {
     if (businessId === '') return;
@@ -104,32 +125,14 @@ function DashboardContent({ businessId }: { businessId: string }) {
     let cancelled = false;
 
     void fetchDashboard(range)
-      .then((snapshot) => {
-        if (cancelled || !mountedRef.current || seq !== requestSeqRef.current) return;
-        const loadedAt = Date.now();
-        dataRef.current = snapshot;
-        lastSuccessfulLoadAtRef.current = loadedAt;
-        setData(snapshot);
-        setLastSuccessfulLoadAt(loadedAt);
-        setNowMs(loadedAt);
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (cancelled || !mountedRef.current || seq !== requestSeqRef.current) return;
-        setError(err instanceof Error ? err.message : 'Could not load dashboard metrics.');
-      })
-      .finally(() => {
-        if (!cancelled && mountedRef.current && seq === requestSeqRef.current) {
-          inFlightRef.current = false;
-          setIsLoading(false);
-          setIsRefreshing(false);
-        }
-      });
+      .then((snapshot) => applyFetchSuccess(snapshot, seq, cancelled))
+      .catch((err: unknown) => applyFetchError(err, seq, cancelled))
+      .finally(() => finishFetch(seq, cancelled));
 
     return () => {
       cancelled = true;
     };
-  }, [businessId, range]);
+  }, [applyFetchError, applyFetchSuccess, businessId, finishFetch, range]);
 
   useEffect(() => {
     if (businessId === '') return;
@@ -140,7 +143,7 @@ function DashboardContent({ businessId }: { businessId: string }) {
       const lastLoaded = lastSuccessfulLoadAtRef.current;
       if (lastLoaded === null) return;
       if (Date.now() - lastLoaded < FOCUS_THROTTLE_MS) return;
-      void runFetch(rangeRef.current, true);
+      runRefreshFetch(rangeRef.current);
     };
 
     const handleVisibility = () => {
@@ -155,17 +158,14 @@ function DashboardContent({ businessId }: { businessId: string }) {
       window.removeEventListener('focus', handleResume);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [businessId, runFetch]);
+  }, [businessId, runRefreshFetch]);
 
   const handleRangeChange = useCallback(
     (nextRange: DashboardRange) => {
-      if (nextRange !== range && dataRef.current !== null) {
-        setIsRefreshing(true);
-      }
       const href = buildDashboardHref(pathname, searchParams, nextRange);
       router.replace(href);
     },
-    [pathname, range, router, searchParams],
+    [pathname, router, searchParams],
   );
 
   const handleRefresh = useCallback(() => {
@@ -174,8 +174,8 @@ function DashboardContent({ businessId }: { businessId: string }) {
       setError(null);
       setIsLoading(true);
     }
-    void runFetch(range, true);
-  }, [businessId, range, runFetch]);
+    runRefreshFetch(range);
+  }, [businessId, range, runRefreshFetch]);
 
   return (
     <DashboardView

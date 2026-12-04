@@ -10,6 +10,7 @@ import { paymentRouter } from './payment.controller.js';
 import { productRouter } from './product.controller.js';
 import { DashboardService } from '../../application/services/dashboard.service.js';
 import { config } from '../../infrastructure/config.js';
+import { NotFoundError } from '../../domain/errors.js';
 import { OrderStatus } from '../../domain/entities/order.entity.js';
 import { PaymentKind, PaymentMethod } from '../../domain/entities/financial.entity.js';
 import { todayInTimeZone } from '../../domain/timezone.js';
@@ -148,7 +149,8 @@ describe('GET /api/dashboard (PostgreSQL route & repository integration)', () =>
     await seedMembership(CORRUPT_TZ_BIZ, OWNER, 'OWNER', { status: 'ACTIVE' });
   });
 
-  it('computes exact metrics across ranges, cross checks payments/products/orders, and sets no-store', async () => {
+  // covers: AC-2, AC-3, AC-4, AC-5, AC-7, AC-8, AC-9, AC-10, AC-16, AC-17
+  it('computes exact metrics across ranges, cross checks payments/products/orders, and sets no-store (AC-2..AC-10, AC-16, AC-17)', async () => {
     const db = getDb();
     const today = todayInTimeZone('Asia/Dhaka');
     const yesterday = addDays(today, -1);
@@ -759,7 +761,8 @@ describe('GET /api/dashboard (PostgreSQL route & repository integration)', () =>
     });
   });
 
-  it('handles integer overflow sums beyond 2^31 - 1 without int4 overflow', async () => {
+  // covers: AC-3, AC-5, AC-8
+  it('handles integer overflow sums beyond 2^31 - 1 without int4 overflow (AC-3, AC-5, AC-8)', async () => {
     const db = getDb();
     const today = todayInTimeZone('Asia/Dhaka');
     const [cat] = await db.insert(categories).values({ businessId: BIZ, name: 'Bulk' }).returning();
@@ -848,7 +851,8 @@ describe('GET /api/dashboard (PostgreSQL route & repository integration)', () =>
     expect(res.body.data.moneyDue.totalDue).toBe(3_300_000_000);
   });
 
-  it('buckets orders by Pacific/Kiritimati, America/New_York DST boundaries, corrupt zone fallback, and 22023 retry', async () => {
+  // covers: AC-2, AC-3, AC-16
+  it('buckets orders by Pacific/Kiritimati, America/New_York DST boundaries, corrupt zone fallback, and 22023 retry (AC-2, AC-3, AC-16)', async () => {
     const db = getDb();
     const [nyCust] = await db
       .insert(customers)
@@ -960,7 +964,8 @@ describe('GET /api/dashboard (PostgreSQL route & repository integration)', () =>
     });
   });
 
-  it('validates range query strictly and maps 57014 timeouts to 503 DASHBOARD_TIMEOUT', async () => {
+  // covers: AC-2, AC-16
+  it('validates range query strictly and maps 57014 timeouts to 503 DASHBOARD_TIMEOUT (AC-2, AC-16)', async () => {
     const badRange = await request(app).get('/api/dashboard?range=year').set(as(OWNER_TOKEN));
     expect(badRange.status).toBe(400);
     expect(badRange.headers['cache-control']).toBe('no-store');
@@ -990,7 +995,8 @@ describe('GET /api/dashboard (PostgreSQL route & repository integration)', () =>
     expect(timeoutRes.body).toMatchObject({ error: DashboardErrorCode.DASHBOARD_TIMEOUT });
   });
 
-  it('enforces auth, active membership, tenant isolation, and getting started existence flags', async () => {
+  // covers: AC-11, AC-16, AC-17
+  it('enforces auth, active membership, tenant isolation, and getting started existence flags (AC-11, AC-16, AC-17)', async () => {
     // Missing token -> 401 with Cache-Control: no-store
     const noAuth = await request(app).get('/api/dashboard');
     expect(noAuth.status).toBe(401);
@@ -1073,5 +1079,574 @@ describe('GET /api/dashboard (PostgreSQL route & repository integration)', () =>
       hasAnyOrder: true,
       hasAnyActiveProduct: true,
     });
+  });
+
+  // covers: AC-2, AC-3, AC-4, AC-5
+  it('excludes orders and payments in the gap between non-contiguous month windows (AC-2, AC-3, AC-4, AC-5)', async () => {
+    const db = getDb();
+    const [cat] = await db
+      .insert(categories)
+      .values({ businessId: BIZ, name: 'Goods' })
+      .returning();
+    const [cust] = await db
+      .insert(customers)
+      .values({ businessId: BIZ, name: 'Month Buyer', phone: '+8801712345678' })
+      .returning();
+    const [prod] = await db
+      .insert(products)
+      .values({
+        businessId: BIZ,
+        categoryId: cat.id,
+        name: 'Jamdani',
+        price: 2400,
+        cost: 900,
+        stockCount: 10,
+      })
+      .returning();
+
+    const [prevOrder, gapOrder, currOrder, oldOrder] = await db
+      .insert(orders)
+      .values([
+        {
+          businessId: BIZ,
+          customerId: cust.id,
+          orderNumber: 'ORD-M-PREV',
+          status: OrderStatus.DELIVERED,
+          customerNameSnapshot: 'Month Buyer',
+          customerPhoneSnapshot: '+8801712345678',
+          subtotal: 1800,
+          deliveryFee: 0,
+          discount: 0,
+          total: 1800,
+          paidAmount: 1500,
+          dueAmount: 300,
+          createdAt: dhakaTime('2026-03-05', '12:00'),
+          updatedAt: dhakaTime('2026-03-05', '12:00'),
+        },
+        {
+          businessId: BIZ,
+          customerId: cust.id,
+          orderNumber: 'ORD-M-GAP',
+          status: OrderStatus.DELIVERED,
+          customerNameSnapshot: 'Month Buyer',
+          customerPhoneSnapshot: '+8801712345678',
+          subtotal: 9000,
+          deliveryFee: 0,
+          discount: 0,
+          total: 9000,
+          paidAmount: 9000,
+          dueAmount: 0,
+          createdAt: dhakaTime('2026-03-20', '12:00'), // strictly between previousTo (03-10) and from (04-01)
+          updatedAt: dhakaTime('2026-03-20', '12:00'),
+        },
+        {
+          businessId: BIZ,
+          customerId: cust.id,
+          orderNumber: 'ORD-M-CURR',
+          status: OrderStatus.CONFIRMED,
+          customerNameSnapshot: 'Month Buyer',
+          customerPhoneSnapshot: '+8801712345678',
+          subtotal: 2400,
+          deliveryFee: 100,
+          discount: 0,
+          total: 2500,
+          paidAmount: 2000,
+          dueAmount: 500,
+          createdAt: dhakaTime('2026-04-05', '12:00'),
+          updatedAt: dhakaTime('2026-04-05', '12:00'),
+        },
+        {
+          businessId: BIZ,
+          customerId: cust.id,
+          orderNumber: 'ORD-M-OLD',
+          status: OrderStatus.DELIVERED,
+          customerNameSnapshot: 'Month Buyer',
+          customerPhoneSnapshot: '+8801712345678',
+          subtotal: 7000,
+          deliveryFee: 0,
+          discount: 0,
+          total: 7000,
+          paidAmount: 7000,
+          dueAmount: 0,
+          createdAt: dhakaTime('2026-02-28', '23:30'),
+          updatedAt: dhakaTime('2026-02-28', '23:30'),
+        },
+      ])
+      .returning();
+
+    await db.insert(orderItems).values([
+      {
+        businessId: BIZ,
+        orderId: prevOrder.id,
+        productId: prod.id,
+        productNameSnapshot: 'Jamdani',
+        priceSnapshot: 1800,
+        costSnapshot: 600,
+        quantity: 1,
+        subtotal: 1800,
+      },
+      {
+        businessId: BIZ,
+        orderId: gapOrder.id,
+        productId: prod.id,
+        productNameSnapshot: 'Jamdani',
+        priceSnapshot: 9000,
+        costSnapshot: 0, // must not leak into zeroCostLineCount
+        quantity: 1,
+        subtotal: 9000,
+      },
+      {
+        businessId: BIZ,
+        orderId: currOrder.id,
+        productId: prod.id,
+        productNameSnapshot: 'Jamdani',
+        priceSnapshot: 2400,
+        costSnapshot: 900,
+        quantity: 1,
+        subtotal: 2400,
+      },
+      {
+        businessId: BIZ,
+        orderId: oldOrder.id,
+        productId: prod.id,
+        productNameSnapshot: 'Jamdani',
+        priceSnapshot: 7000,
+        costSnapshot: 1000,
+        quantity: 1,
+        subtotal: 7000,
+      },
+    ]);
+
+    await db.insert(payments).values([
+      {
+        businessId: BIZ,
+        orderId: prevOrder.id,
+        kind: PaymentKind.PAYMENT,
+        amount: 1500,
+        method: PaymentMethod.CASH,
+        paymentDate: '2026-03-05',
+        recordedByUserId: OWNER,
+        recordedByName: 'Owner',
+      },
+      {
+        businessId: BIZ,
+        orderId: gapOrder.id,
+        kind: PaymentKind.PAYMENT,
+        amount: 9000,
+        method: PaymentMethod.CASH,
+        paymentDate: '2026-03-20',
+        recordedByUserId: OWNER,
+        recordedByName: 'Owner',
+      },
+      {
+        businessId: BIZ,
+        orderId: currOrder.id,
+        kind: PaymentKind.PAYMENT,
+        amount: 2000,
+        method: PaymentMethod.CASH,
+        paymentDate: '2026-04-05',
+        recordedByUserId: OWNER,
+        recordedByName: 'Owner',
+      },
+      {
+        businessId: BIZ,
+        orderId: oldOrder.id,
+        kind: PaymentKind.PAYMENT,
+        amount: 7000,
+        method: PaymentMethod.CASH,
+        paymentDate: '2026-02-28',
+        recordedByUserId: OWNER,
+        recordedByName: 'Owner',
+      },
+    ]);
+
+    const service = new DashboardService(new DrizzleDashboardRepository());
+    const monthDto = await runWithContext({ businessId: BIZ }, () =>
+      service.getDashboard({ range: 'month' }, new Date('2026-04-10T06:00:00.000Z')),
+    );
+
+    expect(monthDto.range).toBe('month');
+    expect(monthDto.from).toBe('2026-04-01');
+    expect(monthDto.to).toBe('2026-04-10');
+    expect(monthDto.previousFrom).toBe('2026-03-01');
+    expect(monthDto.previousTo).toBe('2026-03-10');
+    expect(monthDto.headline).toEqual({
+      bookedSales: { current: 2500, previous: 1800 },
+      cashCollected: { current: 2000, previous: 1500 },
+      grossProfit: { current: 1500, previous: 1200 },
+      ordersPlaced: { current: 1, previous: 1 },
+      zeroCostLineCount: 0,
+    });
+
+    // Also verify HTTP ?range=month route contract
+    const httpRes = await request(app).get('/api/dashboard?range=month').set(as(OWNER_TOKEN));
+    expect(httpRes.status).toBe(200);
+    expect(DashboardSchema.parse(httpRes.body.data).range).toBe('month');
+  });
+
+  // covers: AC-3, AC-7, AC-8, AC-10
+  it('excludes RETURNED orders from sales/overdue, handles DST fall-back exact midnights, and tie-breaks recentOrders by id DESC (AC-3, AC-7, AC-8, AC-10)', async () => {
+    const db = getDb();
+    const today = todayInTimeZone('Asia/Dhaka');
+    const yesterday = addDays(today, -1);
+    const [cat] = await db
+      .insert(categories)
+      .values({ businessId: BIZ, name: 'Goods' })
+      .returning();
+    const [cust] = await db
+      .insert(customers)
+      .values({ businessId: BIZ, name: 'Return Buyer', phone: '+8801712340000' })
+      .returning();
+    const [prod] = await db
+      .insert(products)
+      .values({
+        businessId: BIZ,
+        categoryId: cat.id,
+        name: 'Shawl',
+        price: 850,
+        cost: 0,
+        stockCount: 10,
+      })
+      .returning();
+
+    const sameTimestamp = dhakaTime(today, '11:00');
+    const LOW_ID = '00000000-0000-0000-0000-00000000aa01';
+    const HIGH_ID = '00000000-0000-0000-0000-00000000aa02';
+
+    const [returnedOrder] = await db
+      .insert(orders)
+      .values([
+        {
+          id: LOW_ID,
+          businessId: BIZ,
+          customerId: cust.id,
+          orderNumber: 'ORD-RET-1',
+          status: OrderStatus.RETURNED,
+          customerNameSnapshot: 'Return Buyer',
+          customerPhoneSnapshot: '+8801712340000',
+          subtotal: 850,
+          deliveryFee: 0,
+          discount: 0,
+          total: 850,
+          paidAmount: 850,
+          dueAmount: 0,
+          deliveryDeadline: yesterday,
+          createdAt: sameTimestamp,
+          updatedAt: sameTimestamp,
+        },
+        {
+          id: HIGH_ID,
+          businessId: BIZ,
+          customerId: cust.id,
+          orderNumber: 'ORD-TIE-2',
+          status: OrderStatus.PENDING,
+          customerNameSnapshot: 'Return Buyer',
+          customerPhoneSnapshot: '+8801712340000',
+          subtotal: 500,
+          deliveryFee: 0,
+          discount: 0,
+          total: 500,
+          paidAmount: 0,
+          dueAmount: 500,
+          createdAt: sameTimestamp,
+          updatedAt: sameTimestamp,
+        },
+      ])
+      .returning();
+
+    await db.insert(orderItems).values({
+      businessId: BIZ,
+      orderId: returnedOrder.id,
+      productId: prod.id,
+      productNameSnapshot: 'Shawl',
+      priceSnapshot: 850,
+      costSnapshot: 0,
+      quantity: 1,
+      subtotal: 850,
+    });
+
+    const res = await request(app).get('/api/dashboard?range=today').set(as(OWNER_TOKEN));
+    expect(res.status).toBe(200);
+    expect(res.body.data.headline.bookedSales.current).toBe(500);
+    expect(res.body.data.headline.ordersPlaced.current).toBe(1);
+    expect(res.body.data.headline.zeroCostLineCount).toBe(0);
+    expect(res.body.data.orderQueue.overdue).toBe(0);
+    expect(res.body.data.moneyDue).toEqual({
+      totalDue: 500,
+      dueOrderCount: 1,
+      refundOwed: 850,
+      refundOwedOrderCount: 1,
+    });
+    expect(res.body.data.recentOrders.map((o: { id: string }) => o.id)).toEqual([HIGH_ID, LOW_ID]);
+
+    // America/New_York DST fall-back 25-hour day: 2026-11-01 (EDT UTC-4 -> EST UTC-5)
+    // 2026-11-02T03:30:00Z = 2026-11-01 22:30 EST (previous)
+    // 2026-11-02T04:59:59.999Z = 2026-11-01 23:59:59.999 EST (previous)
+    // 2026-11-02T05:00:00.000Z = 2026-11-02 00:00:00.000 EST (current)
+    const [nyCust] = await db
+      .insert(customers)
+      .values({ businessId: NY_BIZ, name: 'Fall Buyer', phone: '+12125550199' })
+      .returning();
+
+    await db.insert(orders).values([
+      {
+        businessId: NY_BIZ,
+        customerId: nyCust.id,
+        orderNumber: 'ORD-FB-1',
+        status: OrderStatus.CONFIRMED,
+        customerNameSnapshot: 'Fall Buyer',
+        customerPhoneSnapshot: '+12125550199',
+        subtotal: 300,
+        deliveryFee: 0,
+        discount: 0,
+        total: 300,
+        paidAmount: 0,
+        dueAmount: 300,
+        createdAt: new Date('2026-11-02T03:30:00.000Z'),
+        updatedAt: new Date('2026-11-02T03:30:00.000Z'),
+      },
+      {
+        businessId: NY_BIZ,
+        customerId: nyCust.id,
+        orderNumber: 'ORD-FB-2',
+        status: OrderStatus.CONFIRMED,
+        customerNameSnapshot: 'Fall Buyer',
+        customerPhoneSnapshot: '+12125550199',
+        subtotal: 400,
+        deliveryFee: 0,
+        discount: 0,
+        total: 400,
+        paidAmount: 0,
+        dueAmount: 400,
+        createdAt: new Date('2026-11-02T04:59:59.999Z'),
+        updatedAt: new Date('2026-11-02T04:59:59.999Z'),
+      },
+      {
+        businessId: NY_BIZ,
+        customerId: nyCust.id,
+        orderNumber: 'ORD-FB-3',
+        status: OrderStatus.CONFIRMED,
+        customerNameSnapshot: 'Fall Buyer',
+        customerPhoneSnapshot: '+12125550199',
+        subtotal: 900,
+        deliveryFee: 0,
+        discount: 0,
+        total: 900,
+        paidAmount: 0,
+        dueAmount: 900,
+        createdAt: new Date('2026-11-02T05:00:00.000Z'),
+        updatedAt: new Date('2026-11-02T05:00:00.000Z'),
+      },
+    ]);
+
+    const service = new DashboardService(new DrizzleDashboardRepository());
+    const fallDto = await runWithContext({ businessId: NY_BIZ }, () =>
+      service.getDashboard({ range: 'today' }, new Date('2026-11-02T12:00:00.000Z')),
+    );
+    expect(fallDto.today).toBe('2026-11-02');
+    expect(fallDto.headline.bookedSales).toEqual({ current: 900, previous: 700 });
+    expect(fallDto.headline.ordersPlaced).toEqual({ current: 1, previous: 2 });
+  });
+
+  // covers: AC-9
+  it('matches products stockStatus across archived-only variants, mixed active variants, zero threshold, and id tie-breaks (AC-9)', async () => {
+    const db = getDb();
+    const [cat] = await db
+      .insert(categories)
+      .values({ businessId: BIZ, name: 'Stock' })
+      .returning();
+
+    const PROD_ID_LOW = '00000000-0000-0000-0000-00000000cc01';
+    const PROD_ID_HIGH = '00000000-0000-0000-0000-00000000cc02';
+
+    const inserted = await db
+      .insert(products)
+      .values([
+        // All variants archived -> falls back to products.stockCount (0 -> outOfStock)
+        {
+          businessId: BIZ,
+          categoryId: cat.id,
+          name: 'All Archived Variants',
+          price: 500,
+          stockCount: 0,
+          lowStockThreshold: 5,
+        },
+        // Mixed active variants (10 > 5 and 0) -> inStock (excluded from alerts)
+        {
+          businessId: BIZ,
+          categoryId: cat.id,
+          name: 'Mixed Variant Item',
+          price: 700,
+          stockCount: 0,
+          lowStockThreshold: 5,
+        },
+        // Zero threshold with stock 1 -> inStock (never lowStock)
+        {
+          businessId: BIZ,
+          categoryId: cat.id,
+          name: 'Zero Threshold Item',
+          price: 300,
+          stockCount: 1,
+          lowStockThreshold: 0,
+        },
+        // Identical low stock (2) and case-insensitively equal name -> tie-breaks by id ASC
+        {
+          id: PROD_ID_HIGH,
+          businessId: BIZ,
+          categoryId: cat.id,
+          name: 'scarf',
+          price: 400,
+          stockCount: 2,
+          lowStockThreshold: 5,
+        },
+        {
+          id: PROD_ID_LOW,
+          businessId: BIZ,
+          categoryId: cat.id,
+          name: 'Scarf',
+          price: 400,
+          stockCount: 2,
+          lowStockThreshold: 5,
+        },
+      ])
+      .returning();
+
+    const [allArchivedProd, mixedProd] = inserted;
+
+    await db.insert(productVariants).values([
+      {
+        businessId: BIZ,
+        productId: allArchivedProd.id,
+        combination: { Size: 'M' },
+        stockCount: 50,
+        position: 0,
+        archivedAt: new Date(),
+      },
+      {
+        businessId: BIZ,
+        productId: mixedProd.id,
+        combination: { Size: 'S' },
+        stockCount: 0,
+        position: 0,
+        archivedAt: null,
+      },
+      {
+        businessId: BIZ,
+        productId: mixedProd.id,
+        combination: { Size: 'L' },
+        stockCount: 10,
+        position: 1,
+        archivedAt: null,
+      },
+    ]);
+
+    const dashRes = await request(app).get('/api/dashboard').set(as(OWNER_TOKEN));
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.inventory.outOfStockCount).toBe(1);
+    expect(dashRes.body.data.inventory.lowStockCount).toBe(2);
+    expect(dashRes.body.data.inventory.urgent).toEqual([
+      {
+        id: allArchivedProd.id,
+        name: 'All Archived Variants',
+        stockStatus: 'outOfStock',
+        availableStock: 0,
+      },
+      {
+        id: PROD_ID_LOW,
+        name: 'Scarf',
+        stockStatus: 'lowStock',
+        availableStock: 2,
+      },
+      {
+        id: PROD_ID_HIGH,
+        name: 'scarf',
+        stockStatus: 'lowStock',
+        availableStock: 2,
+      },
+    ]);
+
+    // Parity with GET /api/products?stockStatus=
+    const [outList, lowList, inList] = await Promise.all([
+      request(app).get('/api/products?stockStatus=outOfStock&limit=50').set(as(OWNER_TOKEN)),
+      request(app).get('/api/products?stockStatus=lowStock&limit=50').set(as(OWNER_TOKEN)),
+      request(app).get('/api/products?stockStatus=inStock&limit=50').set(as(OWNER_TOKEN)),
+    ]);
+    expect(outList.body.data.items).toHaveLength(1);
+    expect(lowList.body.data.items).toHaveLength(2);
+    expect(inList.body.data.items).toHaveLength(2);
+  });
+
+  // covers: AC-16, AC-17
+  it('rejects tampered/expired tokens and bad business headers with no-store, and maps NotFound/unexpected errors safely (AC-16, AC-17)', async () => {
+    const tamperedToken = jwt.sign(
+      { userId: OWNER, memberships: [{ businessId: BIZ, role: 'OWNER' }] },
+      'wrong-secret',
+    );
+    const expiredToken = jwt.sign(
+      { userId: OWNER, memberships: [{ businessId: BIZ, role: 'OWNER' }] },
+      config.JWT_SECRET,
+      { expiresIn: -10 },
+    );
+
+    const tamperedRes = await request(app).get('/api/dashboard').set(as(tamperedToken));
+    expect(tamperedRes.status).toBe(401);
+    expect(tamperedRes.headers['cache-control']).toBe('no-store');
+
+    const expiredRes = await request(app).get('/api/dashboard').set(as(expiredToken));
+    expect(expiredRes.status).toBe(401);
+    expect(expiredRes.headers['cache-control']).toBe('no-store');
+
+    const missingBizHeader = await request(app)
+      .get('/api/dashboard')
+      .set({ authorization: `Bearer ${OWNER_TOKEN}` });
+    expect(missingBizHeader.status).toBe(400);
+    expect(missingBizHeader.headers['cache-control']).toBe('no-store');
+
+    const invalidBizHeader = await request(app)
+      .get('/api/dashboard')
+      .set({ authorization: `Bearer ${OWNER_TOKEN}`, 'x-business-id': 'not-a-uuid' });
+    expect(invalidBizHeader.status).toBe(400);
+    expect(invalidBizHeader.headers['cache-control']).toBe('no-store');
+
+    // Direct repository tenant guards when tenant context is absent or malformed
+    const repo = new DrizzleDashboardRepository();
+    expect(await repo.findBusinessTimeZone()).toBeNull();
+    await expect(
+      runWithContext({ businessId: 'not-a-uuid' }, () =>
+        repo.getSnapshot({
+          timeZone: 'Asia/Dhaka',
+          today: '2026-04-14',
+          windows: resolveDashboardWindows('today', '2026-04-14'),
+        }),
+      ),
+    ).rejects.toBeInstanceOf(NotFoundError);
+
+    // Controller maps NotFoundError -> 404 and unexpected errors -> 500 with Cache-Control: no-store
+    const notFoundRepo: IDashboardRepository = {
+      findBusinessTimeZone: async () => null,
+      getSnapshot: async () => {
+        throw new Error('should not run');
+      },
+    };
+    const notFoundApp = express();
+    notFoundApp.use('/api/dashboard', createDashboardRouter(new DashboardService(notFoundRepo)));
+
+    const notFoundRes = await request(notFoundApp).get('/api/dashboard').set(as(OWNER_TOKEN));
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.headers['cache-control']).toBe('no-store');
+
+    const crashRepo: IDashboardRepository = {
+      findBusinessTimeZone: async () => ({ businessId: BIZ, timezone: 'Asia/Dhaka' }),
+      getSnapshot: async () => {
+        throw new Error('sensitive internal db crash');
+      },
+    };
+    const crashApp = express();
+    crashApp.use('/api/dashboard', createDashboardRouter(new DashboardService(crashRepo)));
+
+    const crashRes = await request(crashApp).get('/api/dashboard').set(as(OWNER_TOKEN));
+    expect(crashRes.status).toBe(500);
+    expect(crashRes.headers['cache-control']).toBe('no-store');
+    expect(JSON.stringify(crashRes.body)).not.toContain('sensitive internal db crash');
   });
 });

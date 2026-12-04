@@ -152,6 +152,9 @@ export const BusinessResponseSchema = z.object({
     onboardingComplete: z.boolean(),
     /** Present on GET /me from the live database membership check. */
     role: TeamRoleEnum.optional(),
+    /** Present on GET /me for the signed-in user's header greeting (with email fallback). */
+    userName: z.string().optional(),
+    userEmail: z.string().optional(),
     /**
      * Present on GET /me and GET /onboarding. Absent from the payload shape of
      * the write routes, so it stays optional; null once onboarding completes.

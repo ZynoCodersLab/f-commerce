@@ -25,6 +25,9 @@ const { nav, replaceMock, settings } = vi.hoisted(() => ({
     timezone: 'Asia/Dhaka',
     name: 'Maya Traders',
     logoUrl: null as string | null,
+    role: 'OWNER' as 'OWNER' | 'STAFF' | null,
+    userName: 'Ziaus Rahman',
+    userEmail: 'ziaus@example.com',
     mounted: false,
   },
 }));
@@ -57,6 +60,9 @@ describe('AppShell business day', () => {
     settings.timezone = 'Asia/Dhaka';
     settings.name = 'Maya Traders';
     settings.logoUrl = null;
+    settings.role = 'OWNER';
+    settings.userName = 'Ziaus Rahman';
+    settings.userEmail = 'ziaus@example.com';
     settings.mounted = false;
 
     // 20:00 UTC is already the next day in Dhaka, so the browser day and the
@@ -341,5 +347,139 @@ describe('AppShell business day', () => {
       'href',
       '/payments',
     );
+  });
+
+  // covers spec 0012 AC-1
+  it('omits the retired /reports link and sample dashboard copy from AppShell (AC-1)', async () => {
+    const user = userEvent.setup();
+    renderShell();
+
+    expect(screen.queryByRole('link', { name: /reports/i })).toBeNull();
+    expect(screen.queryByText(/keep today moving/i)).toBeNull();
+    expect(screen.queryByText(/nusrat jahan/i)).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: /open navigation/i }));
+    const sheet = screen.getByRole('dialog', { name: /more/i });
+    expect(within(sheet).queryByRole('link', { name: /reports/i })).toBeNull();
+  });
+
+  // covers spec 0012 AC-1: header greeting uses business timezone hour and signed-in person's name (with email fallback).
+  it('greets the signed in user by time of day, falls back to email, and never greets with business name or Maya (AC-1)', () => {
+    settings.name = 'Dhaka Loom';
+    settings.timezone = 'Asia/Dhaka';
+    settings.userName = 'Ziaus Rahman';
+    settings.userEmail = 'ziaus@example.com';
+    settings.mounted = true;
+
+    // 20:00 UTC is 02:00 in Asia/Dhaka (morning).
+    const { rerender } = renderShell();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Good morning, Ziaus Rahman',
+    );
+    expect(screen.getByRole('heading', { level: 1 })).not.toHaveTextContent('Dhaka Loom');
+    expect(screen.queryByText(/maya/i)).toBeNull();
+
+    // 14:00 UTC is 20:00 in Asia/Dhaka (evening).
+    vi.setSystemTime(new Date('2026-10-26T14:00:00.000Z'));
+    rerender(
+      <ThemeBoundary>
+        <AppShell>
+          <p>Page content</p>
+        </AppShell>
+      </ThemeBoundary>,
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Good evening, Ziaus Rahman',
+    );
+
+    // 08:00 UTC is 14:00 in Asia/Dhaka (afternoon).
+    vi.setSystemTime(new Date('2026-10-26T08:00:00.000Z'));
+    rerender(
+      <ThemeBoundary>
+        <AppShell>
+          <p>Page content</p>
+        </AppShell>
+      </ThemeBoundary>,
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Good afternoon, Ziaus Rahman',
+    );
+
+    // When the signed-in user has no name, falls back to their email address.
+    settings.userName = '   ';
+    settings.userEmail = 'seller@example.com';
+    rerender(
+      <ThemeBoundary>
+        <AppShell>
+          <p>Page content</p>
+        </AppShell>
+      </ThemeBoundary>,
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Good afternoon, seller@example.com',
+    );
+
+    // When neither name nor email is loaded yet, renders the time greeting without a trailing comma.
+    settings.userName = '';
+    settings.userEmail = '';
+    rerender(
+      <ThemeBoundary>
+        <AppShell>
+          <p>Page content</p>
+        </AppShell>
+      </ThemeBoundary>,
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Good afternoon');
+
+    // Before mount, falls back to a hydration-safe label without reading the client clock.
+    settings.mounted = false;
+    rerender(
+      <ThemeBoundary>
+        <AppShell>
+          <p>Page content</p>
+        </AppShell>
+      </ThemeBoundary>,
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Welcome');
+  });
+
+  // covers spec 0010 AC-21: desktop More sheet does not duplicate Payments from the desktop sidebar.
+  it('omits Payments from the More sheet when opened from the desktop sidebar while keeping it in mobile More', async () => {
+    const user = userEvent.setup();
+    renderShell();
+
+    const sidebar = screen.getByRole('complementary', { name: 'Sidebar' });
+    await user.click(within(sidebar).getByRole('button', { name: 'More' }));
+
+    const desktopSheet = screen.getByRole('dialog', { name: /more/i });
+    expect(within(desktopSheet).queryByRole('link', { name: 'Payments' })).toBeNull();
+    expect(within(desktopSheet).getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '/settings',
+    );
+    expect(within(desktopSheet).getByRole('link', { name: 'Team' })).toHaveAttribute(
+      'href',
+      '/settings/team',
+    );
+
+    await user.click(within(desktopSheet).getByRole('button', { name: /close/i }));
+
+    const mobileNav = screen.getByRole('navigation', { name: 'Mobile navigation' });
+    await user.click(within(mobileNav).getByRole('button', { name: 'More' }));
+    const mobileSheet = screen.getByRole('dialog', { name: /more/i });
+    expect(within(mobileSheet).getByRole('link', { name: 'Payments' })).toHaveAttribute(
+      'href',
+      '/payments',
+    );
+  });
+
+  it('shows Staff workspace in the sidebar when the active role is STAFF', () => {
+    settings.name = 'Dhaka Loom';
+    settings.role = 'STAFF';
+    renderShell();
+
+    const sidebar = screen.getByRole('complementary', { name: 'Sidebar' });
+    expect(within(sidebar).getByText('Staff workspace')).toBeVisible();
+    expect(within(sidebar).queryByText('Owner workspace')).toBeNull();
   });
 });

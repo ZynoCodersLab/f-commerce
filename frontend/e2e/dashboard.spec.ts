@@ -63,7 +63,7 @@ test.describe('live seller dashboard', () => {
   test('new business sees getting started above headline cards, zero states, and working ?new=1 quick actions', async ({
     page,
     request: apiRequest,
-  }) => {
+  }, testInfo) => {
     const { accessToken, businessId } = await registerAndOnboard(apiRequest, 'empty');
     await setAuthState(page, accessToken, businessId);
 
@@ -80,8 +80,27 @@ test.describe('live seller dashboard', () => {
     await expect(page.getByText('No orders yet')).toBeVisible();
     await expect(page.getByText(/keep today moving/i)).toHaveCount(0);
 
-    // Heading hierarchy and DOM order (AC-19).
+    // Heading hierarchy, live time-of-day greeting for the signed-in user (no Maya or business name), and desktop More menu (no duplicate Payments).
     await expect(page.locator('h1')).toHaveCount(1);
+    await expect(page.locator('h1')).toContainText(
+      /Good (morning|afternoon|evening), Seller empty/,
+    );
+    await expect(page.locator('h1')).not.toContainText('Maya');
+    await expect(page.locator('h1')).not.toContainText('Dashboard empty Co');
+    if (testInfo.project.name === 'desktop') {
+      const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
+      await expect(sidebar.getByRole('link', { name: 'Payments' })).toBeVisible();
+      await sidebar.getByRole('button', { name: 'More' }).click();
+      const moreSheet = page.getByRole('dialog', { name: 'More' });
+      await expect(moreSheet.getByRole('link', { name: 'Payments' })).toHaveCount(0);
+      await expect(moreSheet.getByRole('link', { name: 'Settings' })).toBeVisible();
+      await moreSheet.getByRole('button', { name: /close/i }).click();
+    } else {
+      await page.getByRole('button', { name: /open navigation/i }).click();
+      const moreSheet = page.getByRole('dialog', { name: 'More' });
+      await expect(moreSheet.getByRole('link', { name: 'Payments' })).toBeVisible();
+      await moreSheet.getByRole('button', { name: /close/i }).click();
+    }
     const h3Texts = await page.locator('main h3').allTextContents();
     expect(h3Texts).toEqual([
       'Getting started',
@@ -98,7 +117,7 @@ test.describe('live seller dashboard', () => {
     await expect(page.getByRole('dialog', { name: 'Add product' })).toBeVisible();
     await expect(page).toHaveURL(/\/products$/);
 
-    // Quick action: Add customer opens the sheet and removes `new`.
+    // Quick action: Add customer opens the sheet, removes `new`, and does not reopen on refresh (AC-12).
     await page.goto('/dashboard');
     await page
       .getByRole('group', { name: 'Quick actions' })
@@ -106,6 +125,42 @@ test.describe('live seller dashboard', () => {
       .click();
     await expect(page.getByRole('dialog', { name: 'Add customer' })).toBeVisible();
     await expect(page).toHaveURL(/\/customers$/);
+    await page.reload();
+    await expect(page.getByRole('dialog', { name: 'Add customer' })).toHaveCount(0);
+
+    // Adding an active product while orders stay zero marks step 1 Done (AC-11).
+    const headers = {
+      Authorization: `Bearer ${accessToken}`,
+      'x-business-id': businessId,
+    };
+    const catRes = await apiRequest.post('/api/categories', {
+      headers,
+      data: { name: 'Starter' },
+    });
+    expect(catRes.ok()).toBe(true);
+    const categoryId = (await catRes.json()).data.id as string;
+
+    const prodRes = await apiRequest.post('/api/products', {
+      headers,
+      data: {
+        name: 'First Product',
+        categoryId,
+        price: 500,
+        cost: 200,
+        stockCount: 10,
+      },
+    });
+    expect(prodRes.ok()).toBe(true);
+
+    await page.goto('/dashboard');
+    const gettingStarted = page.getByRole('region', { name: 'Getting started' });
+    await expect(gettingStarted.getByText('Done')).toBeVisible();
+    await expect(gettingStarted.getByRole('link', { name: /add your first product/i })).toHaveCount(
+      0,
+    );
+    await expect(
+      gettingStarted.getByRole('link', { name: /create your first order/i }),
+    ).toBeVisible();
   });
 
   test('populated business renders live metrics, range URL sync, timeout recovery, and 360px phone layout', async ({
@@ -193,6 +248,11 @@ test.describe('live seller dashboard', () => {
     ).toBeVisible();
 
     // Order queue, money due, stock alerts, and recent orders (AC-7, AC-8, AC-9, AC-10).
+    const queueRegion = page.getByRole('region', { name: 'Order queue' });
+    await expect(queueRegion.getByText('Pending')).toBeVisible();
+    await expect(queueRegion.getByText('Overdue')).toBeVisible();
+    await expect(queueRegion.getByText('1')).toHaveCount(2);
+
     await expect(page.getByText('2,600 BDT')).toBeVisible();
     await expect(page.getByText('1 order with money due')).toBeVisible();
 
@@ -215,16 +275,21 @@ test.describe('live seller dashboard', () => {
     await page.getByRole('button', { name: 'Today' }).click();
     await expect(page).toHaveURL(/\/dashboard\?utm=test$/);
 
-    // Timeout on Refresh keeps last good numbers and shows role="status" warning (AC-15).
+    // Timeout on Refresh keeps last good numbers, shows role="status" warning, and recovers on Retry (AC-15).
+    let failRefresh = true;
     await page.route('**/api/dashboard*', async (route) => {
-      await route.fulfill({
-        status: 503,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          error: 'DASHBOARD_TIMEOUT',
-          message: 'Dashboard took too long to load. Please try again.',
-        }),
-      });
+      if (failRefresh) {
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            error: 'DASHBOARD_TIMEOUT',
+            message: 'Dashboard took too long to load. Please try again.',
+          }),
+        });
+        return;
+      }
+      await route.continue();
     });
 
     await page.getByRole('button', { name: 'Refresh' }).click();
@@ -232,13 +297,98 @@ test.describe('live seller dashboard', () => {
     await expect(statusNotice).toBeVisible();
     await expect(summaryRegion.getByText('4,100 BDT')).toBeVisible();
 
-    // Verify zero horizontal overflow at 360px phone width (AC-18, AC-19).
+    failRefresh = false;
+    await statusNotice.getByRole('button', { name: 'Retry' }).click();
+    await expect(statusNotice).toHaveCount(0);
+    await expect(summaryRegion.getByText('4,100 BDT')).toBeVisible();
+
+    // Verify interactive target height >= 44px (AC-18) and 360px phone layout & stacking order (AC-18, AC-19).
+    const minTargetHeight = await page
+      .getByRole('group', { name: 'Date range' })
+      .getByRole('button')
+      .evaluateAll((els) => Math.min(...els.map((el) => el.getBoundingClientRect().height)));
+    expect(minTargetHeight).toBeGreaterThanOrEqual(44);
+
     if (testInfo.project.name === 'mobile') {
       await page.setViewportSize({ width: 360, height: 800 });
+      const h3Texts = await page.locator('main h3').allTextContents();
+      expect(h3Texts).toEqual(['Summary', 'Order queue', 'Money due', 'Stock', 'Recent orders']);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
       );
       expect(overflow).toBe(false);
     }
+  });
+
+  test('recovers from failed first load via Retry and reflects business currency changes (AC-15, AC-18)', async ({
+    page,
+    request: apiRequest,
+  }) => {
+    const { accessToken, businessId, headers } = await registerAndOnboard(apiRequest, 'recover', {
+      currency: 'USD',
+      timezone: 'America/New_York',
+    });
+
+    const catRes = await apiRequest.post('/api/categories', {
+      headers,
+      data: { name: 'Goods' },
+    });
+    expect(catRes.ok()).toBe(true);
+    const categoryId = (await catRes.json()).data.id as string;
+
+    const prodRes = await apiRequest.post('/api/products', {
+      headers,
+      data: { name: 'Bag', categoryId, price: 2500, cost: 1000, stockCount: 10 },
+    });
+    expect(prodRes.ok()).toBe(true);
+    const productId = (await prodRes.json()).data.id as string;
+
+    const custRes = await apiRequest.post('/api/customers', {
+      headers,
+      data: { name: 'Samira Ali', phone: '+12125550111' },
+    });
+    expect(custRes.ok()).toBe(true);
+    const customerId = (await custRes.json()).data.id as string;
+
+    const orderRes = await apiRequest.post('/api/orders', {
+      headers,
+      data: {
+        customerId,
+        source: 'FACEBOOK',
+        deliveryFee: 0,
+        discount: 0,
+        items: [{ productId, quantity: 1 }],
+      },
+    });
+    expect(orderRes.ok()).toBe(true);
+
+    await setAuthState(page, accessToken, businessId);
+
+    let failFirst = true;
+    await page.route('**/api/dashboard*', async (route) => {
+      if (failFirst) {
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            error: 'DASHBOARD_TIMEOUT',
+            message: 'Dashboard took too long to load. Please try again.',
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto('/dashboard');
+    const errorAlert = page.getByRole('main').getByRole('alert');
+    await expect(errorAlert).toContainText('Dashboard took too long to load.');
+    await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+
+    failFirst = false;
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(
+      page.getByRole('region', { name: 'Summary' }).getByText('2,500 USD'),
+    ).toBeVisible();
   });
 });

@@ -22,7 +22,7 @@ import { Badge, Button, Sheet } from '@/components/ui/primitives';
 import { ThemeToggle } from '@/components/theme/theme';
 import { useBusinessSettings } from '@/components/business/business-settings-provider';
 import { logout } from '@/lib/auth-client';
-import { formatBusinessDayLabel, todayInTimeZone } from '@/lib/timezone';
+import { formatBusinessDayLabel, formatBusinessGreeting, todayInTimeZone } from '@/lib/timezone';
 
 type RouteItem = {
   href: string;
@@ -42,11 +42,12 @@ const paymentsRoute: RouteItem = { href: '/payments', label: 'Payments', icon: W
 /** Desktop sidebar shows Payments directly; phone bottom bar stays at 5 slots (4 + More). */
 const desktopRoutes: RouteItem[] = [...routes, paymentsRoute];
 
-const secondaryRoutes: RouteItem[] = [
-  paymentsRoute,
+const desktopSecondaryRoutes: RouteItem[] = [
   { href: '/settings', label: 'Settings', icon: Settings },
   { href: '/settings/team', label: 'Team', icon: UsersRound },
 ];
+
+const mobileSecondaryRoutes: RouteItem[] = [paymentsRoute, ...desktopSecondaryRoutes];
 
 function activeHref(pathname: string, items: RouteItem[]): string | null {
   let active: string | null = null;
@@ -94,17 +95,19 @@ function LogoutButton({ loggingOut, onLogout }: { loggingOut: boolean; onLogout:
 }
 
 function MoreMenu({
+  items,
   loggingOut,
   onClose,
   onLogout,
   pathname,
 }: {
+  items: RouteItem[];
   loggingOut: boolean;
   onClose: () => void;
   onLogout: () => void;
   pathname: string;
 }) {
-  const currentHref = activeHref(pathname, secondaryRoutes);
+  const currentHref = activeHref(pathname, items);
 
   return (
     <div className="grid gap-2">
@@ -112,8 +115,12 @@ function MoreMenu({
         Utilities and secondary areas live here as they are added.
       </p>
       <nav aria-label="Secondary navigation" className="grid gap-1">
-        {secondaryRoutes.map((item) => (
-          <div key={item.href} onClick={onClose}>
+        {items.map((item) => (
+          <div
+            className={item.href === paymentsRoute.href ? 'lg:hidden' : undefined}
+            key={item.href}
+            onClick={onClose}
+          >
             <RouteLink active={currentHref === item.href} item={item} />
           </div>
         ))}
@@ -193,12 +200,29 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const currentHref = activeHref(pathname, desktopRoutes);
   const router = useRouter();
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [moreSource, setMoreSource] = useState<'desktop' | 'mobile' | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
-  const { currency, timezone, name: businessName, logoUrl, mounted } = useBusinessSettings();
+  const {
+    currency,
+    timezone,
+    name: businessName,
+    logoUrl,
+    role,
+    userName,
+    userEmail,
+    mounted,
+  } = useBusinessSettings();
   const businessDay = mounted ? todayInTimeZone(timezone) : null;
   const businessDayLabel = mounted ? formatBusinessDayLabel(timezone) : null;
+  const greetingPrefix = mounted ? formatBusinessGreeting(timezone) : null;
+  const displayPerson = (userName ?? '').trim() || (userEmail ?? '').trim();
+  const headerGreeting = greetingPrefix
+    ? displayPerson
+      ? `${greetingPrefix}, ${displayPerson}`
+      : greetingPrefix
+    : 'Welcome';
   const badgeLabel = currency ? `${timezone} · ${currency}` : timezone;
+  const workspaceLabel = role === 'STAFF' ? 'Staff workspace' : 'Owner workspace';
 
   const handleLogout = async () => {
     if (loggingOut) return;
@@ -232,7 +256,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
           <button
             className="flex min-h-11 items-center gap-3 rounded-md px-3 text-left text-sm font-semibold text-body transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-            onClick={() => setMoreOpen(true)}
+            onClick={() => setMoreSource('desktop')}
             type="button"
           >
             <MoreHorizontal aria-hidden="true" size={18} />
@@ -246,7 +270,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <p className="truncate text-sm font-semibold text-ink">
                 {businessName || 'Your business'}
               </p>
-              <p className="text-xs text-muted">Owner workspace</p>
+              <p className="text-xs text-muted">{workspaceLabel}</p>
             </div>
           </div>
           <div className="flex min-w-0 items-center justify-between gap-2">
@@ -280,7 +304,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <button
                       aria-label="Open navigation"
                       className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-surface text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-                      onClick={() => setMoreOpen(true)}
+                      onClick={() => setMoreSource('mobile')}
                       type="button"
                     >
                       <Menu aria-hidden="true" size={18} />
@@ -290,9 +314,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
                 <div className="mt-2 pl-13 lg:mt-0 lg:pl-0">
                   <Badge className="whitespace-nowrap lg:hidden">{badgeLabel}</Badge>
-                  <h1 className="mt-2 text-lg font-semibold text-ink lg:mt-1">
-                    Good morning, Maya
-                  </h1>
+                  <h1 className="mt-2 text-lg font-semibold text-ink lg:mt-1">{headerGreeting}</h1>
                 </div>
               </div>
             </div>
@@ -312,7 +334,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
           <button
             className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-md text-xs font-semibold text-body focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-            onClick={() => setMoreOpen(true)}
+            onClick={() => setMoreSource('mobile')}
             type="button"
           >
             <MoreHorizontal aria-hidden="true" size={18} />
@@ -321,10 +343,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
       </div>
 
-      <Sheet onClose={() => setMoreOpen(false)} open={moreOpen} title="More">
+      <Sheet onClose={() => setMoreSource(null)} open={moreSource !== null} title="More">
         <MoreMenu
+          items={moreSource === 'desktop' ? desktopSecondaryRoutes : mobileSecondaryRoutes}
           loggingOut={loggingOut}
-          onClose={() => setMoreOpen(false)}
+          onClose={() => setMoreSource(null)}
           onLogout={handleLogout}
           pathname={pathname}
         />

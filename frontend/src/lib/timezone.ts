@@ -107,3 +107,20 @@ export function formatBusinessDayLabel(timeZone: string, now: Date = new Date())
 
   return `${weekday}, ${day} ${month}`;
 }
+
+/** Time of day greeting in the business timezone, never the browser timezone. */
+export function formatBusinessGreeting(timeZone: string, now: Date = new Date()): string {
+  const zone = normalizeTimeZone(timeZone);
+  const parts = getDateTimeFormatter(`hour|${zone}`, 'en-US', {
+    hour: 'numeric',
+    hourCycle: 'h23',
+    timeZone: zone,
+  }).formatToParts(now);
+
+  const rawHour = Number(parts.find((part) => part.type === 'hour')?.value ?? '0');
+  const hour = Number.isFinite(rawHour) ? rawHour % 24 : 0;
+
+  if (hour >= 2 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}

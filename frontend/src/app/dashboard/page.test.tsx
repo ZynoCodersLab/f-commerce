@@ -6,7 +6,8 @@ import type { DashboardDto } from '@f-commerce/contracts';
 
 import { BusinessSettingsProvider } from '@/components/business/business-settings-provider';
 import { ThemeBoundary } from '@/components/theme/theme';
-import { setAuth } from '@/lib/auth-client';
+import { clearAuth, setAuth } from '@/lib/auth-client';
+import { formatDateTime } from '@/lib/catalog-format';
 
 const replaceMock = vi.fn();
 let currentSearchParams = new URLSearchParams();
@@ -92,7 +93,8 @@ describe('DashboardPage', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders the live dashboard shell with current nav link and no sample copy', async () => {
+  // covers: AC-1, AC-3, AC-4, AC-5, AC-6, AC-19
+  it('renders the live dashboard shell with current nav link and no sample copy (AC-1, AC-3..AC-6, AC-19)', async () => {
     mockDashboardFetch();
     render(
       <ThemeBoundary>
@@ -121,11 +123,12 @@ describe('DashboardPage', () => {
     }
   });
 
-  it('normalizes ?range=today and unknown ?range while preserving unrelated params', async () => {
+  // covers: AC-13
+  it('normalizes ?range=today and unknown ?range while preserving unrelated params (AC-13)', async () => {
     currentSearchParams = new URLSearchParams('range=year&utm=test');
     mockDashboardFetch();
 
-    render(
+    const { unmount } = render(
       <ThemeBoundary>
         <DashboardPage />
       </ThemeBoundary>,
@@ -134,9 +137,23 @@ describe('DashboardPage', () => {
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith('/dashboard?utm=test');
     });
+    unmount();
+
+    replaceMock.mockReset();
+    currentSearchParams = new URLSearchParams('range=today&utm=launch');
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/dashboard?utm=launch');
+    });
   });
 
-  it('syncs selected range to the URL and removes range when switching back to Today', async () => {
+  // covers: AC-13
+  it('syncs selected range to the URL and removes range when switching back to Today (AC-13)', async () => {
     currentSearchParams = new URLSearchParams('foo=1');
     mockDashboardFetch();
     const user = userEvent.setup();
@@ -161,7 +178,8 @@ describe('DashboardPage', () => {
     expect(replaceMock).toHaveBeenCalledWith('/dashboard?foo=1');
   });
 
-  it('exposes the settings link through the more sheet', async () => {
+  // covers: AC-1
+  it('exposes the settings link through the more sheet (AC-1)', async () => {
     mockDashboardFetch();
     const user = userEvent.setup();
     render(
@@ -175,7 +193,8 @@ describe('DashboardPage', () => {
     expect(settings).toHaveAttribute('href', '/settings');
   });
 
-  it('shows the zero cost warning on Gross profit when sold items have zero cost', async () => {
+  // covers: AC-5, AC-6
+  it('shows the zero cost warning on Gross profit when sold items have zero cost (AC-5, AC-6)', async () => {
     mockDashboardFetch(
       makeDashboard({
         headline: {
@@ -205,7 +224,8 @@ describe('DashboardPage', () => {
     expect(screen.getAllByText('No change').length).toBe(2);
   });
 
-  it('renders order queue, money due, urgent stock alerts, and recent orders with section links', async () => {
+  // covers: AC-7, AC-8, AC-9, AC-10
+  it('renders order queue, money due, urgent stock alerts, and recent orders with section links (AC-7..AC-10)', async () => {
     mockDashboardFetch(
       makeDashboard({
         orderQueue: { pending: 3, toShip: 2, shipped: 4, overdue: 1 },
@@ -282,7 +302,8 @@ describe('DashboardPage', () => {
     );
   });
 
-  it('shows empty states when stock has no alerts and there are no orders yet', async () => {
+  // covers: AC-11
+  it('shows empty states when stock has no alerts and there are no orders yet (AC-11)', async () => {
     mockDashboardFetch(
       makeDashboard({
         inventory: { lowStockCount: 0, outOfStockCount: 0, urgent: [] },
@@ -302,7 +323,8 @@ describe('DashboardPage', () => {
     expect(screen.getByText('No orders yet')).toBeVisible();
   });
 
-  it('renders the three quick actions and shows Getting started above headline cards for a new business', async () => {
+  // covers: AC-11, AC-12, AC-19
+  it('renders the three quick actions and shows Getting started above headline cards for a new business (AC-11, AC-12, AC-19)', async () => {
     mockDashboardFetch(
       makeDashboard({
         headline: {
@@ -358,7 +380,8 @@ describe('DashboardPage', () => {
     ]);
   });
 
-  it('marks Add your first product done once an active product exists while orders are still zero', async () => {
+  // covers: AC-11
+  it('marks Add your first product done once an active product exists while orders are still zero (AC-11)', async () => {
     mockDashboardFetch(
       makeDashboard({
         gettingStarted: { hasAnyOrder: false, hasAnyActiveProduct: true },
@@ -378,7 +401,8 @@ describe('DashboardPage', () => {
     expect(screen.getByRole('link', { name: /create your first order/i })).toBeVisible();
   });
 
-  it('shows full ErrorState with Retry on failed first load and does not auto retry on focus', async () => {
+  // covers: AC-14, AC-15
+  it('shows full ErrorState with Retry on failed first load and does not auto retry on focus (AC-14, AC-15)', async () => {
     let dashboardCalls = 0;
     vi.stubGlobal(
       'fetch',
@@ -422,7 +446,8 @@ describe('DashboardPage', () => {
     expect(dashboardCalls).toBe(1);
   });
 
-  it('keeps last good numbers and shows role=status warning on failed later refresh', async () => {
+  // covers: AC-15
+  it('keeps last good numbers and shows role=status warning on failed later refresh (AC-15)', async () => {
     let dashboardCalls = 0;
     vi.stubGlobal(
       'fetch',
@@ -477,7 +502,8 @@ describe('DashboardPage', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
   });
 
-  it('throttles focus and visibility reloads to 60s and deduplicates simultaneous events', async () => {
+  // covers: AC-14
+  it('throttles focus and visibility reloads to 60s and deduplicates simultaneous events (AC-14)', async () => {
     let now = 1_700_000_000_000;
     const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
     let dashboardCalls = 0;
@@ -553,7 +579,8 @@ describe('DashboardPage', () => {
     }
   });
 
-  it('clears previous business numbers immediately to skeletons when switching businessId', async () => {
+  // covers: AC-14
+  it('clears previous business numbers immediately to skeletons when switching businessId (AC-14)', async () => {
     let resolveBiz2!: (response: Response) => void;
     vi.stubGlobal(
       'fetch',
@@ -634,7 +661,8 @@ describe('DashboardPage', () => {
     });
   });
 
-  it('discards a slower response for an older range so the latest request wins', async () => {
+  // covers: AC-14
+  it('discards a slower response for an older range so the latest request wins (AC-14)', async () => {
     let resolveToday!: (response: Response) => void;
     let resolve7d!: (response: Response) => void;
 
@@ -730,5 +758,388 @@ describe('DashboardPage', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.getByText('77,700 BDT')).toBeVisible();
     expect(screen.queryByText('11,100 BDT')).toBeNull();
+  });
+
+  // covers: AC-1
+  it('renders nothing and redirects to /login without fetching /api/dashboard when signed out (AC-1)', async () => {
+    clearAuth();
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      requestedUrls.push(String(input));
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: 'UNAUTHORIZED' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/login');
+    });
+    expect(screen.queryByRole('heading', { name: 'Dashboard' })).toBeNull();
+    const dashboardUrls = requestedUrls.filter((url) => url.startsWith('/api/dashboard'));
+    expect(dashboardUrls).toHaveLength(0);
+  });
+
+  // covers: AC-15
+  it('recovers when clicking Retry on failed first load and on failed later refresh (AC-15)', async () => {
+    let dashboardCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/business/me')) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: { name: 'Shop', currency: 'BDT', timezone: 'Asia/Dhaka', logoUrl: null },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.startsWith('/api/dashboard')) {
+          dashboardCalls += 1;
+          if (dashboardCalls === 1 || dashboardCalls === 3) {
+            return new Response(
+              JSON.stringify({ error: 'DASHBOARD_TIMEOUT', message: 'Timed out' }),
+              { status: 503, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: makeDashboard({
+                headline: {
+                  bookedSales: { current: dashboardCalls === 2 ? 14500 : 18900, previous: 10000 },
+                  cashCollected: { current: 8200, previous: 7000 },
+                  grossProfit: { current: 4100, previous: 3500 },
+                  ordersPlaced: { current: 6, previous: 4 },
+                  zeroCostLineCount: 0,
+                },
+              }),
+              message: 'ok',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('14,500 BDT')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => {
+      expect(screen.getByText(/could not refresh/i)).toBeVisible();
+    });
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('18,900 BDT')).toBeVisible();
+    expect(screen.queryByText(/could not refresh/i)).toBeNull();
+  });
+
+  // covers: AC-14
+  it('updates the freshness label every 30 seconds locally without polling and ignores hidden visibilitychange (AC-14)', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-04-14T10:00:00.000Z'));
+    let dashboardCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/business/me')) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: { name: 'Shop', currency: 'BDT', timezone: 'Asia/Dhaka', logoUrl: null },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.startsWith('/api/dashboard')) {
+          dashboardCalls += 1;
+          return new Response(
+            JSON.stringify({ success: true, data: makeDashboard(), message: 'ok' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+
+    try {
+      render(
+        <ThemeBoundary>
+          <DashboardPage />
+        </ThemeBoundary>,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByText('Updated just now')).toBeVisible();
+      expect(dashboardCalls).toBe(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(screen.getByText('Updated 1 min ago')).toBeVisible();
+      expect(dashboardCalls).toBe(1);
+
+      // Hidden visibilitychange after >60s must not trigger a reload
+      Object.defineProperty(document, 'visibilityState', {
+        value: 'hidden',
+        configurable: true,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(dashboardCalls).toBe(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
+      });
+      expect(screen.getByText('Updated over 1 hr ago')).toBeVisible();
+      expect(dashboardCalls).toBe(1);
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, 'visibilityState', originalVisibility);
+      } else {
+        Object.defineProperty(document, 'visibilityState', {
+          value: 'visible',
+          configurable: true,
+        });
+      }
+      vi.useRealTimers();
+    }
+  });
+
+  // covers: AC-18
+  it('formats money and recent order timestamps using the business currency and timezone from BusinessSettingsProvider (AC-18)', async () => {
+    const orderCreatedAt = '2026-04-14T18:30:00.000Z';
+    const expectedNyTime = formatDateTime(orderCreatedAt, 'America/New_York');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/business/me')) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                name: 'NYC Studio',
+                currency: 'USD',
+                timezone: 'America/New_York',
+                logoUrl: null,
+                role: 'OWNER',
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.startsWith('/api/dashboard')) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: makeDashboard({
+                timeZone: 'America/New_York',
+                headline: {
+                  bookedSales: { current: 14500, previous: 10000 },
+                  cashCollected: { current: -450, previous: 0 },
+                  grossProfit: { current: 4100, previous: 3500 },
+                  ordersPlaced: { current: 6, previous: 4 },
+                  zeroCostLineCount: 0,
+                },
+                recentOrders: [
+                  {
+                    id: 'ord-ny',
+                    orderNumber: 'ORD-0099',
+                    status: 'CONFIRMED',
+                    customerName: 'Samira Ali',
+                    total: 3200,
+                    paidAmount: 3200,
+                    dueAmount: 0,
+                    refundOwed: 0,
+                    paymentStatus: 'PAID',
+                    source: 'FACEBOOK',
+                    deliveryDeadline: null,
+                    itemCount: 1,
+                    createdAt: orderCreatedAt,
+                    updatedAt: orderCreatedAt,
+                  },
+                ],
+              }),
+              message: 'ok',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('14,500 USD')).toBeVisible();
+    });
+    expect(screen.getAllByText('-450 USD').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(expectedNyTime).length).toBeGreaterThanOrEqual(2);
+  });
+
+  // covers: AC-15
+  it('marks Refresh busy and keeps current numbers visible during history driven range loads (AC-15)', async () => {
+    let resolve7d!: (response: Response) => void;
+    let rejectBackToToday!: (response: Response) => void;
+    let todayCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/business/me')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                success: true,
+                data: { name: 'Shop', currency: 'BDT', timezone: 'Asia/Dhaka', logoUrl: null },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (url.includes('range=today')) {
+          todayCalls += 1;
+          if (todayCalls === 1) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({ success: true, data: makeDashboard(), message: 'ok' }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+              ),
+            );
+          }
+          return new Promise<Response>((resolve) => {
+            rejectBackToToday = resolve;
+          });
+        }
+        if (url.includes('range=7d')) {
+          return new Promise<Response>((resolve) => {
+            resolve7d = resolve;
+          });
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }),
+    );
+
+    const { rerender } = render(
+      <ThemeBoundary>
+        <DashboardPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('14,500 BDT')).toBeVisible();
+    });
+
+    const refreshButton = screen.getByRole('button', { name: 'Refresh' });
+    expect(refreshButton).toHaveAttribute('aria-busy', 'false');
+    expect(refreshButton).not.toBeDisabled();
+
+    // Simulate browser history navigation to ?range=7d without clicking the range switch.
+    currentSearchParams = new URLSearchParams('range=7d');
+    rerender(
+      <BusinessSettingsProvider>
+        <ThemeBoundary>
+          <DashboardPage />
+        </ThemeBoundary>
+      </BusinessSettingsProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAttribute('aria-busy', 'true');
+    });
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+    expect(screen.getByText('14,500 BDT')).toBeVisible();
+
+    resolve7d(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: makeDashboard({
+            range: '7d',
+            headline: {
+              bookedSales: { current: 77700, previous: 10000 },
+              cashCollected: { current: 50000, previous: 10000 },
+              grossProfit: { current: 20000, previous: 5000 },
+              ordersPlaced: { current: 12, previous: 4 },
+              zeroCostLineCount: 0,
+            },
+          }),
+          message: 'ok',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('77,700 BDT')).toBeVisible();
+    });
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByRole('button', { name: 'Refresh' })).not.toBeDisabled();
+
+    // Simulate history navigation back to today where the later fetch fails: busy state must clear and keep stale data.
+    currentSearchParams = new URLSearchParams();
+    rerender(
+      <BusinessSettingsProvider>
+        <ThemeBoundary>
+          <DashboardPage />
+        </ThemeBoundary>
+      </BusinessSettingsProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAttribute('aria-busy', 'true');
+    });
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+    expect(screen.getByText('77,700 BDT')).toBeVisible();
+
+    rejectBackToToday(
+      new Response(JSON.stringify({ error: 'DASHBOARD_TIMEOUT', message: 'Timed out' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/could not refresh/i)).toBeVisible();
+    });
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByRole('button', { name: 'Refresh' })).not.toBeDisabled();
+    expect(screen.getByText('77,700 BDT')).toBeVisible();
   });
 });

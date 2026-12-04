@@ -33,11 +33,15 @@ export interface BusinessSettingsInput {
   logoUrl?: unknown;
 }
 
-interface BusinessSettingsSnapshot extends BusinessSettings {
+interface LiveActorIdentity {
+  role: TeamRole | null;
+  userName: string;
+  userEmail: string;
+}
+
+interface BusinessSettingsSnapshot extends BusinessSettings, LiveActorIdentity {
   /** The business these settings belong to, or `''` when signed out. */
   businessId: string;
-  /** Database-verified active role from GET /api/business/me, never stored in localStorage. */
-  role: TeamRole | null;
   /** False on the server and the hydration render, true once client storage is read. */
   mounted: boolean;
 }
@@ -57,30 +61,39 @@ const FALLBACK_SETTINGS: BusinessSettings = {
   logoUrl: null,
 };
 
+const EMPTY_ACTOR: LiveActorIdentity = {
+  role: null,
+  userName: '',
+  userEmail: '',
+};
+
 const SERVER_SNAPSHOT: BusinessSettingsSnapshot = {
   ...FALLBACK_SETTINGS,
+  ...EMPTY_ACTOR,
   businessId: '',
-  role: null,
   mounted: false,
 };
 
 /**
  * Settings fetched or saved during this app load. It wins over the cache while
  * it belongs to the active business; a sign out or a business switch drops it.
+ * Role and signed-in user identity stay in memory only, never in localStorage.
  */
-let liveSnapshot: (BusinessSettings & { businessId: string; role: TeamRole | null }) | null = null;
+let liveSnapshot: (BusinessSettings & LiveActorIdentity & { businessId: string }) | null = null;
 let snapshot: BusinessSettingsSnapshot = SERVER_SNAPSHOT;
 let snapshotKey = '';
 
 const listeners = new Set<() => void>();
 
-function settingsKey(settings: BusinessSettings, role: TeamRole | null): string {
+function settingsKey(settings: BusinessSettings, actor: LiveActorIdentity): string {
   return JSON.stringify([
     settings.currency,
     settings.timezone,
     settings.name,
     settings.logoUrl,
-    role,
+    actor.role,
+    actor.userName,
+    actor.userEmail,
   ]);
 }
 
@@ -102,7 +115,7 @@ function pruneLiveSnapshot(businessId: string): void {
 
 function computeSnapshot(): BusinessSettingsSnapshot {
   const auth = getAuth();
-  if (!auth) return { ...FALLBACK_SETTINGS, businessId: '', role: null, mounted: true };
+  if (!auth) return { ...FALLBACK_SETTINGS, ...EMPTY_ACTOR, businessId: '', mounted: true };
 
   pruneLiveSnapshot(auth.businessId);
 
@@ -118,6 +131,8 @@ function computeSnapshot(): BusinessSettingsSnapshot {
     logoUrl: base.logoUrl ?? null,
     businessId: auth.businessId,
     role: hasLive ? liveSnapshot!.role : null,
+    userName: hasLive ? liveSnapshot!.userName : '',
+    userEmail: hasLive ? liveSnapshot!.userEmail : '',
     mounted: true,
   };
 }
@@ -126,7 +141,7 @@ function getSnapshot(): BusinessSettingsSnapshot {
   if (typeof window === 'undefined') return SERVER_SNAPSHOT;
 
   const next = computeSnapshot();
-  const nextKey = `${next.businessId}|${next.currency}|${next.timezone}|${next.name}|${next.logoUrl ?? ''}|${next.role ?? ''}|${next.mounted}`;
+  const nextKey = `${next.businessId}|${next.currency}|${next.timezone}|${next.name}|${next.logoUrl ?? ''}|${next.role ?? ''}|${next.userName}|${next.userEmail}|${next.mounted}`;
   if (nextKey !== snapshotKey) {
     snapshotKey = nextKey;
     snapshot = next;
@@ -139,9 +154,7 @@ function getServerSnapshot(): BusinessSettingsSnapshot {
 }
 
 /** Read the profile fields the shell needs without trusting the rest. */
-function settingsFromProfile(
-  payload: unknown,
-): (BusinessSettings & { role: TeamRole | null }) | null {
+function settingsFromProfile(payload: unknown): (BusinessSettings & LiveActorIdentity) | null {
   if (!payload || typeof payload !== 'object') return null;
 
   const data = (payload as { data?: unknown }).data;
@@ -152,6 +165,8 @@ function settingsFromProfile(
   const timezone = TimezoneSchema.safeParse(record.timezone);
   const role = TeamRoleEnum.safeParse(record.role);
   const name = typeof record.name === 'string' ? record.name.trim() : '';
+  const userName = typeof record.userName === 'string' ? record.userName.trim() : '';
+  const userEmail = typeof record.userEmail === 'string' ? record.userEmail.trim() : '';
 
   return {
     currency: currency.success ? currency.data : '',
@@ -159,16 +174,18 @@ function settingsFromProfile(
     name,
     logoUrl: normalizeLogoUrl(record.logoUrl),
     role: role.success ? role.data : null,
+    userName,
+    userEmail,
   };
 }
 
-/** Persist one business's settings and notify every consumer. Role stays in memory only. */
+/** Persist one business's settings and notify every consumer. Role and user identity stay in memory only. */
 function commitSettings(
   businessId: string,
   settings: BusinessSettings,
-  role: TeamRole | null,
+  actor: LiveActorIdentity,
 ): void {
-  liveSnapshot = { businessId, ...settings, role };
+  liveSnapshot = { businessId, ...settings, ...actor };
   writeBusinessSettingsCache(businessId, settings);
   emit();
 }
@@ -249,12 +266,18 @@ export function BusinessSettingsProvider({ children }: { children: React.ReactNo
           const active = getAuth();
           if (!active || active.businessId !== targetBusinessId) return;
           const currentSnap = getSnapshot();
-          const { role, ...profileSettings } = next;
-          if (settingsKey(profileSettings, role) === settingsKey(currentSnap, currentSnap.role)) {
+          const { role, userName, userEmail, ...profileSettings } = next;
+          const nextActor: LiveActorIdentity = { role, userName, userEmail };
+          const currentActor: LiveActorIdentity = {
+            role: currentSnap.role,
+            userName: currentSnap.userName,
+            userEmail: currentSnap.userEmail,
+          };
+          if (settingsKey(profileSettings, nextActor) === settingsKey(currentSnap, currentActor)) {
             return;
           }
 
-          commitSettings(targetBusinessId, profileSettings, role);
+          commitSettings(targetBusinessId, profileSettings, nextActor);
         })
         .catch(() => {
           // Keep the cache or the fallback; the page handles its own errors.
@@ -275,11 +298,15 @@ export function BusinessSettingsProvider({ children }: { children: React.ReactNo
     // A sign out or a switch while the save was in flight must win.
     if (!auth || auth.businessId !== targetBusinessId) return;
     // Validate at the write path so every caller is protected, not each call site.
-    const currentRole =
+    const currentActor: LiveActorIdentity =
       liveSnapshot !== null && liveSnapshot.businessId === targetBusinessId
-        ? liveSnapshot.role
-        : null;
-    commitSettings(targetBusinessId, sanitizeSettings(next, getSnapshot()), currentRole);
+        ? {
+            role: liveSnapshot.role,
+            userName: liveSnapshot.userName,
+            userEmail: liveSnapshot.userEmail,
+          }
+        : EMPTY_ACTOR;
+    commitSettings(targetBusinessId, sanitizeSettings(next, getSnapshot()), currentActor);
   }, []);
 
   const value = useMemo<BusinessSettingsContextValue>(
@@ -290,6 +317,8 @@ export function BusinessSettingsProvider({ children }: { children: React.ReactNo
       logoUrl: current.logoUrl,
       businessId: current.businessId,
       role: current.role,
+      userName: current.userName,
+      userEmail: current.userEmail,
       mounted: current.mounted,
       updateSettings,
     }),
@@ -301,6 +330,8 @@ export function BusinessSettingsProvider({ children }: { children: React.ReactNo
       current.name,
       current.role,
       current.timezone,
+      current.userEmail,
+      current.userName,
       updateSettings,
     ],
   );

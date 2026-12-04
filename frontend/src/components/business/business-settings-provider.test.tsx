@@ -520,4 +520,65 @@ describe('BusinessSettingsProvider', () => {
     act(() => clearAuth());
     expect(screen.getByTestId('role-state')).toHaveTextContent('none|');
   });
+
+  it('tracks signed in userName and userEmail in memory only, preserves them across settings updates, and clears on sign out', async () => {
+    function UserIdentityConsumer() {
+      const { userName, userEmail, currency } = useBusinessSettings();
+      return <p data-testid="user-identity">{`${userName}|${userEmail}|${currency}`}</p>;
+    }
+
+    setAuth({ accessToken: 'tok', businessId: 'biz-user-1' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          ({
+            ok: true,
+            json: async () => ({
+              success: true,
+              data: {
+                name: 'Dhaka Loom',
+                logoUrl: null,
+                currency: 'BDT',
+                timezone: 'Asia/Dhaka',
+                role: 'OWNER',
+                userName: '  Ziaus Rahman  ',
+                userEmail: 'ziaus@example.com',
+              },
+            }),
+          }) as Response,
+      ),
+    );
+
+    render(
+      <BusinessSettingsProvider>
+        <UserIdentityConsumer />
+        <SettingsWriter
+          next={{ currency: 'USD', timezone: 'America/New_York' }}
+          businessId="biz-user-1"
+        />
+      </BusinessSettingsProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('user-identity')).toHaveTextContent(
+        'Ziaus Rahman|ziaus@example.com|BDT',
+      ),
+    );
+
+    const cached = window.localStorage.getItem(businessSettingsCacheKey('biz-user-1'));
+    expect(cached).not.toBeNull();
+    expect(cached).not.toContain('Ziaus');
+    expect(cached).not.toContain('ziaus@example.com');
+
+    act(() => {
+      screen.getByRole('button', { name: /write settings/i }).click();
+    });
+    expect(screen.getByTestId('user-identity')).toHaveTextContent(
+      'Ziaus Rahman|ziaus@example.com|USD',
+    );
+
+    act(() => clearAuth());
+    expect(screen.getByTestId('user-identity')).toHaveTextContent('||');
+  });
 });

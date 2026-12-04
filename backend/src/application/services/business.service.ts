@@ -1,5 +1,6 @@
+import { IAuthRepository } from '../../domain/repositories/auth.repository.js';
 import { IBusinessRepository } from '../../domain/repositories/business.repository.js';
-import { Business } from '../../domain/entities/business.entity.js';
+import { Business, Currency } from '../../domain/entities/business.entity.js';
 import { CloudinaryService } from '../../infrastructure/services/cloudinary.service.js';
 import { BadRequestError } from '../../domain/errors.js';
 
@@ -10,8 +11,6 @@ export interface AddressData {
   postalCode?: string;
   country: string;
 }
-
-import { Currency } from '../../domain/entities/business.entity.js';
 
 export interface BusinessUpdateData {
   name?: string;
@@ -25,10 +24,18 @@ export class BusinessService {
   constructor(
     private readonly businessRepository: IBusinessRepository,
     private readonly cloudinaryService: CloudinaryService,
+    private readonly authRepository?: Pick<IAuthRepository, 'findUserById'>,
   ) {}
 
   async getBusiness(businessId: string): Promise<Business | null> {
     return this.businessRepository.findById(businessId);
+  }
+
+  async getUserIdentity(userId: string): Promise<{ name: string; email: string } | null> {
+    if (!this.authRepository) return null;
+    const user = await this.authRepository.findUserById(userId);
+    if (!user) return null;
+    return { name: user.name, email: user.email };
   }
 
   async updateBusiness(

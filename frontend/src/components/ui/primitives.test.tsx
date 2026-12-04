@@ -2,7 +2,18 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { Alert, Button, Dialog, Field, Input, RecordCard, Select, Textarea } from './primitives';
+import {
+  Alert,
+  Button,
+  Card,
+  Dialog,
+  ErrorState,
+  Field,
+  Input,
+  RecordCard,
+  Select,
+  Textarea,
+} from './primitives';
 
 describe('primitives', () => {
   it('associates a field error and description with the control', () => {
@@ -203,5 +214,38 @@ describe('primitives', () => {
 
     expect(screen.getByText('Archived variant row').className).toContain('bg-surface-muted');
     expect(screen.getByText('Active variant row').className).toContain('bg-surface');
+  });
+
+  // covers spec 0012 AC-15, AC-18
+  it('forwards aria-labelledby on Card and supports default or custom retryLabel on ErrorState (AC-15, AC-18)', async () => {
+    const user = userEvent.setup();
+    const defaultRetry = vi.fn();
+    const customRetry = vi.fn();
+
+    render(
+      <>
+        <Card aria-labelledby="stock-section-title">
+          <h3 id="stock-section-title">Stock alerts</h3>
+          <p>All stocked</p>
+        </Card>
+        <ErrorState onRetry={defaultRetry}>Initial error</ErrorState>
+        <ErrorState onRetry={customRetry} retryLabel="Retry">
+          Dashboard failed
+        </ErrorState>
+      </>,
+    );
+
+    expect(screen.getByRole('region', { name: 'Stock alerts' })).toBeVisible();
+
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toHaveTextContent('Initial error');
+    expect(alerts[1]).toHaveTextContent('Dashboard failed');
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(defaultRetry).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(customRetry).toHaveBeenCalledTimes(1);
   });
 });

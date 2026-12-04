@@ -13,7 +13,8 @@ describe('Home route redirect', () => {
     redirectMock.mockReset();
   });
 
-  it('redirects temporarily to /dashboard', () => {
+  // covers: AC-1
+  it('redirects temporarily to /dashboard (AC-1)', () => {
     Home();
     expect(redirectMock).toHaveBeenCalledTimes(1);
     expect(redirectMock).toHaveBeenCalledWith('/dashboard');

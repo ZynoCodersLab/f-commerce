@@ -9,12 +9,14 @@ import { handleUnhandledError } from '../middlewares/error-handler.middleware.js
 // Use vi.hoisted to make mocks available before vi.mock factories run
 const {
   getBusinessMock,
+  getUserIdentityMock,
   updateBusinessMock,
   saveDraftMock,
   completeOnboardingMock,
   uploadLogoMock,
 } = vi.hoisted(() => ({
   getBusinessMock: vi.fn(),
+  getUserIdentityMock: vi.fn(),
   updateBusinessMock: vi.fn(),
   saveDraftMock: vi.fn(),
   completeOnboardingMock: vi.fn(),
@@ -28,6 +30,7 @@ vi.mock('../../application/services/business.service.js', () => ({
   BusinessService: vi.fn().mockImplementation(function () {
     return {
       getBusiness: getBusinessMock,
+      getUserIdentity: getUserIdentityMock,
       updateBusiness: updateBusinessMock,
       saveDraft: saveDraftMock,
       completeOnboarding: completeOnboardingMock,
@@ -39,7 +42,8 @@ vi.mock('../../application/services/business.service.js', () => ({
 // Mock Cloudinary service
 vi.mock('../../infrastructure/services/cloudinary.service.js');
 
-// Mock the Drizzle repository
+// Mock the Drizzle repositories
+vi.mock('../../infrastructure/database/drizzle/repositories/auth.repository.js');
 vi.mock('../../infrastructure/database/drizzle/repositories/business.repository.js');
 
 // Mock the auth middleware to inject a controlled user + bypass token verification
@@ -98,6 +102,8 @@ describe('Business Controller - Onboarding Gate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getBusinessMock.mockReset();
+    getUserIdentityMock.mockReset();
+    getUserIdentityMock.mockResolvedValue(null);
     updateBusinessMock.mockReset();
     saveDraftMock.mockReset();
     completeOnboardingMock.mockReset();
@@ -206,6 +212,8 @@ describe('Business Controller - GET /me', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getBusinessMock.mockReset();
+    getUserIdentityMock.mockReset();
+    getUserIdentityMock.mockResolvedValue(null);
     updateBusinessMock.mockReset();
     saveDraftMock.mockReset();
     completeOnboardingMock.mockReset();
@@ -226,12 +234,18 @@ describe('Business Controller - GET /me', () => {
     };
     // Called twice: once by the onboarding gate, once by the route handler
     getBusinessMock.mockResolvedValue(mockBusiness);
+    getUserIdentityMock.mockResolvedValueOnce({
+      name: 'Ziaus Rahman',
+      email: 'ziaus@example.com',
+    });
 
     const res = await request(app).get('/api/business/me').set('x-business-id', 'biz-target');
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.data.name).toBe('Maya Traders');
+    expect(res.body.data.userName).toBe('Ziaus Rahman');
+    expect(res.body.data.userEmail).toBe('ziaus@example.com');
     expect(res.body.data.currency).toBe('USD');
     expect(res.body.data.timezone).toBe('Asia/Dhaka');
     expect(res.body.data.onboardingComplete).toBe(true);
@@ -312,6 +326,8 @@ describe('Business Controller - GET /onboarding', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getBusinessMock.mockReset();
+    getUserIdentityMock.mockReset();
+    getUserIdentityMock.mockResolvedValue(null);
     updateBusinessMock.mockReset();
     saveDraftMock.mockReset();
     completeOnboardingMock.mockReset();
@@ -367,6 +383,8 @@ describe('Business Controller - PUT /me', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getBusinessMock.mockReset();
+    getUserIdentityMock.mockReset();
+    getUserIdentityMock.mockResolvedValue(null);
     updateBusinessMock.mockReset();
     saveDraftMock.mockReset();
     completeOnboardingMock.mockReset();
@@ -535,6 +553,8 @@ describe('Business Controller - PUT /onboarding', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getBusinessMock.mockReset();
+    getUserIdentityMock.mockReset();
+    getUserIdentityMock.mockResolvedValue(null);
     updateBusinessMock.mockReset();
     saveDraftMock.mockReset();
     completeOnboardingMock.mockReset();
@@ -775,6 +795,8 @@ describe('Business Controller - PUT /onboarding/draft', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getBusinessMock.mockReset();
+    getUserIdentityMock.mockReset();
+    getUserIdentityMock.mockResolvedValue(null);
     updateBusinessMock.mockReset();
     saveDraftMock.mockReset();
     completeOnboardingMock.mockReset();
@@ -992,6 +1014,8 @@ describe('Business Controller - POST /logo', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getBusinessMock.mockReset();
+    getUserIdentityMock.mockReset();
+    getUserIdentityMock.mockResolvedValue(null);
     updateBusinessMock.mockReset();
     saveDraftMock.mockReset();
     completeOnboardingMock.mockReset();
@@ -1214,6 +1238,8 @@ describe('Business Controller - Missing audit actor', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getBusinessMock.mockReset();
+    getUserIdentityMock.mockReset();
+    getUserIdentityMock.mockResolvedValue(null);
     updateBusinessMock.mockReset();
     completeOnboardingMock.mockReset();
     uploadLogoMock.mockReset();

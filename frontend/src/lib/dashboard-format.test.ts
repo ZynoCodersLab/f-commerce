@@ -9,7 +9,7 @@ import {
 } from './dashboard-format';
 
 describe('dashboard-format', () => {
-  describe('range helpers', () => {
+  describe('range helpers (AC-13)', () => {
     it('parses valid ranges and defaults missing or unknown values to today', () => {
       expect(parseDashboardRange(null)).toBe('today');
       expect(parseDashboardRange('today')).toBe('today');
@@ -107,6 +107,21 @@ describe('dashboard-format', () => {
         direction: 'up',
         tone: 'positive',
       });
+      expect(compareMetric(-150, -100, 'today')).toEqual({
+        text: '\u221250% vs yesterday',
+        direction: 'down',
+        tone: 'danger',
+      });
+      expect(compareMetric(50, -50, '7d')).toEqual({
+        text: '+200% vs previous 7 days',
+        direction: 'up',
+        tone: 'positive',
+      });
+      expect(compareMetric(-50, 50, 'month')).toEqual({
+        text: '\u2212200% vs same days last month',
+        direction: 'down',
+        tone: 'danger',
+      });
     });
   });
 
@@ -125,6 +140,7 @@ describe('dashboard-format', () => {
   describe('formatUpdatedLabel (AC-14)', () => {
     it('formats relative elapsed minutes without network polling', () => {
       const start = 1_700_000_000_000;
+      expect(formatUpdatedLabel(start, start - 30_000)).toBe('Updated just now');
       expect(formatUpdatedLabel(start, start)).toBe('Updated just now');
       expect(formatUpdatedLabel(start, start + 59_000)).toBe('Updated just now');
       expect(formatUpdatedLabel(start, start + 60_000)).toBe('Updated 1 min ago');

@@ -119,4 +119,22 @@ describe('business response contract', () => {
     expect(BusinessResponseSchema.parse(baseResponse()).data.role).toBeUndefined();
     expect(BusinessResponseSchema.safeParse(baseResponse({ role: 'ADMIN' })).success).toBe(false);
   });
+
+  it('accepts optional userName and userEmail on GET /api/business/me', () => {
+    const withIdentity = BusinessResponseSchema.parse(
+      baseResponse({ userName: 'Ziaus Rahman', userEmail: 'ziaus@example.com' }),
+    );
+    expect(withIdentity.data.userName).toBe('Ziaus Rahman');
+    expect(withIdentity.data.userEmail).toBe('ziaus@example.com');
+
+    const emptyName = BusinessResponseSchema.parse(
+      baseResponse({ userName: '', userEmail: 'ziaus@example.com' }),
+    );
+    expect(emptyName.data.userName).toBe('');
+    expect(emptyName.data.userEmail).toBe('ziaus@example.com');
+
+    const omitted = BusinessResponseSchema.parse(baseResponse());
+    expect(omitted.data.userName).toBeUndefined();
+    expect(omitted.data.userEmail).toBeUndefined();
+  });
 });
