@@ -17,10 +17,12 @@ appLogoStyles.textContent = `
 document.head.append(appLogoStyles);
 
 // The shell only reads settings; the provider has its own suite.
-const { nav, replaceMock, settings } = vi.hoisted(() => ({
+const { nav, replaceMock, confirmActorNameMock, settings } = vi.hoisted(() => ({
   nav: { pathname: '/dashboard' },
   replaceMock: vi.fn(),
+  confirmActorNameMock: vi.fn(),
   settings: {
+    businessId: 'biz-1',
     currency: '',
     timezone: 'Asia/Dhaka',
     name: 'Maya Traders',
@@ -28,7 +30,9 @@ const { nav, replaceMock, settings } = vi.hoisted(() => ({
     role: 'OWNER' as 'OWNER' | 'STAFF' | null,
     userName: 'Ziaus Rahman',
     userEmail: 'ziaus@example.com',
+    needsNameConfirmation: false,
     mounted: false,
+    confirmActorName: vi.fn(),
   },
 }));
 
@@ -55,7 +59,9 @@ describe('AppShell business day', () => {
   beforeEach(() => {
     window.localStorage.clear();
     replaceMock.mockClear();
+    confirmActorNameMock.mockClear();
     nav.pathname = '/dashboard';
+    settings.businessId = 'biz-1';
     settings.currency = '';
     settings.timezone = 'Asia/Dhaka';
     settings.name = 'Maya Traders';
@@ -63,7 +69,9 @@ describe('AppShell business day', () => {
     settings.role = 'OWNER';
     settings.userName = 'Ziaus Rahman';
     settings.userEmail = 'ziaus@example.com';
+    settings.needsNameConfirmation = false;
     settings.mounted = false;
+    settings.confirmActorName = confirmActorNameMock;
 
     // 20:00 UTC is already the next day in Dhaka, so the browser day and the
     // business day disagree at this instant.
@@ -481,5 +489,232 @@ describe('AppShell business day', () => {
     const sidebar = screen.getByRole('complementary', { name: 'Sidebar' });
     expect(within(sidebar).getByText('Staff workspace')).toBeVisible();
     expect(within(sidebar).queryByText('Owner workspace')).toBeNull();
+  });
+
+  // covers spec 0013 AC-11 & AC-12: non-blocking confirmation banner inside AppShell
+  describe('owner name confirmation banner', () => {
+    it('stays hidden when needsNameConfirmation is false', () => {
+      settings.needsNameConfirmation = false;
+      renderShell();
+
+      expect(screen.queryByRole('region', { name: 'Confirm your display name' })).toBeNull();
+    });
+
+    it('renders the accessible banner with empty input, Save, Keep current name, and no dismiss control', () => {
+      settings.userName = 'maya';
+      settings.needsNameConfirmation = true;
+      renderShell();
+
+      const region = screen.getByRole('region', { name: 'Confirm your display name' });
+      expect(region).toBeVisible();
+      expect(within(region).getByText('maya')).toBeVisible();
+
+      const input = within(region).getByLabelText('Your name');
+      expect(input).toHaveAttribute('id', 'confirm-owner-name');
+      expect(input).toHaveAttribute('autocomplete', 'name');
+      expect(input).toHaveAttribute('maxlength', '120');
+      expect(input).toHaveValue('');
+
+      expect(within(region).getByRole('button', { name: 'Save' })).toHaveAttribute(
+        'type',
+        'submit',
+      );
+      expect(within(region).getByRole('button', { name: 'Keep current name' })).toHaveAttribute(
+        'type',
+        'button',
+      );
+      expect(within(region).queryByRole('button', { name: /dismiss|close|later/i })).toBeNull();
+    });
+
+    it('hides Keep current name when the stored userName is blank or fails PersonNameSchema', () => {
+      settings.needsNameConfirmation = true;
+      settings.userName = '   ';
+      const { rerender } = renderShell();
+
+      const region = screen.getByRole('region', { name: 'Confirm your display name' });
+      expect(within(region).queryByRole('button', { name: 'Keep current name' })).toBeNull();
+
+      settings.userName = 'Bad\nName';
+      rerender(
+        <ThemeBoundary>
+          <AppShell>
+            <p>Page content</p>
+          </AppShell>
+        </ThemeBoundary>,
+      );
+      expect(within(region).queryByRole('button', { name: 'Keep current name' })).toBeNull();
+    });
+
+    it('validates Save client-side, disables controls with Saving..., and calls confirmActorName on 200', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const payloadSegment = btoa(JSON.stringify({ userId: 'owner-1' }))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      setAuth({ accessToken: `hdr.${payloadSegment}.sig`, businessId: 'biz-1' });
+
+      let resolvePatch: (response: Response) => void = () => {};
+      const fetchMock = vi.fn(() => new Promise<Response>((resolve) => (resolvePatch = resolve)));
+      vi.stubGlobal('fetch', fetchMock);
+
+      settings.userName = 'maya';
+      settings.needsNameConfirmation = true;
+      renderShell();
+
+      const region = screen.getByRole('region', { name: 'Confirm your display name' });
+      const input = within(region).getByLabelText('Your name');
+      const saveBtn = within(region).getByRole('button', { name: 'Save' });
+
+      // Client validation blocks blank submit and sets aria-invalid + aria-describedby + alert
+      await user.click(saveBtn);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(input).toHaveAttribute('aria-describedby', 'confirm-owner-name-error');
+      expect(within(region).getByRole('alert')).toHaveTextContent('Name is required');
+      expect(input).toHaveFocus();
+
+      // Valid padded Bengali name submits trimmed value and shows busy Saving... state
+      await user.type(input, '  ফারহানা রহমান  ');
+      await user.click(saveBtn);
+
+      expect(input).toBeDisabled();
+      expect(within(region).getByRole('button', { name: 'Saving...' })).toBeDisabled();
+      expect(within(region).getByRole('button', { name: 'Keep current name' })).toBeDisabled();
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/auth/me/name',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: JSON.stringify({ name: 'ফারহানা রহমান' }),
+        }),
+      );
+
+      await act(async () => {
+        resolvePatch(
+          new Response(
+            JSON.stringify({
+              name: 'ফারহানা রহমান',
+              nameConfirmedAt: '2026-12-04T10:00:00.000Z',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      });
+
+      await waitFor(() => {
+        expect(confirmActorNameMock).toHaveBeenCalledWith('ফারহানা রহমান', 'owner-1', 'biz-1');
+      });
+    });
+
+    it('submits trimmed current name with Keeping... busy label when Keep current name is clicked', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      setAuth({ accessToken: 'opaque-tok', businessId: 'biz-1' });
+
+      let resolvePatch: (response: Response) => void = () => {};
+      const fetchMock = vi.fn(() => new Promise<Response>((resolve) => (resolvePatch = resolve)));
+      vi.stubGlobal('fetch', fetchMock);
+
+      settings.userName = '  maya  ';
+      settings.needsNameConfirmation = true;
+      renderShell();
+
+      const region = screen.getByRole('region', { name: 'Confirm your display name' });
+      await user.click(within(region).getByRole('button', { name: 'Keep current name' }));
+
+      expect(within(region).getByRole('button', { name: 'Keeping...' })).toBeDisabled();
+      expect(within(region).getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/auth/me/name',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: JSON.stringify({ name: 'maya' }),
+        }),
+      );
+
+      await act(async () => {
+        resolvePatch(
+          new Response(
+            JSON.stringify({ name: 'maya', nameConfirmedAt: '2026-12-04T10:00:00.000Z' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      });
+
+      await waitFor(() => {
+        expect(confirmActorNameMock).toHaveBeenCalledWith('maya', null, 'biz-1');
+      });
+    });
+
+    it('re-enables controls, keeps typed text, and announces exact errors for 400, 401, 404, 429, 500, unexpected status, and network failure', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      setAuth({ accessToken: 'tok', businessId: 'biz-1' });
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ error: 'VALIDATION_ERROR', message: 'Server invalid name' }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+        // 401 triggers refresh -> refresh unavailable (500) -> 401 returned to banner
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 }),
+        )
+        .mockResolvedValueOnce(new Response('refresh down', { status: 503 }))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: 'NOT_FOUND', message: 'User not found' }), {
+            status: 404,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              error: 'RATE_LIMITED',
+              message: 'Too many requests. Please try again later.',
+            }),
+            { status: 429, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: 'INTERNAL_ERROR', message: 'boom' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+        .mockRejectedValueOnce(new Error('network down'));
+      vi.stubGlobal('fetch', fetchMock);
+
+      settings.userName = 'maya';
+      settings.needsNameConfirmation = true;
+      renderShell();
+
+      const region = screen.getByRole('region', { name: 'Confirm your display name' });
+      const input = within(region).getByLabelText('Your name');
+      const saveBtn = within(region).getByRole('button', { name: 'Save' });
+
+      await user.type(input, 'Farhana Rahman');
+
+      const expectedMessages = [
+        'Server invalid name',
+        'Your session expired. Sign in again to save your name.',
+        'User not found',
+        'Too many requests. Please try again later.',
+        'Could not save your name. Please try again.',
+        'Could not save your name. Please try again.',
+        'Could not save your name. Please try again.',
+      ];
+
+      for (const expected of expectedMessages) {
+        await user.click(saveBtn);
+        expect(await within(region).findByRole('alert')).toHaveTextContent(expected);
+        expect(input).toHaveValue('Farhana Rahman');
+        expect(input).toBeEnabled();
+        expect(saveBtn).toBeEnabled();
+      }
+      expect(confirmActorNameMock).not.toHaveBeenCalled();
+    });
   });
 });

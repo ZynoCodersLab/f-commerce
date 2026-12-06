@@ -134,6 +134,8 @@ businessRouter.get(
       const role = requestContext.getStore()?.role;
       const actorUserId = getActorUserId(req);
       const actorIdentity = actorUserId ? await businessService.getUserIdentity(actorUserId) : null;
+      const needsNameConfirmation =
+        role === 'OWNER' && actorIdentity !== null && actorIdentity.nameConfirmedAt === null;
 
       res.status(200).json({
         success: true,
@@ -148,6 +150,7 @@ businessRouter.get(
           ...(actorIdentity
             ? { userName: actorIdentity.name, userEmail: actorIdentity.email }
             : {}),
+          needsNameConfirmation,
           onboardingDraft: business.onboardingDraft,
         },
         message: 'Business profile retrieved',

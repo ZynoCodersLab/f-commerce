@@ -323,12 +323,24 @@ describe('BusinessService', () => {
   });
 
   describe('getUserIdentity', () => {
-    it('returns the signed in user name and email when auth repository is wired and null otherwise', async () => {
+    it('returns the signed in user name, email, and nameConfirmedAt when auth repository is wired and null otherwise', async () => {
       expect(await businessService.getUserIdentity(ACTOR_USER_ID)).toBeNull();
 
+      const confirmedAt = new Date('2026-12-04T09:00:00.000Z');
       const findUserById = vi
         .fn()
-        .mockResolvedValueOnce({ id: ACTOR_USER_ID, name: 'Ziaus Rahman', email: 'z@example.com' })
+        .mockResolvedValueOnce({
+          id: ACTOR_USER_ID,
+          name: 'Ziaus Rahman',
+          email: 'z@example.com',
+          nameConfirmedAt: confirmedAt,
+        })
+        .mockResolvedValueOnce({
+          id: ACTOR_USER_ID,
+          name: 'ziaus',
+          email: 'ziaus@example.com',
+          nameConfirmedAt: null,
+        })
         .mockResolvedValueOnce(null);
       const serviceWithAuth = new BusinessService(mockBusinessRepository, mockCloudinaryService, {
         findUserById,
@@ -337,6 +349,12 @@ describe('BusinessService', () => {
       expect(await serviceWithAuth.getUserIdentity(ACTOR_USER_ID)).toEqual({
         name: 'Ziaus Rahman',
         email: 'z@example.com',
+        nameConfirmedAt: confirmedAt,
+      });
+      expect(await serviceWithAuth.getUserIdentity(ACTOR_USER_ID)).toEqual({
+        name: 'ziaus',
+        email: 'ziaus@example.com',
+        nameConfirmedAt: null,
       });
       expect(await serviceWithAuth.getUserIdentity('missing-user')).toBeNull();
     });

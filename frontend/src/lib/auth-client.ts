@@ -5,6 +5,16 @@ const BUSINESS_ID_KEY = 'businessId';
 
 type AuthListener = () => void;
 const authListeners = new Set<AuthListener>();
+let authSessionGeneration = 0;
+
+/**
+ * Monotonically increasing counter bumped on sign in, sign out, and business
+ * switches (`setAuth` / `clearAuth`), but not on silent token refreshes.
+ * Consumers with non-JWT tokens use it to detect session changes across awaits.
+ */
+export function getAuthSessionGeneration(): number {
+  return authSessionGeneration;
+}
 
 /** Notify the shared business settings provider when the active auth changes. */
 export function subscribeToAuth(listener: AuthListener): () => void {
@@ -24,6 +34,7 @@ export interface AuthUser {
 }
 
 export function setAuth(user: AuthUser): void {
+  authSessionGeneration += 1;
   localStorage.setItem(TOKEN_KEY, user.accessToken);
   localStorage.setItem(BUSINESS_ID_KEY, user.businessId);
   notifyAuthChange();
@@ -37,6 +48,7 @@ export function getAuth(): AuthUser | null {
 }
 
 export function clearAuth(): void {
+  authSessionGeneration += 1;
   const businessId = localStorage.getItem(BUSINESS_ID_KEY);
   if (businessId) removeBusinessSettingsCache(businessId);
 
@@ -139,12 +151,15 @@ function requestPath(input: RequestInfo): string {
 }
 
 /**
- * Auth routes answer 401 for a bad credential or an expired refresh cookie.
- * That is the answer the caller asked for, so it must not trigger a refresh
- * and replay the request.
+ * Credential and session auth routes answer 401 for bad credentials or an
+ * expired refresh cookie. That is the answer the caller asked for, so it must
+ * not trigger a refresh and replay the request. Protected profile routes under
+ * `/api/auth/me` use normal access tokens and do refresh on 401 (spec 0013 AC-11).
  */
 function isAuthEndpoint(input: RequestInfo): boolean {
-  return requestPath(input).startsWith('/api/auth/');
+  const path = requestPath(input);
+  if (!path.startsWith('/api/auth/')) return false;
+  return path !== '/api/auth/me' && !path.startsWith('/api/auth/me/');
 }
 
 async function readAccessToken(response: Response): Promise<string | null> {
@@ -223,8 +238,9 @@ async function sendWithAuth(input: RequestInfo, init?: RequestInit): Promise<Res
  * Adds the session headers and sends the request. A 401 refreshes the access
  * token once and replays the request once. A rejected refresh clears the
  * session; an unreachable refresh keeps it, so a later request can try again.
- * Auth routes are never refreshed, because their 401 is the answer the caller
- * asked for.
+ * Credential and session auth routes are never refreshed, because their 401 is
+ * the answer the caller asked for; protected profile routes under
+ * `/api/auth/me` do refresh.
  */
 export async function apiFetch(input: RequestInfo, init?: RequestInit): Promise<Response> {
   let response = await sendWithAuth(input, init);

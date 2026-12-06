@@ -237,6 +237,7 @@ describe('Business Controller - GET /me', () => {
     getUserIdentityMock.mockResolvedValueOnce({
       name: 'Ziaus Rahman',
       email: 'ziaus@example.com',
+      nameConfirmedAt: new Date('2026-12-04T09:00:00.000Z'),
     });
 
     const res = await request(app).get('/api/business/me').set('x-business-id', 'biz-target');
@@ -246,6 +247,7 @@ describe('Business Controller - GET /me', () => {
     expect(res.body.data.name).toBe('Maya Traders');
     expect(res.body.data.userName).toBe('Ziaus Rahman');
     expect(res.body.data.userEmail).toBe('ziaus@example.com');
+    expect(res.body.data.needsNameConfirmation).toBe(false);
     expect(res.body.data.currency).toBe('USD');
     expect(res.body.data.timezone).toBe('Asia/Dhaka');
     expect(res.body.data.onboardingComplete).toBe(true);
@@ -256,6 +258,69 @@ describe('Business Controller - GET /me', () => {
       country: 'Bangladesh',
     });
     expect(res.body.message).toBe('Business profile retrieved');
+  });
+
+  // covers spec 0013 AC-6: needsNameConfirmation is true only for unconfirmed active OWNER
+  it('sets needsNameConfirmation true for unconfirmed OWNER and false for confirmed OWNER or STAFF', async () => {
+    const mockBusiness = {
+      id: 'biz-target',
+      name: 'Maya Traders',
+      currency: 'BDT',
+      timezone: 'Asia/Dhaka',
+      logoUrl: null,
+      address: { street: '1 Main St', city: 'Dhaka', country: 'Bangladesh' },
+      onboardingComplete: true,
+      onboardingDraft: null,
+    };
+    getBusinessMock.mockResolvedValue(mockBusiness);
+
+    // Unconfirmed OWNER -> true
+    vi.mocked(requestContext.getStore).mockReturnValueOnce({
+      businessId: 'biz-target',
+      role: 'OWNER',
+    });
+    getUserIdentityMock.mockResolvedValueOnce({
+      name: 'maya',
+      email: 'maya@shop.com',
+      nameConfirmedAt: null,
+    });
+    const unconfirmedOwner = await request(app)
+      .get('/api/business/me')
+      .set('x-business-id', 'biz-target');
+    expect(unconfirmedOwner.status).toBe(200);
+    expect(unconfirmedOwner.body.data.needsNameConfirmation).toBe(true);
+
+    // Confirmed OWNER -> false
+    vi.mocked(requestContext.getStore).mockReturnValueOnce({
+      businessId: 'biz-target',
+      role: 'OWNER',
+    });
+    getUserIdentityMock.mockResolvedValueOnce({
+      name: 'Maya Rahman',
+      email: 'maya@shop.com',
+      nameConfirmedAt: new Date('2026-12-04T09:00:00.000Z'),
+    });
+    const confirmedOwner = await request(app)
+      .get('/api/business/me')
+      .set('x-business-id', 'biz-target');
+    expect(confirmedOwner.status).toBe(200);
+    expect(confirmedOwner.body.data.needsNameConfirmation).toBe(false);
+
+    // Unconfirmed STAFF -> false
+    vi.mocked(requestContext.getStore).mockReturnValueOnce({
+      businessId: 'biz-other',
+      role: 'STAFF',
+    });
+    getUserIdentityMock.mockResolvedValueOnce({
+      name: 'staff',
+      email: 'staff@shop.com',
+      nameConfirmedAt: null,
+    });
+    const unconfirmedStaff = await request(app)
+      .get('/api/business/me')
+      .set('x-business-id', 'biz-other');
+    expect(unconfirmedStaff.status).toBe(200);
+    expect(unconfirmedStaff.body.data.needsNameConfirmation).toBe(false);
   });
 
   // covers AC-1: returns null logoUrl as null, not undefined

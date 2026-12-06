@@ -14,6 +14,7 @@ export * from './customer.js';
 export * from './dashboard.js';
 export * from './datetime.js';
 export * from './email.js';
+export * from './name.js';
 export * from './order.js';
 export * from './payment.js';
 export * from './product.js';

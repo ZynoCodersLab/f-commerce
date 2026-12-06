@@ -6,6 +6,7 @@ export interface IAuthRepository {
   createBusiness(name: string): Promise<{ _id: string; name: string }>;
   findUserById(userId: string): Promise<User | null>;
   updateUser(userId: string, data: Partial<User>): Promise<void>;
+  updateUserName(userId: string, name: string, confirmedAt: Date): Promise<User | null>;
   createBusinessMember(data: {
     businessId: string;
     userId: string;

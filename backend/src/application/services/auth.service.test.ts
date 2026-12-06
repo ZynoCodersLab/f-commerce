@@ -4,7 +4,7 @@ import { IAuthRepository } from '../../domain/repositories/auth.repository.js';
 import { User } from '../../domain/entities/user.entity.js';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
-import { DuplicateEmailError, UnauthorizedError } from '../../domain/errors.js';
+import { DuplicateEmailError, NotFoundError, UnauthorizedError } from '../../domain/errors.js';
 
 vi.mock('bcrypt');
 vi.mock('jsonwebtoken');
@@ -22,6 +22,7 @@ describe('AuthService', () => {
       createBusiness: vi.fn(),
       findUserById: vi.fn(),
       updateUser: vi.fn(),
+      updateUserName: vi.fn(),
       createBusinessMember: vi.fn(),
       findBusinessMember: vi.fn(),
       findUserBusinesses: vi.fn(),
@@ -42,6 +43,7 @@ describe('AuthService', () => {
       ).rejects.toThrow(DuplicateEmailError);
     });
 
+    // covers AC-3: registration stores trimmed names and confirms the owner name.
     it('creates user, business, member, and tokens successfully', async () => {
       mockAuthRepository.findUserByEmail.mockResolvedValueOnce(null);
       vi.mocked(bcrypt.genSalt).mockResolvedValueOnce('salt' as never);
@@ -59,13 +61,17 @@ describe('AuthService', () => {
       const result = await authService.register(
         '  Test@TEST.com  ',
         'pass',
-        'Test User',
-        'Test Biz',
+        '  Test User  ',
+        '  Test Biz  ',
       );
 
       expect(mockAuthRepository.findUserByEmail).toHaveBeenCalledWith('test@test.com');
       expect(mockAuthRepository.createUser).toHaveBeenCalledWith(
-        expect.objectContaining({ email: 'test@test.com' }),
+        expect.objectContaining({
+          email: 'test@test.com',
+          name: 'Test User',
+          nameConfirmedAt: expect.any(Date),
+        }),
       );
       expect(mockAuthRepository.createBusiness).toHaveBeenCalledWith('Test Biz');
       expect(mockAuthRepository.createBusinessMember).toHaveBeenCalledWith(
@@ -81,12 +87,60 @@ describe('AuthService', () => {
       vi.mocked(bcrypt.hash).mockResolvedValueOnce('hashed_pass' as never);
       const violation = Object.assign(new Error('duplicate key value violates unique constraint'), {
         code: '23505',
+        constraint: 'users_email_lower_unq',
       });
       mockAuthRepository.createUser.mockRejectedValueOnce(violation);
 
       await expect(
         authService.register('dup@example.com', 'pass', 'Dup User', 'Dup Biz'),
       ).rejects.toThrow(DuplicateEmailError);
+    });
+
+    it('turns the legacy email unique violation into a conflict', async () => {
+      mockAuthRepository.findUserByEmail.mockResolvedValueOnce(null);
+      vi.mocked(bcrypt.genSalt).mockResolvedValueOnce('salt' as never);
+      vi.mocked(bcrypt.hash).mockResolvedValueOnce('hashed_pass' as never);
+      const violation = Object.assign(new Error('duplicate key value violates unique constraint'), {
+        code: '23505',
+        constraint: 'users_email_unique',
+      });
+      mockAuthRepository.createUser.mockRejectedValueOnce(violation);
+
+      await expect(
+        authService.register('dup@example.com', 'pass', 'Dup User', 'Dup Biz'),
+      ).rejects.toThrow(DuplicateEmailError);
+      expect(mockAuthRepository.createBusiness).not.toHaveBeenCalled();
+    });
+
+    it('does not turn unrelated unique violations into duplicate email conflicts', async () => {
+      mockAuthRepository.findUserByEmail.mockResolvedValueOnce(null);
+      vi.mocked(bcrypt.genSalt).mockResolvedValueOnce('salt' as never);
+      vi.mocked(bcrypt.hash).mockResolvedValueOnce('hashed_pass' as never);
+      const violation = Object.assign(new Error('duplicate key value violates unique constraint'), {
+        code: '23505',
+        constraint: 'unrelated_unique_constraint',
+      });
+      mockAuthRepository.createUser.mockRejectedValueOnce(violation);
+
+      await expect(
+        authService.register('new@example.com', 'pass', 'New User', 'New Biz'),
+      ).rejects.toBe(violation);
+      expect(mockAuthRepository.createBusiness).not.toHaveBeenCalled();
+    });
+
+    it('keeps a unique violation without a constraint name as a server error', async () => {
+      mockAuthRepository.findUserByEmail.mockResolvedValueOnce(null);
+      vi.mocked(bcrypt.genSalt).mockResolvedValueOnce('salt' as never);
+      vi.mocked(bcrypt.hash).mockResolvedValueOnce('hashed_pass' as never);
+      const violation = Object.assign(new Error('duplicate key value violates unique constraint'), {
+        code: '23505',
+      });
+      mockAuthRepository.createUser.mockRejectedValueOnce(violation);
+
+      await expect(
+        authService.register('new@example.com', 'pass', 'New User', 'New Biz'),
+      ).rejects.toBe(violation);
+      expect(mockAuthRepository.createBusiness).not.toHaveBeenCalled();
     });
   });
 
@@ -179,6 +233,38 @@ describe('AuthService', () => {
       expect(mockAuthRepository.createUser).toHaveBeenCalled();
       expect(mockAuthRepository.createBusiness).toHaveBeenCalled();
     });
+
+    it.each(['users_email_lower_unq', 'users_email_unique'])(
+      'turns a wrapped %s race into a duplicate email conflict',
+      async (constraint) => {
+        mockAuthRepository.findUserByEmail.mockResolvedValueOnce(null);
+        const driverError = Object.assign(new Error('duplicate key value'), {
+          code: '23505',
+          constraint,
+        });
+        const violation = new Error('Could not create user', { cause: driverError });
+        mockAuthRepository.createUser.mockRejectedValueOnce(violation);
+
+        await expect(
+          authService.oauthLogin('new@example.com', 'New User', 'google', 'g123'),
+        ).rejects.toThrow(DuplicateEmailError);
+        expect(mockAuthRepository.createBusiness).not.toHaveBeenCalled();
+      },
+    );
+
+    it('preserves an unrelated unique violation when creating an OAuth user', async () => {
+      mockAuthRepository.findUserByEmail.mockResolvedValueOnce(null);
+      const violation = Object.assign(new Error('duplicate key value'), {
+        code: '23505',
+        constraint: 'unrelated_unique_constraint',
+      });
+      mockAuthRepository.createUser.mockRejectedValueOnce(violation);
+
+      await expect(
+        authService.oauthLogin('new@example.com', 'New User', 'google', 'g123'),
+      ).rejects.toBe(violation);
+      expect(mockAuthRepository.createBusiness).not.toHaveBeenCalled();
+    });
   });
 
   describe('refresh', () => {
@@ -255,11 +341,13 @@ describe('AuthService', () => {
   });
 
   describe('getProfile', () => {
-    it('returns the user and only active businesses', async () => {
+    it('returns the user with nameConfirmedAt and only active businesses (AC-6)', async () => {
+      const confirmedAt = new Date('2026-12-04T08:00:00.000Z');
       mockAuthRepository.findUserById.mockResolvedValueOnce({
         id: 'u1',
         email: 'e',
         name: 'n',
+        nameConfirmedAt: confirmedAt,
         isActive: true,
       } as User);
       mockAuthRepository.findUserBusinesses.mockResolvedValueOnce([
@@ -269,8 +357,67 @@ describe('AuthService', () => {
 
       const result = await authService.getProfile('u1');
 
-      expect(result.user).toEqual({ id: 'u1', email: 'e', name: 'n', isActive: true });
+      expect(result.user).toEqual({
+        id: 'u1',
+        email: 'e',
+        name: 'n',
+        isActive: true,
+        nameConfirmedAt: confirmedAt.toISOString(),
+      });
       expect(result.businesses).toHaveLength(1);
+    });
+
+    it('returns null nameConfirmedAt when the user name is unconfirmed (AC-6)', async () => {
+      mockAuthRepository.findUserById.mockResolvedValueOnce({
+        id: 'u1',
+        email: 'e',
+        name: 'e',
+        nameConfirmedAt: null,
+        isActive: true,
+      } as User);
+      mockAuthRepository.findUserBusinesses.mockResolvedValueOnce([]);
+
+      const result = await authService.getProfile('u1');
+
+      expect(result.user.nameConfirmedAt).toBeNull();
+    });
+  });
+
+  describe('updateOwnName', () => {
+    it('trims the name and updates with one confirmedAt timestamp (AC-7)', async () => {
+      mockAuthRepository.updateUserName.mockImplementationOnce(
+        async (_id, trimmed, confirmedAt) => {
+          return {
+            id: 'u1',
+            email: 'owner@shop.com',
+            name: trimmed,
+            nameConfirmedAt: confirmedAt,
+            oauth: [],
+            isActive: true,
+            createdAt: confirmedAt,
+            updatedAt: confirmedAt,
+          };
+        },
+      );
+
+      const result = await authService.updateOwnName('u1', '  Farhana Rahman  ');
+
+      expect(mockAuthRepository.updateUserName).toHaveBeenCalledWith(
+        'u1',
+        'Farhana Rahman',
+        expect.any(Date),
+      );
+      const passedDate = mockAuthRepository.updateUserName.mock.calls[0][2];
+      expect(result).toEqual({
+        name: 'Farhana Rahman',
+        nameConfirmedAt: passedDate.toISOString(),
+      });
+    });
+
+    it('throws NotFoundError when user is missing or inactive (AC-7)', async () => {
+      mockAuthRepository.updateUserName.mockResolvedValueOnce(null);
+
+      await expect(authService.updateOwnName('missing', 'Farhana')).rejects.toThrow(NotFoundError);
     });
   });
 });

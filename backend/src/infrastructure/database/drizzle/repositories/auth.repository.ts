@@ -11,6 +11,7 @@ function toUser(row: typeof users.$inferSelect): User {
     email: row.email,
     passwordHash: row.passwordHash ?? undefined,
     name: row.name,
+    nameConfirmedAt: row.nameConfirmedAt ?? null,
     oauth: row.oauth,
     isActive: row.isActive,
     createdAt: row.createdAt,
@@ -39,6 +40,7 @@ export class DrizzleAuthRepository implements IAuthRepository {
       .values({
         email: normaliseEmail(userData.email ?? ''),
         name: userData.name ?? '',
+        nameConfirmedAt: userData.nameConfirmedAt ?? null,
         passwordHash: userData.passwordHash ?? null,
         oauth: userData.oauth ?? [],
         isActive: userData.isActive ?? true,
@@ -55,10 +57,24 @@ export class DrizzleAuthRepository implements IAuthRepository {
     if (data.email !== undefined) changes.email = normaliseEmail(data.email);
     if (data.passwordHash !== undefined) changes.passwordHash = data.passwordHash;
     if (data.name !== undefined) changes.name = data.name;
+    if (data.nameConfirmedAt !== undefined) changes.nameConfirmedAt = data.nameConfirmedAt;
     if (data.oauth !== undefined) changes.oauth = data.oauth;
     if (data.isActive !== undefined) changes.isActive = data.isActive;
 
     await getDb().update(users).set(changes).where(eq(users.id, userId));
+  }
+
+  async updateUserName(userId: string, name: string, confirmedAt: Date): Promise<User | null> {
+    const result = await getDb()
+      .update(users)
+      .set({
+        name,
+        nameConfirmedAt: confirmedAt,
+        updatedAt: confirmedAt,
+      })
+      .where(and(eq(users.id, userId), eq(users.isActive, true)))
+      .returning();
+    return result.length > 0 ? toUser(result[0]) : null;
   }
 
   async createBusiness(name: string): Promise<{ _id: string; name: string }> {

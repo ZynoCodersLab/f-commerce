@@ -5,6 +5,7 @@ import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
   ReactNode,
+  Ref,
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from 'react';
@@ -23,8 +24,16 @@ const buttonVariants: Record<ButtonVariant, string> = {
   danger: 'bg-danger text-on-danger hover:bg-danger-strong',
 };
 
-const controlClassName =
-  'min-h-11 rounded-md border border-border bg-surface px-3 text-base text-ink outline-none transition-colors placeholder:text-muted focus-visible:border-sky focus-visible:ring-2 focus-visible:ring-sky/30 disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-muted';
+const baseControlClassName =
+  'min-h-11 rounded-md border bg-surface px-3 text-base text-ink outline-none transition-colors placeholder:text-muted focus-visible:ring-2 disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-muted';
+
+const defaultControlBorderClassName =
+  'border-border focus-visible:border-sky focus-visible:ring-sky/30';
+
+const invalidControlBorderClassName =
+  'border-danger focus-visible:border-danger focus-visible:ring-danger/30';
+
+const controlClassName = `${baseControlClassName} ${defaultControlBorderClassName}`;
 
 export function Button({ className = '', variant = 'primary', ...props }: ButtonProps) {
   return (
@@ -48,11 +57,21 @@ export function IconButton({ label, className = '', ...props }: ButtonProps & { 
   return <Button {...props} className={`min-w-11 px-2 ${className}`} aria-label={label} />;
 }
 
-export function Input({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({
+  className = '',
+  ref,
+  ...props
+}: InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement> }) {
   const field = useContext(FieldControlContext);
+  const isInvalid = Boolean(
+    props['aria-invalid'] === true ||
+    props['aria-invalid'] === 'true' ||
+    (props['aria-invalid'] === undefined && field?.invalid),
+  );
   return (
     <input
-      className={`${controlClassName} w-full ${className}`}
+      ref={ref}
+      className={`${baseControlClassName} ${isInvalid ? invalidControlBorderClassName : defaultControlBorderClassName} w-full ${className}`}
       {...props}
       id={props.id ?? field?.id}
       aria-describedby={

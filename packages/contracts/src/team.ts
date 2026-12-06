@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { IsoDateTimeSchema } from './datetime.js';
 import { EmailSchema } from './email.js';
+import { PersonNameSchema } from './name.js';
 
 /** Roles a membership can hold. */
 export const TeamRoleEnum = z.enum(['OWNER', 'STAFF']);
@@ -70,7 +71,7 @@ export const InviteCreateSchema = z.object({
 });
 
 export const InviteAcceptSchema = z.object({
-  name: z.string().trim().min(1, 'Name is required').max(120).optional(),
+  name: PersonNameSchema.optional(),
   /**
    * Required only when the invitation creates an account or fills in a
    * password for an account that has none. The service enforces that rule

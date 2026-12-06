@@ -21,6 +21,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Badge, Button, Sheet } from '@/components/ui/primitives';
 import { ThemeToggle } from '@/components/theme/theme';
 import { useBusinessSettings } from '@/components/business/business-settings-provider';
+import { OwnerNameBanner } from '@/components/shell/owner-name-banner';
 import { logout } from '@/lib/auth-client';
 import { formatBusinessDayLabel, formatBusinessGreeting, todayInTimeZone } from '@/lib/timezone';
 
@@ -203,6 +204,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [moreSource, setMoreSource] = useState<'desktop' | 'mobile' | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const {
+    businessId,
     currency,
     timezone,
     name: businessName,
@@ -210,6 +212,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     role,
     userName,
     userEmail,
+    needsNameConfirmation,
     mounted,
   } = useBusinessSettings();
   const businessDay = mounted ? todayInTimeZone(timezone) : null;
@@ -322,6 +325,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         <main className="mx-auto max-w-7xl px-4 pb-28 pt-8 sm:px-6 lg:px-10 lg:pb-10">
+          {needsNameConfirmation ? <OwnerNameBanner key={`${businessId}:${userEmail}`} /> : null}
           {children}
         </main>
 

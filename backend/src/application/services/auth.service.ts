@@ -5,7 +5,7 @@ import { IAuthRepository } from '../../domain/repositories/auth.repository.js';
 import { config } from '../../infrastructure/config.js';
 import { User } from '../../domain/entities/user.entity.js';
 import { DuplicateEmailError, UnauthorizedError, NotFoundError } from '../../domain/errors.js';
-import { isUniqueViolation } from './database-errors.js';
+import { uniqueViolationConstraint } from './database-errors.js';
 import { normaliseEmail } from '../../domain/email.js';
 
 export interface AuthTokens {
@@ -23,6 +23,8 @@ export class AuthService {
     businessName: string,
   ): Promise<AuthTokens> {
     email = normaliseEmail(email);
+    const trimmedName = name.trim();
+    const trimmedBusinessName = businessName.trim();
     const existingUser = await this.authRepository.findUserByEmail(email);
     if (existingUser) {
       throw new DuplicateEmailError('Email already exists');
@@ -36,7 +38,8 @@ export class AuthService {
       user = await this.authRepository.createUser({
         email,
         passwordHash: hashed,
-        name,
+        name: trimmedName,
+        nameConfirmedAt: new Date(),
         oauth: [],
         isActive: true,
       });
@@ -44,11 +47,14 @@ export class AuthService {
       // Two registrations for the same address, in different letter cases, can
       // both pass the check above and collide on the lower email unique index.
       // The loser answers 409, not an opaque 500.
-      if (isUniqueViolation(error)) throw new DuplicateEmailError('Email already exists');
+      const constraint = uniqueViolationConstraint(error);
+      if (constraint === 'users_email_lower_unq' || constraint === 'users_email_unique') {
+        throw new DuplicateEmailError('Email already exists');
+      }
       throw error;
     }
 
-    const business = await this.authRepository.createBusiness(businessName);
+    const business = await this.authRepository.createBusiness(trimmedBusinessName);
 
     await this.authRepository.createBusinessMember({
       businessId: business._id,
@@ -103,7 +109,10 @@ export class AuthService {
       } catch (error) {
         // The same address can race two first time OAuth logins; the loser sees
         // the existing account conflict instead of a 500.
-        if (isUniqueViolation(error)) throw new DuplicateEmailError('Email already exists');
+        const constraint = uniqueViolationConstraint(error);
+        if (constraint === 'users_email_lower_unq' || constraint === 'users_email_unique') {
+          throw new DuplicateEmailError('Email already exists');
+        }
         throw error;
       }
 
@@ -220,8 +229,30 @@ export class AuthService {
     const businesses = memberships.filter((membership) => membership.status === 'ACTIVE');
 
     return {
-      user: { id: user.id, email: user.email, name: user.name, isActive: user.isActive },
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        isActive: user.isActive,
+        nameConfirmedAt: user.nameConfirmedAt ? user.nameConfirmedAt.toISOString() : null,
+      },
       businesses,
+    };
+  }
+
+  async updateOwnName(
+    userId: string,
+    name: string,
+  ): Promise<{ name: string; nameConfirmedAt: string }> {
+    const trimmedName = name.trim();
+    const confirmedAt = new Date();
+    const updated = await this.authRepository.updateUserName(userId, trimmedName, confirmedAt);
+    if (!updated) {
+      throw new NotFoundError('User not found');
+    }
+    return {
+      name: updated.name,
+      nameConfirmedAt: (updated.nameConfirmedAt ?? confirmedAt).toISOString(),
     };
   }
 }

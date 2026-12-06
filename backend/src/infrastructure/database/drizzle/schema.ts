@@ -45,6 +45,7 @@ export const users = pgTable(
     email: text('email').notNull().unique(),
     passwordHash: text('password_hash'),
     name: text('name').notNull(),
+    nameConfirmedAt: timestamp('name_confirmed_at', { withTimezone: true }),
     oauth: jsonb('oauth').$type<{ provider: string; providerId: string }[]>().notNull().default([]),
     isActive: boolean('is_active').notNull().default(true),
     ...timestamps,

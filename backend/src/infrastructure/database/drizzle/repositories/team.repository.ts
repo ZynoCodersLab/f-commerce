@@ -681,12 +681,26 @@ export class DrizzleTeamRepository implements ITeamRepository {
         const storedName = row?.name.trim() ?? '';
         name = trimmedRequestedName || storedName || input.name;
 
-        const changes: { name?: string; passwordHash?: string; updatedAt: Date } = {
+        const changes: {
+          name?: string;
+          nameConfirmedAt?: Date;
+          passwordHash?: string;
+          updatedAt: Date;
+        } = {
           updatedAt: now,
         };
-        if (name !== storedName) changes.name = name;
+        if (trimmedRequestedName) {
+          changes.name = trimmedRequestedName;
+          changes.nameConfirmedAt = now;
+        } else if (name !== storedName) {
+          changes.name = name;
+        }
         if (input.passwordHash) changes.passwordHash = input.passwordHash;
-        if (changes.name !== undefined || changes.passwordHash !== undefined) {
+        if (
+          changes.name !== undefined ||
+          changes.nameConfirmedAt !== undefined ||
+          changes.passwordHash !== undefined
+        ) {
           await tx.update(users).set(changes).where(eq(users.id, userId));
         }
       } else {
@@ -695,6 +709,7 @@ export class DrizzleTeamRepository implements ITeamRepository {
           .values({
             email,
             name: trimmedRequestedName || input.name,
+            nameConfirmedAt: trimmedRequestedName ? now : null,
             passwordHash: input.passwordHash ?? null,
             oauth: [],
             isActive: true,
