@@ -306,11 +306,12 @@ Self serve forgot password flow from the sign in screen so an owner or staff mem
 
 - [x] Design it (spec): `/architect password reset`
       Spec [0014](../specs/0014-password-reset/index.md)
-- [ ] Build it: `/develop password reset`
+- [x] Build it: `/develop password reset`
   - [x] Data and contracts: `password_reset_tokens` migration, shared `NewPasswordSchema` on register and invite accept, reset schemas, TTL constant, and token helpers (AC-4, AC-5, AC-6, AC-18)
   - [x] Thin reset thread end to end: request and queue, worker issue and send, verify, transactional confirm with refresh revocation, minimal pages, and the sign in link and success message (AC-1, AC-2, AC-3, AC-4, AC-7, AC-8, AC-9)
   - [x] Harden: user row locks, serialised refresh, retry safe token reuse, rate limiters, `503` path, response headers, error envelope, and JSON logs (AC-6, AC-8, AC-11, AC-12, AC-14, AC-15, AC-16)
-  - [ ] Emails and screens: device, timezone, and IP lines, the password changed email, full screen copy, Send again countdown, page headers, and accessibility (AC-4, AC-10, AC-13, AC-15, AC-17)
+  - [x] Emails and screens: device, timezone, and IP lines, the password changed email, full screen copy, Send again countdown, page headers, and accessibility (AC-4, AC-10, AC-13, AC-15, AC-17)
+        Code in `packages/contracts/src/auth.ts`, `packages/contracts/src/team.ts`, `backend/drizzle/migrations/0014_password_reset_tokens.sql`, `backend/src/domain/password-reset-token.ts`, `backend/src/domain/user-agent.ts`, `backend/src/domain/repositories/password-reset.repository.ts`, `backend/src/infrastructure/database/drizzle/repositories/password-reset.repository.ts`, `backend/src/infrastructure/database/drizzle/repositories/auth.repository.ts`, `backend/src/application/services/auth.service.ts`, `backend/src/application/services/password-reset.service.ts`, `backend/src/application/services/password-reset-job.ts`, `backend/src/application/services/password-reset-logger.ts`, `backend/src/application/services/password-reset-worker.ts`, `backend/src/infrastructure/queue/password-reset-queue.ts`, `backend/src/infrastructure/services/password-reset-email.ts`, `backend/src/infrastructure/services/resend-email.service.ts`, `backend/src/presentation/middlewares/password-reset-rate-limit.middleware.ts`, `backend/src/presentation/controllers/password-reset.controller.ts`, `backend/src/server.ts`, `backend/src/worker.ts`, `frontend/next.config.ts`, `frontend/src/lib/password-reset-client.ts`, `frontend/src/components/auth/auth-page-frame.tsx`, `frontend/src/app/login/page.tsx`, `frontend/src/app/forgot-password/page.tsx`, `frontend/src/app/reset-password/page.tsx`
 - [ ] Verify it: `/check verify password reset`
 - [ ] Test it: `/test password reset`
 - [ ] Review it (fresh model): `/check review password reset`

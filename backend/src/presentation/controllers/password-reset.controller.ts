@@ -11,7 +11,10 @@ import { PasswordResetService } from '../../application/services/password-reset.
 import type { PasswordResetLinkJobData } from '../../application/services/password-reset-job.js';
 import { logPasswordResetEvent } from '../../application/services/password-reset-logger.js';
 import { DrizzlePasswordResetRepository } from '../../infrastructure/database/drizzle/repositories/password-reset.repository.js';
-import { enqueuePasswordResetLink } from '../../infrastructure/queue/password-reset-queue.js';
+import {
+  enqueuePasswordChangedEmail,
+  enqueuePasswordResetLink,
+} from '../../infrastructure/queue/password-reset-queue.js';
 import { normaliseRequestIp, truncateUserAgent } from '../../domain/password-reset-token.js';
 import { setPasswordResetSecurityHeaders } from '../middlewares/password-reset-rate-limit.middleware.js';
 import { INTERNAL_ERROR_MESSAGE } from './internal-error.js';
@@ -224,6 +227,7 @@ export function createPasswordResetRouter(deps: PasswordResetRouterDeps): Router
 const defaultRepository = new DrizzlePasswordResetRepository();
 const defaultService = new PasswordResetService({
   passwordResetRepository: defaultRepository,
+  enqueuePasswordChanged: enqueuePasswordChangedEmail,
 });
 
 export const passwordResetRouter = createPasswordResetRouter({

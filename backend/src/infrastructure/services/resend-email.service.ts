@@ -3,11 +3,15 @@ import { config } from '../config.js';
 import { EMAIL_NOT_CONFIGURED } from '../../domain/errors.js';
 import type {
   InviteEmailContent,
+  PasswordChangedEmailContent,
   PasswordResetEmailContent,
   SendResult,
 } from '../../application/services/invite-email.port.js';
 import { buildInviteHtml, buildInviteSubject, buildInviteText } from './invite-email.js';
 import {
+  buildPasswordChangedHtml,
+  buildPasswordChangedSubject,
+  buildPasswordChangedText,
   buildPasswordResetHtml,
   buildPasswordResetSubject,
   buildPasswordResetText,
@@ -93,6 +97,45 @@ export async function sendPasswordResetEmail(
   content: PasswordResetEmailContent,
   idempotencyKey: string,
 ): Promise<SendResult> {
+  return sendSingleEmail(
+    {
+      to: content.to,
+      subject: buildPasswordResetSubject(),
+      html: buildPasswordResetHtml(content),
+      text: buildPasswordResetText(content),
+      replyTo: content.replyTo,
+    },
+    idempotencyKey,
+  );
+}
+
+/** Send one password changed confirmation email through Resend with an idempotency key. */
+export async function sendPasswordChangedEmail(
+  content: PasswordChangedEmailContent,
+  idempotencyKey: string,
+): Promise<SendResult> {
+  return sendSingleEmail(
+    {
+      to: content.to,
+      subject: buildPasswordChangedSubject(),
+      html: buildPasswordChangedHtml(content),
+      text: buildPasswordChangedText(content),
+      replyTo: content.replyTo,
+    },
+    idempotencyKey,
+  );
+}
+
+async function sendSingleEmail(
+  payload: {
+    to: string;
+    subject: string;
+    html: string;
+    text: string;
+    replyTo?: string;
+  },
+  idempotencyKey: string,
+): Promise<SendResult> {
   const apiKey = config.RESEND_API_KEY;
   if (!apiKey) return { ok: false, errorCode: EMAIL_NOT_CONFIGURED };
 
@@ -102,11 +145,11 @@ export async function sendPasswordResetEmail(
     const { error } = await resend.emails.send(
       {
         from: config.EMAIL_FROM ?? DEFAULT_INVITE_FROM,
-        to: content.to,
-        subject: buildPasswordResetSubject(),
-        html: buildPasswordResetHtml(content),
-        text: buildPasswordResetText(content),
-        replyTo: content.replyTo ?? config.EMAIL_REPLY_TO ?? undefined,
+        to: payload.to,
+        subject: payload.subject,
+        html: payload.html,
+        text: payload.text,
+        replyTo: payload.replyTo ?? config.EMAIL_REPLY_TO ?? undefined,
       },
       { idempotencyKey },
     );

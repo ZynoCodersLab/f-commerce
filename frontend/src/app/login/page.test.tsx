@@ -670,4 +670,34 @@ describe('LoginPage', () => {
     // One navigation only: the guard resolves the destination before it moves.
     expect(replaceMock.mock.calls).toHaveLength(1);
   });
+
+  it('shows Forgot password? and ?reset=success only in sign in mode (AC-1, AC-9)', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/login?reset=success');
+
+    try {
+      render(
+        <ThemeBoundary>
+          <LoginPage />
+        </ThemeBoundary>,
+      );
+
+      expect(screen.getByRole('link', { name: /forgot password\?/i })).toHaveAttribute(
+        'href',
+        '/forgot-password',
+      );
+      expect(
+        screen.getByText('Password updated. Sign in with your new password.'),
+      ).toBeVisible();
+
+      await user.click(screen.getByRole('button', { name: /^register$/i }));
+
+      expect(screen.queryByRole('link', { name: /forgot password\?/i })).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Password updated. Sign in with your new password.'),
+      ).not.toBeInTheDocument();
+    } finally {
+      window.history.replaceState(null, '', '/login');
+    }
+  });
 });

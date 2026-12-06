@@ -1,5 +1,6 @@
 import {
   PASSWORD_RESET_JOB_ATTEMPTS,
+  type PasswordChangedJobData,
   type PasswordResetJobData,
   type PasswordResetLinkJobData,
 } from './password-reset-job.js';
@@ -19,7 +20,7 @@ import {
   hashesMatch,
 } from '../../domain/password-reset-token.js';
 import { normaliseEmail } from '../../domain/email.js';
-import { DEFAULT_TIME_ZONE } from '../../domain/timezone.js';
+import { describeDevice } from '../../domain/user-agent.js';
 
 export type SaveIssuedToken = (tokenId: string, token: string) => Promise<void>;
 
@@ -29,13 +30,13 @@ export interface PasswordResetWorkerDeps {
     content: PasswordResetEmailContent,
     idempotencyKey: string,
   ) => Promise<SendResult>;
-  sendPasswordChanged?: (
+  sendPasswordChanged: (
     content: PasswordChangedEmailContent,
     idempotencyKey: string,
   ) => Promise<SendResult>;
   emailReplyTo: string | undefined;
   buildResetUrl: (token: string) => string;
-  buildForgotPasswordUrl?: () => string;
+  buildForgotPasswordUrl: () => string;
   generateToken?: () => string;
   hashToken?: (token: string) => string;
   now: () => Date;
@@ -74,7 +75,7 @@ export async function processPasswordResetJob(
   if (data.kind === 'RESET_LINK') {
     return processResetLinkJob(deps, data, attemptNumber, saveIssuedToken);
   }
-  return { outcome: 'IGNORED', reason: 'UNSUPPORTED_KIND' };
+  return processPasswordChangedJob(deps, data, attemptNumber);
 }
 
 async function processResetLinkJob(
@@ -174,14 +175,15 @@ async function processResetLinkJob(
       return { outcome: 'IGNORED', reason: state };
     }
 
+    const timeZone = await deps.passwordResetRepository.findPrimaryTimeZone(record.userId);
     const result = await deps.sendResetLink(
       {
         to: record.userEmail,
         resetUrl: deps.buildResetUrl(rawToken),
         expiresAt: record.expiresAt,
         requestedAt: new Date(data.requestedAt),
-        timeZone: DEFAULT_TIME_ZONE,
-        device: 'an unknown device',
+        timeZone,
+        device: describeDevice(record.requestUserAgent),
         ipAddress: record.requestIp ?? 'an unknown IP address',
         replyTo: deps.emailReplyTo,
       },
@@ -218,6 +220,76 @@ async function processResetLinkJob(
       {
         userId: knownUserId,
         tokenId,
+        attempt: attemptNumber,
+        errorCode: 'EMAIL_SEND_FAILED',
+      },
+      deps.now(),
+    );
+    throw error;
+  }
+}
+
+async function processPasswordChangedJob(
+  deps: PasswordResetWorkerDeps,
+  data: PasswordChangedJobData,
+  attemptNumber: number,
+): Promise<PasswordResetJobOutcome> {
+  try {
+    const user = await deps.passwordResetRepository.findUserByIdForNotification(data.userId);
+    if (!user) {
+      return { outcome: 'IGNORED', reason: 'NO_ACCOUNT' };
+    }
+
+    const timeZone = await deps.passwordResetRepository.findPrimaryTimeZone(user.id);
+    const result = await deps.sendPasswordChanged(
+      {
+        to: user.email,
+        changedAt: new Date(data.changedAt),
+        timeZone,
+        device: describeDevice(data.userAgent),
+        ipAddress: data.ip ?? 'an unknown IP address',
+        forgotPasswordUrl: deps.buildForgotPasswordUrl(),
+        replyTo: deps.emailReplyTo,
+      },
+      `password-changed-${data.tokenId}`,
+    );
+
+    if (result.ok) {
+      logPasswordResetEvent(
+        'password_reset.sent',
+        { userId: user.id, tokenId: data.tokenId, reason: 'PASSWORD_CHANGED' },
+        deps.now(),
+      );
+      return { outcome: 'SENT' };
+    }
+
+    const errorCode = result.errorCode ?? 'EMAIL_SEND_FAILED';
+    logPasswordResetEvent(
+      'password_reset.send_failed',
+      {
+        userId: user.id,
+        tokenId: data.tokenId,
+        reason: 'PASSWORD_CHANGED',
+        attempt: attemptNumber,
+        errorCode,
+      },
+      deps.now(),
+    );
+
+    if (
+      !isPermanentPasswordResetEmailError(errorCode) &&
+      attemptNumber < PASSWORD_RESET_JOB_ATTEMPTS
+    ) {
+      return { outcome: 'RETRY', reason: errorCode };
+    }
+    return { outcome: 'FAILED', reason: errorCode };
+  } catch (error) {
+    logPasswordResetEvent(
+      'password_reset.send_failed',
+      {
+        userId: data.userId,
+        tokenId: data.tokenId,
+        reason: 'PASSWORD_CHANGED',
         attempt: attemptNumber,
         errorCode: 'EMAIL_SEND_FAILED',
       },

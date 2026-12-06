@@ -25,6 +25,11 @@ export function buildPasswordResetUrl(appOrigin: string, token: string): string 
   return `${appOrigin.replace(/\/+$/, '')}/reset-password#${token}`;
 }
 
+/** Builds the public `/forgot-password` link used in the password changed email. */
+export function buildForgotPasswordUrl(appOrigin: string): string {
+  return `${appOrigin.replace(/\/+$/, '')}/forgot-password`;
+}
+
 export type PasswordResetTokenState = 'LIVE' | 'USED' | 'REVOKED' | 'EXPIRED';
 
 /** Derives the lifecycle state of a reset token row. `EXPIRED` is never written. */

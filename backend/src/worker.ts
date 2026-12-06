@@ -15,10 +15,11 @@ import { DrizzleAuthRepository } from './infrastructure/database/drizzle/reposit
 import { DrizzlePasswordResetRepository } from './infrastructure/database/drizzle/repositories/password-reset.repository.js';
 import {
   sendInviteEmail,
+  sendPasswordChangedEmail,
   sendPasswordResetEmail,
 } from './infrastructure/services/resend-email.service.js';
 import { buildInviteUrl } from './domain/invitation-token.js';
-import { buildPasswordResetUrl } from './domain/password-reset-token.js';
+import { buildForgotPasswordUrl, buildPasswordResetUrl } from './domain/password-reset-token.js';
 import {
   closeDatabase,
   verifyDatabaseConnection,
@@ -72,8 +73,10 @@ function createPasswordResetWorker(connection: Redis): Worker<PasswordResetJobDa
   const deps: PasswordResetWorkerDeps = {
     passwordResetRepository: new DrizzlePasswordResetRepository(),
     sendResetLink: sendPasswordResetEmail,
+    sendPasswordChanged: sendPasswordChangedEmail,
     emailReplyTo: config.EMAIL_REPLY_TO,
     buildResetUrl: (token) => buildPasswordResetUrl(config.APP_ORIGIN, token),
+    buildForgotPasswordUrl: () => buildForgotPasswordUrl(config.APP_ORIGIN),
     now: () => new Date(),
   };
 
