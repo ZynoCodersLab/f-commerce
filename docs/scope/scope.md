@@ -307,7 +307,7 @@ Self serve forgot password flow from the sign in screen so an owner or staff mem
 - [x] Design it (spec): `/architect password reset`
       Spec [0014](../specs/0014-password-reset/index.md)
 - [ ] Build it: `/develop password reset`
-  - [ ] Data and contracts: `password_reset_tokens` migration, shared `NewPasswordSchema` on register and invite accept, reset schemas, TTL constant, and token helpers (AC-4, AC-5, AC-6, AC-18)
+  - [x] Data and contracts: `password_reset_tokens` migration, shared `NewPasswordSchema` on register and invite accept, reset schemas, TTL constant, and token helpers (AC-4, AC-5, AC-6, AC-18)
   - [ ] Thin reset thread end to end: request and queue, worker issue and send, verify, transactional confirm with refresh revocation, minimal pages, and the sign in link and success message (AC-1, AC-2, AC-3, AC-4, AC-7, AC-8, AC-9)
   - [ ] Harden: user row locks, serialised refresh, retry safe token reuse, rate limiters, `503` path, response headers, error envelope, and JSON logs (AC-6, AC-8, AC-11, AC-12, AC-14, AC-15, AC-16)
   - [ ] Emails and screens: device, timezone, and IP lines, the password changed email, full screen copy, Send again countdown, page headers, and accessibility (AC-4, AC-10, AC-13, AC-15, AC-17)

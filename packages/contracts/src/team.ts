@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { NewPasswordSchema } from './auth.js';
 import { IsoDateTimeSchema } from './datetime.js';
 import { EmailSchema } from './email.js';
 import { PersonNameSchema } from './name.js';
@@ -77,7 +78,7 @@ export const InviteAcceptSchema = z.object({
    * password for an account that has none. The service enforces that rule
    * because the body shape alone cannot express it.
    */
-  password: z.string().min(8, 'Password must be at least 8 characters').max(128).optional(),
+  password: NewPasswordSchema.optional(),
 });
 
 export const MemberRoleUpdateSchema = z.object({
