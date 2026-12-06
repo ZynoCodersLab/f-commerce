@@ -35,8 +35,9 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 | 21  | Product variant archiving         | Slice 2          | done    |
 | 22  | Business timezone                 | Slice 1          | done    |
 | 23  | Team & staff invites              | Slice 1          | done    |
-| 24  | Password reset                    | Slice 3 (Launch) | planned |
+| 24  | Password reset                    | Slice 3 (Launch) | in-progress |
 | 25  | Owner name on registration        | Slice 3 (Launch) | done    |
+| 26  | Change password from settings     | Slice 5          | planned |
 
 ## Foundations
 
@@ -298,12 +299,22 @@ Collect the owner's name on the registration screen alongside business name, ema
 - [x] Review it (fresh model): `/check review owner name on registration`
 - [x] Document it: `/document owner name on registration` · See [PR #32](https://github.com/ZynoCodersLab/f-commerce/pull/32).
 
-### 24. Password reset · needs a decision
+### 24. Password reset · in-progress
 
 Self serve forgot password flow from the sign in screen so an owner or staff member who forgets their password can request a time limited reset link by email, choose a new password, and revoke existing sessions without admin help.
 **Done when:** a seller can request a reset email from sign in without leaking whether the address exists, follow a single use expiring link to set a new password, sign in with the new password, and any old refresh session is invalidated.
 
-- [ ] Design it (spec): `/architect password reset`
+- [x] Design it (spec): `/architect password reset`
+      Spec [0014](../specs/0014-password-reset/index.md)
+- [ ] Build it: `/develop password reset`
+  - [ ] Data and contracts: `password_reset_tokens` migration, shared `NewPasswordSchema` on register and invite accept, reset schemas, TTL constant, and token helpers (AC-4, AC-5, AC-6, AC-18)
+  - [ ] Thin reset thread end to end: request and queue, worker issue and send, verify, transactional confirm with refresh revocation, minimal pages, and the sign in link and success message (AC-1, AC-2, AC-3, AC-4, AC-7, AC-8, AC-9)
+  - [ ] Harden: user row locks, serialised refresh, retry safe token reuse, rate limiters, `503` path, response headers, error envelope, and JSON logs (AC-6, AC-8, AC-11, AC-12, AC-14, AC-15, AC-16)
+  - [ ] Emails and screens: device, timezone, and IP lines, the password changed email, full screen copy, Send again countdown, page headers, and accessibility (AC-4, AC-10, AC-13, AC-15, AC-17)
+- [ ] Verify it: `/check verify password reset`
+- [ ] Test it: `/test password reset`
+- [ ] Review it (fresh model): `/check review password reset`
+- [ ] Document it: `/document password reset`
 
 ### 20. Marketing site · needs a decision
 
@@ -351,6 +362,13 @@ Real Google and Facebook sign in end to end: the backend verifies the provider t
 **Done when:** a seller signs in with Google or Facebook through the browser, an existing email account links rather than fails (spec 0003 AC-6), a bad or expired provider token is rejected, and the mock route is gone.
 
 - [ ] Design it (spec): `/architect oauth provider login`
+
+### 26. Change password from settings · needs a decision · from spec 0014
+
+A signed in owner or staff member changes their password from settings by entering the current password and a new one, reusing the shared `NewPasswordSchema`, the password changed email, and the session revocation that password reset introduces.
+**Done when:** a signed in seller changes their password after confirming the current one, a wrong current password is rejected and rate limited, other sessions are signed out, and the password changed email arrives.
+
+- [ ] Design it (spec): `/architect change password from settings`
 
 ### 15. Reports · needs a decision
 
@@ -411,5 +429,6 @@ Out of scope for the current build pass, kept so the plan stays honest.
 - **Team follow-ups from spec 0009**: Resend bounce and complaint webhooks, an invitation retention job, email delivery metrics and alerts, team seat limits when plans and billing exist, an owner leave business flow, OAuth only acceptance when real OAuth ships, a team history view for accepted, revoked, and removed members, dropping the redundant case sensitive `users.email` unique constraint once a migration can be scheduled (identity is already enforced by `users_email_lower_unq`), and a periodic sweep of expired buckets in the in process rate limit fallback so memory does not wait for a thousand keys. None blocks the invite slice.
 - **Follow-ups from the retired `nextTask.txt`**: block disposable or temporary mail addresses at registration in production.
 - **Superuser dependency in a backend test** (resolved): `backend/src/presentation/controllers/product.controller.route.test.ts` used to manufacture a failed audit write by deleting a `users` row, first behind `ALTER TABLE ... DISABLE TRIGGER ALL` and then behind `SET session_replication_role = replica`. The first leaves foreign-key (RI) triggers firing, so the delete was refused; the second works only for a superuser. The test now installs a `reject_broken_audit` trigger on `audit_logs` that raises for the test actor only, keeps the membership row real so auth passes, and drops the trigger and function in a `finally` block. No foreign key is bypassed and no elevated role is needed. Recorded next to spec 0001 for the two dead ends, not because work remains. None blocks the invite slice.
+- **Password reset follow-ups (from spec 0014)**: a cleanup sweep for expired `password_reset_tokens` rows to bound stored IP and user agent data; a project wide decision on bcrypt's 72 byte input limit versus the 128 character password maximum; hashing `refresh_tokens.token` at rest; a deterministic `ORDER BY` in `findUserBusinesses` so sign in always lands in the same business; and an immediate access token cutoff (`users.password_changed_at`) if the 15 minute tail after a reset becomes unacceptable. None blocks the reset slice.
 - **Dashboard query index tuning (from spec 0012)**: measure live queue and money due scan latency on a large tenant and add a partial index for open orders with a due balance if scans exceed 1000 ms
 - **User profile settings**: let any signed in owner or staff member view and update their personal display name from a dedicated profile page after launch · needs a decision
