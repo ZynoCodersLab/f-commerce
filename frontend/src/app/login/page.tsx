@@ -57,6 +57,20 @@ function readNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 
+function readRootDetailMessages(details: unknown): string[] {
+  if (typeof details !== 'object' || details === null) return [];
+  const rootErrors = (details as { _errors?: unknown })._errors;
+  if (!Array.isArray(rootErrors)) return [];
+  const messages: string[] = [];
+  for (const entry of rootErrors) {
+    const msg = readNonEmptyString(entry);
+    if (msg && !messages.includes(msg)) {
+      messages.push(msg);
+    }
+  }
+  return messages;
+}
+
 export default function LoginPage() {
   // Authenticated users shouldn't see the sign-in / register form.
   // Note: all hooks below must stay unconditional so hook order is stable
@@ -176,24 +190,36 @@ export default function LoginPage() {
             }
           }
 
-          if (Object.keys(mappedFieldErrors).length > 0) {
-            if (
-              serverMessage &&
-              !allFieldValues.has(serverMessage) &&
-              !unmappedMessages.includes(serverMessage)
-            ) {
-              unmappedMessages.unshift(serverMessage);
+          const topMessages: string[] = [];
+          const pushTopMessage = (msg: string | null): void => {
+            if (msg && !topMessages.includes(msg)) {
+              topMessages.push(msg);
             }
+          };
+
+          if (serverMessage && !allFieldValues.has(serverMessage)) {
+            pushTopMessage(serverMessage);
+          }
+          for (const rootMessage of readRootDetailMessages(data.details)) {
+            if (!allFieldValues.has(rootMessage)) {
+              pushTopMessage(rootMessage);
+            }
+          }
+          for (const unmappedMessage of unmappedMessages) {
+            pushTopMessage(unmappedMessage);
+          }
+
+          if (Object.keys(mappedFieldErrors).length > 0) {
             setFieldErrors(mappedFieldErrors);
-            setError(unmappedMessages.length > 0 ? unmappedMessages.join(' ') : null);
+            setError(topMessages.length > 0 ? topMessages.join(' ') : null);
             focusFirstInvalid(mappedFieldErrors, activeOrder);
             return;
           }
 
           setFieldErrors({});
           setError(
-            unmappedMessages.length > 0
-              ? unmappedMessages.join(' ')
+            topMessages.length > 0
+              ? topMessages.join(' ')
               : (serverMessage ?? serverError ?? 'Authentication failed'),
           );
           return;

@@ -322,6 +322,154 @@ describe('LoginPage', () => {
     expect(document.getElementById('login-error')).toHaveTextContent('Unsupported plan');
   });
 
+  it('keeps root errors from details._errors visible alongside mapped field errors when message duplicates a field error (AC-9)', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse(400, {
+        error: 'Invalid input',
+        message: 'Name cannot include control characters or line breaks',
+        fields: {
+          name: 'Name cannot include control characters or line breaks',
+        },
+        details: {
+          _errors: [
+            'Account registration requires a matching domain',
+            'Name cannot include control characters or line breaks',
+          ],
+          name: { _errors: ['Name cannot include control characters or line breaks'] },
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /^register$/i }));
+    await user.type(screen.getByLabelText(/business name/i), 'Maya Traders');
+    await user.type(screen.getByLabelText(/your name/i), 'Farhana');
+    await user.type(screen.getByLabelText(/^email$/i), 'owner@shop.com');
+    await user.type(screen.getByLabelText(/^password$/i), 'password123');
+    await user.click(screen.getByRole('button', { name: /^create account$/i }));
+
+    await waitFor(() => {
+      expect(document.getElementById('owner-name-error')).toHaveTextContent(
+        'Name cannot include control characters or line breaks',
+      );
+    });
+    expect(screen.getByLabelText(/your name/i)).toHaveFocus();
+    expect(document.getElementById('login-error')).toHaveTextContent(
+      /^Account registration requires a matching domain$/,
+    );
+  });
+
+  it('keeps distinct root errors visible alongside unmapped field errors without duplicates (AC-9)', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse(400, {
+        error: 'Invalid input',
+        message: 'Registration temporarily blocked',
+        fields: {
+          plan: 'Unsupported plan',
+        },
+        details: {
+          _errors: ['Registration temporarily blocked', 'Contact support to enable signup'],
+          plan: { _errors: ['Unsupported plan'] },
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /^register$/i }));
+    await user.type(screen.getByLabelText(/business name/i), 'Maya Traders');
+    await user.type(screen.getByLabelText(/your name/i), 'Farhana');
+    await user.type(screen.getByLabelText(/^email$/i), 'owner@shop.com');
+    await user.type(screen.getByLabelText(/^password$/i), 'password123');
+    await user.click(screen.getByRole('button', { name: /^create account$/i }));
+
+    await waitFor(() => {
+      expect(document.getElementById('login-error')).toHaveTextContent(
+        /^Registration temporarily blocked Contact support to enable signup Unsupported plan$/,
+      );
+    });
+  });
+
+  it('ignores non string and blank details entries and shows each trimmed root error once (AC-9)', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse(400, {
+        error: 'Invalid input',
+        message: 'Name is required',
+        fields: {
+          name: 'Name is required',
+        },
+        details: {
+          _errors: [42, null, ' Contact support ', 'Contact support', ''],
+          name: { _errors: ['Name is required'] },
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /^register$/i }));
+    await user.type(screen.getByLabelText(/business name/i), 'Maya Traders');
+    await user.type(screen.getByLabelText(/your name/i), 'Farhana');
+    await user.type(screen.getByLabelText(/^email$/i), 'owner@shop.com');
+    await user.type(screen.getByLabelText(/^password$/i), 'password123');
+    await user.click(screen.getByRole('button', { name: /^create account$/i }));
+
+    await waitFor(() => {
+      expect(document.getElementById('owner-name-error')).toHaveTextContent('Name is required');
+    });
+    expect(screen.getByLabelText(/your name/i)).toHaveFocus();
+    expect(document.getElementById('login-error')).toHaveTextContent(/^Contact support$/);
+  });
+
+  it('falls back to the server message when details is not an object (AC-9)', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse(400, {
+        error: 'Invalid input',
+        message: 'Body must be a JSON object',
+        fields: {},
+        details: 'not an object',
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /^register$/i }));
+    await user.type(screen.getByLabelText(/business name/i), 'Maya Traders');
+    await user.type(screen.getByLabelText(/your name/i), 'Farhana');
+    await user.type(screen.getByLabelText(/^email$/i), 'owner@shop.com');
+    await user.type(screen.getByLabelText(/^password$/i), 'password123');
+    await user.click(screen.getByRole('button', { name: /^create account$/i }));
+
+    await waitFor(() => {
+      expect(document.getElementById('login-error')).toHaveTextContent('Body must be a JSON object');
+    });
+  });
+
   it('shows server 400 root errors and 409, 429, 500 errors in the top alert (AC-9)', async () => {
     const fetchMock = vi
       .fn()
