@@ -1,7 +1,7 @@
 # 0013. Owner name on registration and existing owner confirmation
 
 **Date**: 2026-12-04
-**Status**: In Progress
+**Status**: Accepted
 
 ## Summary
 

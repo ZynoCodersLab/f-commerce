@@ -11,6 +11,7 @@ The contracts package contains shared TypeScript DTOs, Zod schemas, enums, and A
 | `src/index.ts`        | Shared response schemas and inferred types                                          |
 | `src/business.ts`     | Business profile schemas, audit constants, `TimezoneSchema`, and `resolveTimeZone`  |
 | `src/email.ts`        | Shared `EmailSchema`: trim, lowercase, and 254 character bound                      |
+| `src/name.ts`         | Shared person and business name validators and the 120 character bound             |
 | `src/team.ts`         | Team member, invitation, accept, and role schemas shared by the API and UI          |
 | `src/datetime.ts`     | Shared calendar date schemas (`IsoDateSchema`, `CreateOptionalDateSchema`)          |
 | `src/payment.ts`      | Payment methods, currency filter helper, ledger schemas, audit actions, and errors  |
@@ -38,6 +39,7 @@ npm run test --workspace @f-commerce/contracts
 - Use native ESM, strict TypeScript, and named exports.
 - Validate timezones through `TimezoneSchema`, never a bare string. It trims, bounds to 64 characters, rejects fixed offsets and abbreviations, and stores the runtime's canonical ID from `resolveTimeZone`. A response schema that must read a legacy or corrupt value checks presence only, so a bad stored value cannot fail a read.
 - Normalize every email field through `EmailSchema` from `src/email.ts` (aliased as `TeamEmailSchema`). It trims, lowercases, and bounds the address to 254 characters, so casing or surrounding spaces never split an account or an invitation.
+- Validate person and business names through `PersonNameSchema` and `BusinessNameSchema` from `src/name.ts`. They trim, require 1 to 120 characters, and reject control characters and Unicode line breaks. Write schemas use them; response schemas that must read legacy stored values stay permissive.
 - Consumers resolve types from `src/index.ts` but runtime values from `dist/index.js` (the `package.json` exports map), so this workspace must be built before an application build or start. The applications' `prebuild` and `pretest` scripts do that automatically, and the frontend also keeps a `predev`. The backend dev server instead runs with `--conditions=tsx-dev`, and the exports map serves `src/index.ts` under that condition, so backend dev runs without a contracts build.
 - Validate calendar day fields (such as `deliveryDeadline` and `paymentDate`) through `IsoDateSchema` or `CreateOptionalDateSchema` from `src/datetime.ts` so every route shares one real calendar date check.
 

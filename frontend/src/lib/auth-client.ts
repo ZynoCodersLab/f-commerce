@@ -238,8 +238,9 @@ async function sendWithAuth(input: RequestInfo, init?: RequestInit): Promise<Res
  * Adds the session headers and sends the request. A 401 refreshes the access
  * token once and replays the request once. A rejected refresh clears the
  * session; an unreachable refresh keeps it, so a later request can try again.
- * Auth routes are never refreshed, because their 401 is the answer the caller
- * asked for.
+ * Credential and session auth routes are never refreshed, because their 401 is
+ * the answer the caller asked for; protected profile routes under
+ * `/api/auth/me` do refresh.
  */
 export async function apiFetch(input: RequestInfo, init?: RequestInit): Promise<Response> {
   let response = await sendWithAuth(input, init);
