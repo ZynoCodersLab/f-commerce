@@ -18,6 +18,7 @@ import { categoryRouter } from './presentation/controllers/category.controller.j
 import { productRouter } from './presentation/controllers/product.controller.js';
 import { invitationRouter, teamRouter } from './presentation/controllers/team.controller.js';
 import { closeInviteQueue } from './infrastructure/queue/invite-queue.js';
+import { closePasswordResetQueue } from './infrastructure/queue/password-reset-queue.js';
 import { handleUnhandledError } from './presentation/middlewares/error-handler.middleware.js';
 import { closeRateLimitStore } from './presentation/middlewares/redis-rate-limit-store.js';
 import {
@@ -101,6 +102,7 @@ function installShutdownHandlers(server: Server): void {
     // with the database pool before the process exits.
     for (const [label, close] of [
       ['invite queue', closeInviteQueue],
+      ['password reset queue', closePasswordResetQueue],
       ['rate limit store', closeRateLimitStore],
       ['database', closeDatabase],
     ] as const) {

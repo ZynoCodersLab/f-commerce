@@ -3,9 +3,15 @@ import { config } from '../config.js';
 import { EMAIL_NOT_CONFIGURED } from '../../domain/errors.js';
 import type {
   InviteEmailContent,
+  PasswordResetEmailContent,
   SendResult,
 } from '../../application/services/invite-email.port.js';
 import { buildInviteHtml, buildInviteSubject, buildInviteText } from './invite-email.js';
+import {
+  buildPasswordResetHtml,
+  buildPasswordResetSubject,
+  buildPasswordResetText,
+} from './password-reset-email.js';
 
 /** The sandbox sender a development machine uses when EMAIL_FROM is unset. */
 const DEFAULT_INVITE_FROM = 'F Commerce <onboarding@resend.dev>';
@@ -68,6 +74,38 @@ export async function sendInviteEmail(
         subject: buildInviteSubject(content),
         html: buildInviteHtml(content),
         text: buildInviteText(content),
+        replyTo: content.replyTo ?? config.EMAIL_REPLY_TO ?? undefined,
+      },
+      { idempotencyKey },
+    );
+
+    if (error) {
+      return { ok: false, errorCode: sanitiseEmailError(error.message) };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, errorCode: sanitiseEmailError((error as Error).message) };
+  }
+}
+
+/** Send one password reset link email through Resend with an idempotency key. */
+export async function sendPasswordResetEmail(
+  content: PasswordResetEmailContent,
+  idempotencyKey: string,
+): Promise<SendResult> {
+  const apiKey = config.RESEND_API_KEY;
+  if (!apiKey) return { ok: false, errorCode: EMAIL_NOT_CONFIGURED };
+
+  const resend = getResendClient(apiKey);
+
+  try {
+    const { error } = await resend.emails.send(
+      {
+        from: config.EMAIL_FROM ?? DEFAULT_INVITE_FROM,
+        to: content.to,
+        subject: buildPasswordResetSubject(),
+        html: buildPasswordResetHtml(content),
+        text: buildPasswordResetText(content),
         replyTo: content.replyTo ?? config.EMAIL_REPLY_TO ?? undefined,
       },
       { idempotencyKey },
