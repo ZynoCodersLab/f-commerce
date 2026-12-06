@@ -5,7 +5,7 @@ import { IAuthRepository } from '../../domain/repositories/auth.repository.js';
 import { config } from '../../infrastructure/config.js';
 import { User } from '../../domain/entities/user.entity.js';
 import { DuplicateEmailError, UnauthorizedError, NotFoundError } from '../../domain/errors.js';
-import { isUniqueViolation } from './database-errors.js';
+import { uniqueViolationConstraint } from './database-errors.js';
 import { normaliseEmail } from '../../domain/email.js';
 
 export interface AuthTokens {
@@ -47,7 +47,10 @@ export class AuthService {
       // Two registrations for the same address, in different letter cases, can
       // both pass the check above and collide on the lower email unique index.
       // The loser answers 409, not an opaque 500.
-      if (isUniqueViolation(error)) throw new DuplicateEmailError('Email already exists');
+      const constraint = uniqueViolationConstraint(error);
+      if (constraint === 'users_email_lower_unq' || constraint === 'users_email_unique') {
+        throw new DuplicateEmailError('Email already exists');
+      }
       throw error;
     }
 
@@ -106,7 +109,10 @@ export class AuthService {
       } catch (error) {
         // The same address can race two first time OAuth logins; the loser sees
         // the existing account conflict instead of a 500.
-        if (isUniqueViolation(error)) throw new DuplicateEmailError('Email already exists');
+        const constraint = uniqueViolationConstraint(error);
+        if (constraint === 'users_email_lower_unq' || constraint === 'users_email_unique') {
+          throw new DuplicateEmailError('Email already exists');
+        }
         throw error;
       }
 

@@ -93,9 +93,29 @@ describe('Owner name registration & confirmation routes (PostgreSQL)', () => {
     expect(await db.select().from(businesses)).toHaveLength(0);
     expect(await db.select().from(businessMembers)).toHaveLength(0);
 
-    // Valid padded input trims and confirms
-    const okRes = await request(app).post('/api/auth/register').send({
+    // A repeat registration with the same email is rejected without creating extra rows.
+    const initialRes = await request(app).post('/api/auth/register').send({
       email: '  Owner@Shop.com ',
+      password: 'password123',
+      name: 'Farhana Rahman',
+      businessName: 'Maya Traders',
+    });
+    expect(initialRes.status).toBe(201);
+
+    const duplicateRes = await request(app).post('/api/auth/register').send({
+      email: 'OWNER@SHOP.COM',
+      password: 'differentpassword',
+      name: 'Another Owner',
+      businessName: 'Another Shop',
+    });
+    expect(duplicateRes.status).toBe(409);
+    expect(duplicateRes.body).toEqual({ error: 'Email already exists' });
+    expect(await db.select().from(users)).toHaveLength(1);
+    expect(await db.select().from(businesses)).toHaveLength(1);
+    expect(await db.select().from(businessMembers)).toHaveLength(1);
+
+    const okRes = await request(app).post('/api/auth/register').send({
+      email: 'fresh@shop.com',
       password: 'password123',
       name: '  Farhana Rahman  ',
       businessName: '  Maya Traders  ',
@@ -103,8 +123,8 @@ describe('Owner name registration & confirmation routes (PostgreSQL)', () => {
     expect(okRes.status).toBe(201);
     const { accessToken, businessId } = okRes.body;
 
-    const [savedUser] = await db.select().from(users);
-    const [savedBiz] = await db.select().from(businesses);
+    const [savedUser] = await db.select().from(users).where(eq(users.email, 'fresh@shop.com'));
+    const [savedBiz] = await db.select().from(businesses).where(eq(businesses.id, businessId));
     expect(savedUser.name).toBe('Farhana Rahman');
     expect(savedUser.nameConfirmedAt).toBeInstanceOf(Date);
     expect(savedBiz.name).toBe('Maya Traders');
