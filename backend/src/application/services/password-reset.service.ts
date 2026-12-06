@@ -6,6 +6,7 @@ import {
   hashPasswordResetToken,
 } from '../../domain/password-reset-token.js';
 import type { PasswordChangedJobData } from './password-reset-job.js';
+import { logPasswordResetEvent } from './password-reset-logger.js';
 
 export type VerifyPasswordResetResult =
   | { ok: true; data: PasswordResetVerifyResponse }
@@ -116,7 +117,7 @@ export class PasswordResetService {
     }
 
     if (this.enqueuePasswordChanged) {
-      await this.enqueuePasswordChanged({
+      const queued = await this.enqueuePasswordChanged({
         kind: 'PASSWORD_CHANGED',
         userId: committed.userId,
         tokenId: committed.tokenId,
@@ -124,6 +125,19 @@ export class PasswordResetService {
         ip: params.ip,
         userAgent: params.userAgent,
       }).catch(() => false);
+
+      if (!queued) {
+        logPasswordResetEvent(
+          'password_reset.send_failed',
+          {
+            userId: committed.userId,
+            tokenId: committed.tokenId,
+            reason: 'PASSWORD_CHANGED_QUEUE_UNAVAILABLE',
+            errorCode: 'PASSWORD_RESET_UNAVAILABLE',
+          },
+          this.now(),
+        );
+      }
     }
 
     return { ok: true, userId: committed.userId, tokenId: committed.tokenId };

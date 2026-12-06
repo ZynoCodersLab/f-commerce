@@ -27,7 +27,7 @@ describe('AuthService', () => {
       findBusinessMember: vi.fn(),
       findUserBusinesses: vi.fn(),
       createRefreshToken: vi.fn(),
-      findRefreshToken: vi.fn(),
+      rotateRefreshToken: vi.fn(),
       revokeRefreshToken: vi.fn(),
     } as unknown as Mocked<IAuthRepository>;
 
@@ -268,58 +268,42 @@ describe('AuthService', () => {
   });
 
   describe('refresh', () => {
-    it('throws if token not found', async () => {
-      mockAuthRepository.findRefreshToken.mockResolvedValueOnce(null);
+    it('throws UnauthorizedError when token rotation reports INVALID', async () => {
+      mockAuthRepository.rotateRefreshToken.mockResolvedValueOnce({ status: 'INVALID' });
       await expect(authService.refresh('token')).rejects.toThrow(UnauthorizedError);
     });
 
-    it('throws and revokes if token is expired', async () => {
-      const expiredDate = new Date();
-      expiredDate.setDate(expiredDate.getDate() - 1);
-      mockAuthRepository.findRefreshToken.mockResolvedValueOnce({
-        revoked: false,
-        expiresAt: expiredDate,
-      });
-
-      await expect(authService.refresh('token')).rejects.toThrow(UnauthorizedError);
-      expect(mockAuthRepository.revokeRefreshToken).toHaveBeenCalledWith('token');
+    it('throws NotFoundError when token rotation reports INACTIVE', async () => {
+      mockAuthRepository.rotateRefreshToken.mockResolvedValueOnce({ status: 'INACTIVE' });
+      await expect(authService.refresh('token')).rejects.toThrow(NotFoundError);
     });
 
-    it('issues new tokens on success', async () => {
-      const validDate = new Date();
-      validDate.setDate(validDate.getDate() + 1);
-      mockAuthRepository.findRefreshToken.mockResolvedValueOnce({
+    it('issues new tokens atomically on successful rotation', async () => {
+      mockAuthRepository.rotateRefreshToken.mockResolvedValueOnce({
+        status: 'ROTATED',
         userId: 'u1',
-        revoked: false,
-        expiresAt: validDate,
+        memberships: [],
       });
-      mockAuthRepository.findUserById.mockResolvedValueOnce({ id: 'u1', isActive: true } as User);
-      mockAuthRepository.revokeRefreshToken.mockResolvedValueOnce(undefined);
-      mockAuthRepository.findUserBusinesses.mockResolvedValueOnce([]);
       vi.mocked(jwt.sign).mockReturnValue('access_token' as unknown as void);
 
       const result = await authService.refresh('token');
 
-      expect(mockAuthRepository.revokeRefreshToken).toHaveBeenCalledWith('token');
+      expect(mockAuthRepository.rotateRefreshToken).toHaveBeenCalledWith(
+        'token',
+        result.refreshToken,
+        expect.any(Date),
+      );
       expect(result.accessToken).toBe('access_token');
     });
 
-    // covers AC-17: the refresh handler rebuilds the claim list through the
-    // ACTIVE filter, so a removed membership never reappears in a token.
-    it('rebuilds tokens with only ACTIVE memberships', async () => {
-      const validDate = new Date();
-      validDate.setDate(validDate.getDate() + 1);
-      mockAuthRepository.findRefreshToken.mockResolvedValueOnce({
+    // covers AC-17: the rotated result contains only ACTIVE memberships queried
+    // inside the serialised refresh transaction.
+    it('signs the new access token with the rotated ACTIVE memberships', async () => {
+      mockAuthRepository.rotateRefreshToken.mockResolvedValueOnce({
+        status: 'ROTATED',
         userId: 'u1',
-        revoked: false,
-        expiresAt: validDate,
+        memberships: [{ businessId: 'biz1', role: 'OWNER' }],
       });
-      mockAuthRepository.findUserById.mockResolvedValueOnce({ id: 'u1', isActive: true } as User);
-      mockAuthRepository.revokeRefreshToken.mockResolvedValueOnce(undefined);
-      mockAuthRepository.findUserBusinesses.mockResolvedValueOnce([
-        { businessId: 'biz1', role: 'OWNER', status: 'ACTIVE' },
-        { businessId: 'biz2', role: 'STAFF', status: 'REMOVED' },
-      ]);
       vi.mocked(jwt.sign).mockReturnValue('access_token' as unknown as void);
 
       await authService.refresh('token');

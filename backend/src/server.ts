@@ -28,6 +28,12 @@ import {
   refreshRateLimiter,
   registerRateLimiter,
 } from './presentation/middlewares/rate-limit.middleware.js';
+import {
+  passwordResetRequestEmailRateLimiter,
+  passwordResetRequestIpRateLimiter,
+  passwordResetTokenIpRateLimiter,
+  setPasswordResetSecurityHeaders,
+} from './presentation/middlewares/password-reset-rate-limit.middleware.js';
 
 const app = express();
 const port = Number(config.PORT);
@@ -38,6 +44,9 @@ const shutdownTimeoutMs = 10_000;
 // fronts the host.
 app.set('trust proxy', 1);
 app.use(helmet());
+// Set AC-15 headers ahead of JSON parsing and global rate limiting so every
+// password reset response carries them, including 400 and 429 early exits.
+app.use('/api/auth/password-reset', setPasswordResetSecurityHeaders);
 
 const corsOrigins = config.CORS_ORIGINS.split(',');
 app.use(
@@ -55,6 +64,13 @@ app.use(globalRateLimiter);
 app.use('/api/auth/login', loginIpRateLimiter, loginAccountRateLimiter);
 app.use('/api/auth/register', registerRateLimiter);
 app.use('/api/auth/refresh', refreshRateLimiter);
+app.use(
+  '/api/auth/password-reset/request',
+  passwordResetRequestIpRateLimiter,
+  passwordResetRequestEmailRateLimiter,
+);
+app.use('/api/auth/password-reset/verify', passwordResetTokenIpRateLimiter);
+app.use('/api/auth/password-reset/confirm', passwordResetTokenIpRateLimiter);
 
 app.use('/api/auth', authRouter);
 app.use('/api/business', businessRouter);

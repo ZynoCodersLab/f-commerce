@@ -8,7 +8,9 @@ import type {
   PasswordResetEmailContent,
   SendResult,
 } from './invite-email.port.js';
+import { logPasswordResetEvent } from './password-reset-logger.js';
 import type { IPasswordResetRepository } from '../../domain/repositories/password-reset.repository.js';
+import { EMAIL_NOT_CONFIGURED } from '../../domain/errors.js';
 import {
   PASSWORD_RESET_TTL_MINUTES,
   generatePasswordResetToken,
@@ -45,6 +47,20 @@ export interface PasswordResetJobOutcome {
 }
 
 /**
+ * Provider failures that cannot succeed by retrying the same email. They end
+ * the job immediately instead of burning the 1/2/4 minute backoff (AC-14).
+ */
+export const PERMANENT_PASSWORD_RESET_EMAIL_ERRORS = new Set([
+  EMAIL_NOT_CONFIGURED,
+  'PROVIDER_UNAUTHORIZED',
+  'PROVIDER_REJECTED',
+]);
+
+export function isPermanentPasswordResetEmailError(errorCode: string | undefined): boolean {
+  return errorCode !== undefined && PERMANENT_PASSWORD_RESET_EMAIL_ERRORS.has(errorCode);
+}
+
+/**
  * Processes one attempt of a password reset worker job without importing
  * BullMQ. Persists the issued `tokenId` and raw token through the injected
  * `saveIssuedToken` callback so retries reuse the same link.
@@ -72,67 +88,141 @@ async function processResetLinkJob(
 
   let tokenId = data.tokenId;
   let rawToken = data.token;
+  let knownUserId: string | undefined;
 
-  if (!tokenId || !rawToken) {
-    const user = await deps.passwordResetRepository.findUserEligibilityByEmail(
-      normaliseEmail(data.email),
-    );
-    if (!user) return { outcome: 'SKIPPED', reason: 'NO_ACCOUNT' };
-    if (!user.isActive) return { outcome: 'SKIPPED', reason: 'INACTIVE' };
-    if (!user.hasPassword) return { outcome: 'SKIPPED', reason: 'NO_PASSWORD' };
+  try {
+    // Always branch on whether a tokenId was saved, never on attemptNumber, so
+    // a crash between insert and saveIssuedToken issues a fresh link on retry.
+    if (!tokenId || !rawToken) {
+      const user = await deps.passwordResetRepository.findUserEligibilityByEmail(
+        normaliseEmail(data.email),
+      );
+      if (!user) {
+        logPasswordResetEvent('password_reset.skipped', { reason: 'NO_ACCOUNT' }, deps.now());
+        return { outcome: 'SKIPPED', reason: 'NO_ACCOUNT' };
+      }
+      knownUserId = user.id;
+      if (!user.isActive) {
+        logPasswordResetEvent(
+          'password_reset.skipped',
+          { userId: user.id, reason: 'INACTIVE' },
+          deps.now(),
+        );
+        return { outcome: 'SKIPPED', reason: 'INACTIVE' };
+      }
+      if (!user.hasPassword) {
+        logPasswordResetEvent(
+          'password_reset.skipped',
+          { userId: user.id, reason: 'NO_PASSWORD' },
+          deps.now(),
+        );
+        return { outcome: 'SKIPPED', reason: 'NO_PASSWORD' };
+      }
 
-    rawToken = generate();
-    const tokenHash = hash(rawToken);
-    const issued = await deps.passwordResetRepository.issueToken({
-      userId: user.id,
-      tokenHash,
-      ttlMinutes: PASSWORD_RESET_TTL_MINUTES,
-      requestIp: data.requestIp,
-      requestUserAgent: data.requestUserAgent,
-    });
+      rawToken = generate();
+      const tokenHash = hash(rawToken);
+      const issued = await deps.passwordResetRepository.issueToken({
+        userId: user.id,
+        tokenHash,
+        ttlMinutes: PASSWORD_RESET_TTL_MINUTES,
+        requestIp: data.requestIp,
+        requestUserAgent: data.requestUserAgent,
+      });
 
-    if (issued.status === 'SKIPPED') {
-      return { outcome: 'SKIPPED', reason: issued.reason };
+      if (issued.status === 'SKIPPED') {
+        logPasswordResetEvent(
+          'password_reset.skipped',
+          {
+            userId: issued.reason === 'NO_ACCOUNT' ? undefined : user.id,
+            reason: issued.reason,
+          },
+          deps.now(),
+        );
+        return { outcome: 'SKIPPED', reason: issued.reason };
+      }
+
+      tokenId = issued.token.id;
+      await saveIssuedToken(tokenId, rawToken);
     }
 
-    tokenId = issued.token.id;
-    await saveIssuedToken(tokenId, rawToken);
-  }
+    const record = await deps.passwordResetRepository.findTokenById(tokenId);
+    if (!record) return { outcome: 'IGNORED', reason: 'TOKEN_MISSING' };
+    knownUserId = record.userId;
 
-  const record = await deps.passwordResetRepository.findTokenById(tokenId);
-  if (!record) return { outcome: 'IGNORED', reason: 'TOKEN_MISSING' };
-  if (!hashesMatch(record.tokenHash, hash(rawToken))) {
-    return { outcome: 'IGNORED', reason: 'TOKEN_MISMATCH' };
-  }
-  if (!record.userIsActive) return { outcome: 'SKIPPED', reason: 'INACTIVE' };
-  if (!record.userHasPassword) return { outcome: 'SKIPPED', reason: 'NO_PASSWORD' };
+    if (!hashesMatch(record.tokenHash, hash(rawToken))) {
+      return { outcome: 'IGNORED', reason: 'TOKEN_MISMATCH' };
+    }
+    if (!record.userIsActive) {
+      logPasswordResetEvent(
+        'password_reset.skipped',
+        { userId: record.userId, tokenId, reason: 'INACTIVE' },
+        deps.now(),
+      );
+      return { outcome: 'SKIPPED', reason: 'INACTIVE' };
+    }
+    if (!record.userHasPassword) {
+      logPasswordResetEvent(
+        'password_reset.skipped',
+        { userId: record.userId, tokenId, reason: 'NO_PASSWORD' },
+        deps.now(),
+      );
+      return { outcome: 'SKIPPED', reason: 'NO_PASSWORD' };
+    }
 
-  const state = getPasswordResetTokenState(record, deps.now());
-  if (state !== 'LIVE') {
-    return { outcome: 'IGNORED', reason: state };
-  }
+    const state = getPasswordResetTokenState(record, deps.now());
+    if (state !== 'LIVE') {
+      return { outcome: 'IGNORED', reason: state };
+    }
 
-  const result = await deps.sendResetLink(
-    {
-      to: record.userEmail,
-      resetUrl: deps.buildResetUrl(rawToken),
-      expiresAt: record.expiresAt,
-      requestedAt: new Date(data.requestedAt),
-      timeZone: DEFAULT_TIME_ZONE,
-      device: 'an unknown device',
-      ipAddress: record.requestIp ?? 'an unknown IP address',
-      replyTo: deps.emailReplyTo,
-    },
-    `password-reset-${tokenId}`,
-  );
+    const result = await deps.sendResetLink(
+      {
+        to: record.userEmail,
+        resetUrl: deps.buildResetUrl(rawToken),
+        expiresAt: record.expiresAt,
+        requestedAt: new Date(data.requestedAt),
+        timeZone: DEFAULT_TIME_ZONE,
+        device: 'an unknown device',
+        ipAddress: record.requestIp ?? 'an unknown IP address',
+        replyTo: deps.emailReplyTo,
+      },
+      `password-reset-${tokenId}`,
+    );
 
-  if (result.ok) {
-    return { outcome: 'SENT' };
-  }
+    if (result.ok) {
+      logPasswordResetEvent('password_reset.sent', { userId: record.userId, tokenId }, deps.now());
+      return { outcome: 'SENT' };
+    }
 
-  const errorCode = result.errorCode ?? 'EMAIL_SEND_FAILED';
-  if (attemptNumber < PASSWORD_RESET_JOB_ATTEMPTS) {
-    return { outcome: 'RETRY', reason: errorCode };
+    const errorCode = result.errorCode ?? 'EMAIL_SEND_FAILED';
+    logPasswordResetEvent(
+      'password_reset.send_failed',
+      {
+        userId: record.userId,
+        tokenId,
+        attempt: attemptNumber,
+        errorCode,
+      },
+      deps.now(),
+    );
+
+    if (
+      !isPermanentPasswordResetEmailError(errorCode) &&
+      attemptNumber < PASSWORD_RESET_JOB_ATTEMPTS
+    ) {
+      return { outcome: 'RETRY', reason: errorCode };
+    }
+    return { outcome: 'FAILED', reason: errorCode };
+  } catch (error) {
+    logPasswordResetEvent(
+      'password_reset.send_failed',
+      {
+        userId: knownUserId,
+        tokenId,
+        attempt: attemptNumber,
+        errorCode: 'EMAIL_SEND_FAILED',
+      },
+      deps.now(),
+    );
+    throw error;
   }
-  return { outcome: 'FAILED', reason: errorCode };
 }

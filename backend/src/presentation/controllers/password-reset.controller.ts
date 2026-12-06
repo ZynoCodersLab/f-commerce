@@ -9,9 +9,11 @@ import {
 } from '@f-commerce/contracts';
 import { PasswordResetService } from '../../application/services/password-reset.service.js';
 import type { PasswordResetLinkJobData } from '../../application/services/password-reset-job.js';
+import { logPasswordResetEvent } from '../../application/services/password-reset-logger.js';
 import { DrizzlePasswordResetRepository } from '../../infrastructure/database/drizzle/repositories/password-reset.repository.js';
 import { enqueuePasswordResetLink } from '../../infrastructure/queue/password-reset-queue.js';
 import { normaliseRequestIp, truncateUserAgent } from '../../domain/password-reset-token.js';
+import { setPasswordResetSecurityHeaders } from '../middlewares/password-reset-rate-limit.middleware.js';
 import { INTERNAL_ERROR_MESSAGE } from './internal-error.js';
 import { refreshCookieOptions } from './refresh-cookie.js';
 
@@ -54,6 +56,9 @@ export function createPasswordResetRouter(deps: PasswordResetRouterDeps): Router
   const router = Router();
   const now = deps.now ?? (() => new Date());
 
+  // Set AC-15 headers on every response from this router, including 503 and 500.
+  router.use(setPasswordResetSecurityHeaders);
+
   router.post('/request', async (req: Request, res: Response) => {
     try {
       const parsed = PasswordResetRequestSchema.safeParse(req.body);
@@ -76,6 +81,14 @@ export function createPasswordResetRouter(deps: PasswordResetRouterDeps): Router
       });
 
       if (!queued) {
+        logPasswordResetEvent(
+          'password_reset.send_failed',
+          {
+            reason: 'QUEUE_UNAVAILABLE',
+            errorCode: PasswordResetErrorCode.PASSWORD_RESET_UNAVAILABLE,
+          },
+          now(),
+        );
         res.status(503).json({
           error: PasswordResetErrorCode.PASSWORD_RESET_UNAVAILABLE,
           message: RESET_UNAVAILABLE_MESSAGE,
@@ -83,6 +96,7 @@ export function createPasswordResetRouter(deps: PasswordResetRouterDeps): Router
         return;
       }
 
+      logPasswordResetEvent('password_reset.requested', {}, now());
       res.status(202).json({ message: RESET_REQUEST_ACCEPTED_MESSAGE });
     } catch (error) {
       sendSafeInternalError(req, res, error);
@@ -93,6 +107,11 @@ export function createPasswordResetRouter(deps: PasswordResetRouterDeps): Router
     try {
       const parsed = PasswordResetVerifySchema.safeParse(req.body);
       if (!parsed.success) {
+        logPasswordResetEvent(
+          'password_reset.rejected',
+          { endpoint: 'verify', reason: 'MALFORMED_TOKEN' },
+          now(),
+        );
         res.status(400).json({
           error: PasswordResetErrorCode.RESET_LINK_INVALID,
           message: RESET_LINK_INVALID_MESSAGE,
@@ -102,6 +121,16 @@ export function createPasswordResetRouter(deps: PasswordResetRouterDeps): Router
 
       const result = await deps.passwordResetService.verify(parsed.data.token);
       if (!result.ok) {
+        logPasswordResetEvent(
+          'password_reset.rejected',
+          {
+            endpoint: 'verify',
+            userId: result.userId,
+            tokenId: result.tokenId,
+            reason: result.reason,
+          },
+          now(),
+        );
         res.status(400).json({
           error: PasswordResetErrorCode.RESET_LINK_INVALID,
           message: RESET_LINK_INVALID_MESSAGE,
@@ -133,6 +162,11 @@ export function createPasswordResetRouter(deps: PasswordResetRouterDeps): Router
 
         const tokenIssue = parsed.error.issues.find((issue) => issue.path[0] === 'token');
         if (tokenIssue) {
+          logPasswordResetEvent(
+            'password_reset.rejected',
+            { endpoint: 'confirm', reason: 'MALFORMED_TOKEN' },
+            now(),
+          );
           res.status(400).json({
             error: PasswordResetErrorCode.RESET_LINK_INVALID,
             message: RESET_LINK_INVALID_MESSAGE,
@@ -155,6 +189,16 @@ export function createPasswordResetRouter(deps: PasswordResetRouterDeps): Router
       });
 
       if (!result.ok) {
+        logPasswordResetEvent(
+          'password_reset.rejected',
+          {
+            endpoint: 'confirm',
+            userId: result.userId,
+            tokenId: result.tokenId,
+            reason: result.reason,
+          },
+          now(),
+        );
         res.status(400).json({
           error: PasswordResetErrorCode.RESET_LINK_INVALID,
           message: RESET_LINK_INVALID_MESSAGE,
@@ -163,6 +207,11 @@ export function createPasswordResetRouter(deps: PasswordResetRouterDeps): Router
       }
 
       res.clearCookie('refreshToken', refreshCookieOptions);
+      logPasswordResetEvent(
+        'password_reset.completed',
+        { userId: result.userId, tokenId: result.tokenId },
+        now(),
+      );
       res.status(200).json({ success: true });
     } catch (error) {
       sendSafeInternalError(req, res, error);
