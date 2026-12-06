@@ -296,7 +296,7 @@ Collect the owner's name on the registration screen alongside business name, ema
 - [x] Verify it: `/check verify owner name on registration`
 - [x] Test it: `/test owner name on registration`
 - [x] Review it (fresh model): `/check review owner name on registration`
-- [x] Document it: `/document owner name on registration` · PR description drafted on 2026-12-07.
+- [x] Document it: `/document owner name on registration` · See [PR #32](https://github.com/ZynoCodersLab/f-commerce/pull/32).
 
 ### 24. Password reset · needs a decision
 
