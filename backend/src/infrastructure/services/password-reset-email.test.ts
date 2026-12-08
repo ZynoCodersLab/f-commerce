@@ -87,4 +87,42 @@ describe('password reset emails', () => {
     expect(html).toContain('<title>Your F Commerce password was changed</title>');
     expect(html).toContain('href="https://shop.example.com/forgot-password"');
   });
+
+  // Covers AC-4, AC-10: non UTC midnight formatting, all HTML entity escapes,
+  // lang/dir wrapper duplication, and unknown device/IP fallbacks.
+  it('renders non UTC midnight as 00:xx, escapes all HTML entities, and supports unknown fallbacks', () => {
+    const dhakaMidnight = new Date('2026-12-06T18:05:00.000Z');
+    expect(formatInTimeZone(dhakaMidnight, 'Asia/Dhaka')).toBe(
+      '7 December 2026 at 00:05 (Asia/Dhaka)',
+    );
+
+    const resetHtml = buildPasswordResetHtml({
+      to: 'owner@example.com',
+      resetUrl: 'https://shop.example.com/reset-password#tok&<>"\'1',
+      requestedAt: dhakaMidnight,
+      expiresAt: new Date('2026-12-06T19:05:00.000Z'),
+      timeZone: 'Asia/Dhaka',
+      device: 'an unknown device',
+      ipAddress: 'an unknown IP address',
+    });
+    expect(resetHtml).toContain('tok&amp;&lt;&gt;&quot;&#39;1');
+    expect(resetHtml).toContain('Requested from an unknown device, IP an unknown IP address');
+
+    const changedHtml = buildPasswordChangedHtml({
+      to: 'owner@example.com',
+      changedAt: dhakaMidnight,
+      timeZone: 'Asia/Dhaka',
+      device: 'Bot & "Quotes" <tag> \'single\'',
+      ipAddress: 'an unknown IP address',
+      forgotPasswordUrl: 'https://shop.example.com/forgot-password?a=1&b="2"',
+    });
+    expect(changedHtml).toContain('<html lang="en" dir="ltr">');
+    expect(changedHtml).toContain('<div lang="en" dir="ltr">');
+    expect(changedHtml).toContain('role="presentation"');
+    expect(changedHtml).toContain('Bot &amp; &quot;Quotes&quot; &lt;tag&gt; &#39;single&#39;');
+    expect(changedHtml).toContain('IP an unknown IP address');
+    expect(changedHtml).toContain(
+      'https://shop.example.com/forgot-password?a=1&amp;b=&quot;2&quot;',
+    );
+  });
 });

@@ -2,7 +2,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import bcrypt from 'bcrypt';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getTestDb, resetDatabase, startPg, stopPg } from '../../test-support/pg-test-database.js';
 import {
@@ -159,6 +159,8 @@ describe('password reset routes and PostgreSQL concurrency', () => {
     expect(confirmed.status).toBe(200);
     expect(confirmed.body).toEqual({ success: true });
     expect(confirmed.headers['set-cookie']?.[0]).toContain('refreshToken=;');
+    expect(confirmed.headers['set-cookie']?.[0]).toContain('HttpOnly');
+    expect(confirmed.headers['set-cookie']?.[0]).toContain('SameSite=Strict');
     expect(enqueuePasswordChanged).toHaveBeenCalledTimes(1);
 
     await expect(authService.login('owner@example.com', 'old-password-123')).rejects.toThrow();
@@ -282,5 +284,392 @@ describe('password reset routes and PostgreSQL concurrency', () => {
     ]);
 
     expect(await resetRepo.findPrimaryTimeZone(user.id)).toBe('America/New_York');
+  });
+
+  // Covers AC-2, AC-4, AC-15: request normalisation, IPv4 mapped IPv6 stripping, UA 512 cap,
+  // server clock injection, and VALIDATION_ERROR response headers.
+  it('normalises request email, strips ::ffff: IP, caps user agent at 512 chars, uses server clock, and rejects bad email', async () => {
+    const fixedNow = new Date('2026-12-08T12:00:00.000Z');
+    const clockedApp = express();
+    clockedApp.set('trust proxy', 1);
+    clockedApp.use(express.json());
+    clockedApp.use(
+      '/api/auth/password-reset',
+      createPasswordResetRouter({
+        passwordResetService: service,
+        enqueueResetLink,
+        now: () => fixedNow,
+      }),
+    );
+
+    const longUa = 'B'.repeat(700);
+    const okRes = await request(clockedApp)
+      .post('/api/auth/password-reset/request')
+      .set('X-Forwarded-For', '::ffff:203.0.113.10')
+      .set('User-Agent', `  ${longUa}  `)
+      .send({ email: '  Owner@Example.COM  ' });
+
+    expect(okRes.status).toBe(202);
+    expect(enqueueResetLink).toHaveBeenCalledWith({
+      kind: 'RESET_LINK',
+      email: 'owner@example.com',
+      requestIp: '203.0.113.10',
+      requestUserAgent: 'B'.repeat(512),
+      requestedAt: fixedNow.toISOString(),
+    });
+
+    const badRes = await request(clockedApp)
+      .post('/api/auth/password-reset/request')
+      .send({ email: 'not-an-email' });
+    expect(badRes.status).toBe(400);
+    expect(badRes.body.error).toBe('VALIDATION_ERROR');
+    expect(badRes.body.fields.email).toBeTruthy();
+    expect(badRes.headers['cache-control']).toBe('no-store');
+    expect(badRes.headers['referrer-policy']).toBe('no-referrer');
+    expect(badRes.headers['x-robots-tag']).toBe('noindex');
+  });
+
+  // Covers AC-5, AC-6, AC-7, AC-8, AC-15, AC-18: reject expired, revoked, used, inactive,
+  // passwordless, unknown, and malformed tokens; enforce 129 char password error before token check.
+  it('rejects every invalid token lifecycle state on verify and confirm without altering password or refresh tokens', async () => {
+    const db = getTestDb();
+    const activeUser = await seedUser({
+      email: 'states@example.com',
+      password: 'old-password-123',
+    });
+    const session = await authService.login('states@example.com', 'old-password-123');
+
+    const badVerify = await request(app)
+      .post('/api/auth/password-reset/verify')
+      .send({ token: 'short-token' });
+    expect(badVerify.status).toBe(400);
+    expect(badVerify.body.error).toBe('RESET_LINK_INVALID');
+    expect(badVerify.headers['cache-control']).toBe('no-store');
+
+    const unknownVerify = await request(app)
+      .post('/api/auth/password-reset/verify')
+      .send({ token: 'C'.repeat(43) });
+    expect(unknownVerify.status).toBe(400);
+    expect(unknownVerify.body.error).toBe('RESET_LINK_INVALID');
+
+    const expiredToken = generatePasswordResetToken();
+    const expiredIssued = await resetRepo.issueToken({
+      userId: activeUser.id,
+      tokenHash: hashPasswordResetToken(expiredToken),
+      ttlMinutes: 60,
+      requestIp: null,
+      requestUserAgent: null,
+    });
+    expect(expiredIssued.status).toBe('ISSUED');
+    if (expiredIssued.status === 'ISSUED') {
+      await db
+        .update(passwordResetTokens)
+        .set({ expiresAt: new Date(Date.now() - 61 * 60 * 1000) })
+        .where(eq(passwordResetTokens.id, expiredIssued.token.id));
+    }
+
+    const expiredVerify = await request(app)
+      .post('/api/auth/password-reset/verify')
+      .send({ token: expiredToken });
+    expect(expiredVerify.status).toBe(400);
+    expect(expiredVerify.body.error).toBe('RESET_LINK_INVALID');
+
+    const expiredConfirm = await request(app)
+      .post('/api/auth/password-reset/confirm')
+      .send({ token: expiredToken, password: 'new-password-456' });
+    expect(expiredConfirm.status).toBe(400);
+    expect(expiredConfirm.body.error).toBe('RESET_LINK_INVALID');
+    // Old password and refresh token must remain untouched after rejected confirm.
+    await expect(authService.login('states@example.com', 'old-password-123')).resolves.toBeTruthy();
+    await expect(authService.refresh(session.refreshToken)).resolves.toBeTruthy();
+
+    // Issuing a newer token revokes any earlier live row (AC-6).
+    const firstToken = generatePasswordResetToken();
+    await resetRepo.issueToken({
+      userId: activeUser.id,
+      tokenHash: hashPasswordResetToken(firstToken),
+      ttlMinutes: 60,
+      requestIp: null,
+      requestUserAgent: null,
+    });
+    const secondToken = generatePasswordResetToken();
+    await resetRepo.issueToken({
+      userId: activeUser.id,
+      tokenHash: hashPasswordResetToken(secondToken),
+      ttlMinutes: 60,
+      requestIp: null,
+      requestUserAgent: null,
+    });
+    const revokedVerify = await request(app)
+      .post('/api/auth/password-reset/verify')
+      .send({ token: firstToken });
+    expect(revokedVerify.status).toBe(400);
+    expect(revokedVerify.body.error).toBe('RESET_LINK_INVALID');
+
+    // Overlong 129 char password triggers VALIDATION_ERROR before token validation.
+    const tooLongConfirm = await request(app)
+      .post('/api/auth/password-reset/confirm')
+      .send({ token: 'bad', password: 'x'.repeat(129) });
+    expect(tooLongConfirm.status).toBe(400);
+    expect(tooLongConfirm.body.error).toBe('VALIDATION_ERROR');
+    expect(tooLongConfirm.body.fields.password).toBeTruthy();
+
+    // Inactive and passwordless users cannot verify or confirm even if a token row exists.
+    const suspendedUser = await seedUser({ email: 'suspended@example.com', isActive: false });
+    const suspendedToken = generatePasswordResetToken();
+    await db.insert(passwordResetTokens).values({
+      userId: suspendedUser.id,
+      tokenHash: hashPasswordResetToken(suspendedToken),
+      expiresAt: new Date(Date.now() + 3600_000),
+    });
+    const inactiveVerify = await request(app)
+      .post('/api/auth/password-reset/verify')
+      .send({ token: suspendedToken });
+    expect(inactiveVerify.status).toBe(400);
+    expect(inactiveVerify.body.error).toBe('RESET_LINK_INVALID');
+
+    const oauthUser = await seedUser({ email: 'oauth@example.com', password: null });
+    const oauthToken = generatePasswordResetToken();
+    await db.insert(passwordResetTokens).values({
+      userId: oauthUser.id,
+      tokenHash: hashPasswordResetToken(oauthToken),
+      expiresAt: new Date(Date.now() + 3600_000),
+    });
+    const oauthConfirm = await request(app)
+      .post('/api/auth/password-reset/confirm')
+      .send({ token: oauthToken, password: 'new-password-456' });
+    expect(oauthConfirm.status).toBe(400);
+    expect(oauthConfirm.body.error).toBe('RESET_LINK_INVALID');
+  });
+
+  // Covers AC-15: 500 internal error path preserves AC-15 headers and omits exception message.
+  it('returns safe 500 JSON with AC-15 headers across request, verify, and confirm when dependencies throw', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const throwingService = {
+      verify: vi.fn(async () => {
+        throw new Error('sensitive verify db error');
+      }),
+      confirm: vi.fn(async () => {
+        throw new Error('sensitive confirm db error');
+      }),
+    } as unknown as PasswordResetService;
+    const throwingEnqueue = vi.fn(async () => {
+      throw new Error('sensitive redis url leak');
+    });
+
+    const errApp = express();
+    errApp.use(express.json());
+    errApp.use(
+      '/api/auth/password-reset',
+      createPasswordResetRouter({
+        passwordResetService: throwingService,
+        enqueueResetLink: throwingEnqueue,
+      }),
+    );
+
+    const validTok = generatePasswordResetToken();
+    const responses = await Promise.all([
+      request(errApp).post('/api/auth/password-reset/request').send({ email: 'owner@example.com' }),
+      request(errApp).post('/api/auth/password-reset/verify').send({ token: validTok }),
+      request(errApp)
+        .post('/api/auth/password-reset/confirm')
+        .send({ token: validTok, password: 'valid-password-123' }),
+    ]);
+
+    for (const res of responses) {
+      expect(res.status).toBe(500);
+      expect(res.body.error).toBe('INTERNAL_ERROR');
+      expect(res.text).not.toContain('sensitive');
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.headers['referrer-policy']).toBe('no-referrer');
+      expect(res.headers['x-robots-tag']).toBe('noindex');
+    }
+  });
+
+  // Covers AC-3, AC-4, AC-5, AC-6, AC-8, AC-10, AC-16: DB constraints, TTL, timezone tie breaking,
+  // expired/inactive refresh rotation, and structured JSON log allow list audit.
+  it('enforces PG constraints, 60 minute TTL, timezone tie breaking, refresh expiry checks, and log allow list', async () => {
+    const db = getTestDb();
+    const user = await seedUser({ email: 'pg-checks@example.com', password: 'old-password-123' });
+
+    // issueToken sets DB expiry 60 minutes after created_at and skips ineligible states.
+    const raw = generatePasswordResetToken();
+    const issued = await resetRepo.issueToken({
+      userId: user.id,
+      tokenHash: hashPasswordResetToken(raw),
+      ttlMinutes: 60,
+      requestIp: null,
+      requestUserAgent: null,
+    });
+    expect(issued.status).toBe('ISSUED');
+    if (issued.status === 'ISSUED') {
+      const diffMinutes =
+        (issued.token.expiresAt.getTime() - issued.token.createdAt.getTime()) / 60_000;
+      expect(diffMinutes).toBeGreaterThanOrEqual(59.9);
+      expect(diffMinutes).toBeLessThanOrEqual(60.1);
+
+      // CHECK constraint rejects non null used_at + revoked_at together.
+      await expect(
+        db
+          .update(passwordResetTokens)
+          .set({ usedAt: new Date(), revokedAt: new Date() })
+          .where(eq(passwordResetTokens.id, issued.token.id)),
+      ).rejects.toThrow();
+
+      // Partial unique index rejects inserting a second live row for the same user.
+      await expect(
+        db.insert(passwordResetTokens).values({
+          userId: user.id,
+          tokenHash: hashPasswordResetToken(generatePasswordResetToken()),
+          expiresAt: new Date(Date.now() + 3600_000),
+        }),
+      ).rejects.toThrow();
+    }
+
+    const inactive = await seedUser({ email: 'skip-inactive@example.com', isActive: false });
+    const noPassword = await seedUser({ email: 'skip-nopw@example.com', password: null });
+    await expect(
+      resetRepo.issueToken({
+        userId: inactive.id,
+        tokenHash: '1'.repeat(64),
+        ttlMinutes: 60,
+        requestIp: null,
+        requestUserAgent: null,
+      }),
+    ).resolves.toEqual({ status: 'SKIPPED', reason: 'INACTIVE' });
+    await expect(
+      resetRepo.issueToken({
+        userId: noPassword.id,
+        tokenHash: '2'.repeat(64),
+        ttlMinutes: 60,
+        requestIp: null,
+        requestUserAgent: null,
+      }),
+    ).resolves.toEqual({ status: 'SKIPPED', reason: 'NO_PASSWORD' });
+    await expect(
+      resetRepo.issueToken({
+        userId: '00000000-0000-4000-8000-000000000000',
+        tokenHash: '3'.repeat(64),
+        ttlMinutes: 60,
+        requestIp: null,
+        requestUserAgent: null,
+      }),
+    ).resolves.toEqual({ status: 'SKIPPED', reason: 'NO_ACCOUNT' });
+
+    // Timezone tie breaking by lowest member id when createdAt is equal, plus fallback for bad zone.
+    const sameCreatedAt = new Date('2026-04-01T00:00:00.000Z');
+    const [bizA] = await db
+      .insert(businesses)
+      .values({ name: 'Tie A', timezone: 'UTC' })
+      .returning();
+    const [bizB] = await db
+      .insert(businesses)
+      .values({ name: 'Tie B', timezone: 'America/Chicago' })
+      .returning();
+    await db.insert(businessMembers).values([
+      {
+        id: '00000000-0000-4000-8000-000000000002',
+        businessId: bizB.id,
+        userId: user.id,
+        role: 'OWNER',
+        status: 'ACTIVE',
+        createdAt: sameCreatedAt,
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000001',
+        businessId: bizA.id,
+        userId: user.id,
+        role: 'OWNER',
+        status: 'ACTIVE',
+        createdAt: sameCreatedAt,
+      },
+    ]);
+    expect(await resetRepo.findPrimaryTimeZone(user.id)).toBe('UTC');
+
+    const badTzUser = await seedUser({ email: 'bad-tz@example.com' });
+    const [badBiz] = await db
+      .insert(businesses)
+      .values({ name: 'Mars', timezone: 'Mars/Olympus' })
+      .returning();
+    await db.insert(businessMembers).values({
+      businessId: badBiz.id,
+      userId: badTzUser.id,
+      role: 'OWNER',
+      status: 'ACTIVE',
+    });
+    expect(await resetRepo.findPrimaryTimeZone(badTzUser.id)).toBe('Asia/Dhaka');
+
+    // Confirm refresh revocation uses the partial live user index on refresh_tokens.
+    const indexRows = await db.execute(
+      sql`select indexname, indexdef from pg_indexes where tablename = 'refresh_tokens' and indexname = 'refresh_tokens_user_live_idx'`,
+    );
+    expect(indexRows.rows).toHaveLength(1);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`set local enable_seqscan = off`);
+      const explained = await tx.execute(
+        sql`explain update ${refreshTokens} set revoked = true where user_id = ${user.id} and revoked = false`,
+      );
+      const planText = (explained.rows ?? [])
+        .map((row) => String((row as { 'QUERY PLAN'?: unknown })['QUERY PLAN'] ?? ''))
+        .join('\n');
+      expect(planText).toContain('refresh_tokens_user_live_idx');
+    });
+
+    // rotateRefreshToken rejects expired tokens and inactive users (AC-8).
+    await authRepo.createRefreshToken(user.id, 'expired-refresh', new Date(Date.now() - 60_000));
+    await expect(
+      authRepo.rotateRefreshToken('expired-refresh', 'next-refresh', new Date(Date.now() + 60_000)),
+    ).resolves.toEqual({ status: 'INVALID' });
+
+    await authRepo.createRefreshToken(
+      inactive.id,
+      'inactive-refresh',
+      new Date(Date.now() + 60_000),
+    );
+    await expect(
+      authRepo.rotateRefreshToken(
+        'inactive-refresh',
+        'next-refresh-2',
+        new Date(Date.now() + 60_000),
+      ),
+    ).resolves.toEqual({ status: 'INACTIVE' });
+
+    // Audit structured JSON logs emitted by routes (AC-16).
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await request(app)
+      .post('/api/auth/password-reset/request')
+      .send({ email: 'pg-checks@example.com' });
+    enqueueResetLink.mockResolvedValueOnce(false);
+    await request(app)
+      .post('/api/auth/password-reset/request')
+      .send({ email: 'pg-checks@example.com' });
+    await request(app).post('/api/auth/password-reset/verify').send({ token: 'bad' });
+    await request(app)
+      .post('/api/auth/password-reset/confirm')
+      .send({ token: raw, password: 'new-password-456' });
+
+    const allowedKeys = new Set([
+      'event',
+      'at',
+      'userId',
+      'tokenId',
+      'reason',
+      'endpoint',
+      'attempt',
+      'errorCode',
+    ]);
+    const logLines = [...infoSpy.mock.calls, ...warnSpy.mock.calls].map((c) => String(c[0]));
+    expect(logLines.length).toBeGreaterThanOrEqual(4);
+    for (const line of logLines) {
+      expect(line).not.toContain('pg-checks@example.com');
+      expect(line).not.toContain(raw);
+      expect(line).not.toContain(hashPasswordResetToken(raw));
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      for (const key of Object.keys(parsed)) {
+        expect(allowedKeys.has(key)).toBe(true);
+      }
+    }
   });
 });

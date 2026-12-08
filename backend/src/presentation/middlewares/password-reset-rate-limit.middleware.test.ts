@@ -1,13 +1,16 @@
+import { createHash } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const hoistedConfig = vi.hoisted(() => ({
+  NODE_ENV: 'test',
+  RATE_LIMIT_DISABLED: false,
+  REDIS_URL: 'redis://127.0.0.1:6399',
+}));
+
 vi.mock('../../infrastructure/config.js', () => ({
-  config: {
-    NODE_ENV: 'test',
-    RATE_LIMIT_DISABLED: false,
-    REDIS_URL: 'redis://127.0.0.1:6399',
-  },
+  config: hoistedConfig,
 }));
 
 // Force the shared RedisRateLimitStore into its deterministic in process fallback.
@@ -117,5 +120,85 @@ describe('password reset rate limiters (AC-11, AC-15)', () => {
       message: 'Too many attempts. Try again later.',
     });
     expect(tokenBlocked.headers['referrer-policy']).toBe('no-referrer');
+  });
+
+  it('keys email limits by SHA 256 digest rather than plain email (AC-11)', async () => {
+    const { RedisRateLimitStore } = await import('./redis-rate-limit-store.js');
+    const incrementSpy = vi.spyOn(RedisRateLimitStore.prototype, 'increment');
+    const { passwordResetRequestEmailRateLimiter } =
+      await import('./password-reset-rate-limit.middleware.js');
+
+    const app = express();
+    app.use(express.json());
+    app.post('/request', passwordResetRequestEmailRateLimiter, (_req, res) => {
+      res.status(202).json({ ok: true });
+    });
+
+    await request(app).post('/request').send({ email: '  Seller@Example.COM  ' });
+
+    const expectedDigest = createHash('sha256').update('seller@example.com').digest('hex');
+    expect(incrementSpy).toHaveBeenCalledWith(`email:${expectedDigest}`);
+    expect(incrementSpy.mock.calls.flat().join(' ')).not.toContain('seller@example.com');
+  });
+
+  it('ignores RATE_LIMIT_DISABLED in production while honoring it in test (AC-11)', async () => {
+    hoistedConfig.RATE_LIMIT_DISABLED = true;
+    hoistedConfig.NODE_ENV = 'test';
+    const testMod = await import('./password-reset-rate-limit.middleware.js');
+    const testApp = express();
+    testApp.use(express.json());
+    testApp.post('/request', testMod.passwordResetRequestIpRateLimiter, (_req, res) => {
+      res.status(202).json({ ok: true });
+    });
+    for (let i = 0; i < 6; i += 1) {
+      const res = await request(testApp)
+        .post('/request')
+        .send({ email: `ok-${i}@example.com` });
+      expect(res.status).toBe(202);
+    }
+
+    vi.resetModules();
+    hoistedConfig.RATE_LIMIT_DISABLED = true;
+    hoistedConfig.NODE_ENV = 'production';
+    const prodMod = await import('./password-reset-rate-limit.middleware.js');
+    const prodApp = express();
+    prodApp.set('trust proxy', 1);
+    prodApp.use(express.json());
+    prodApp.post('/request', prodMod.passwordResetRequestIpRateLimiter, (_req, res) => {
+      res.status(202).json({ ok: true });
+    });
+    for (let i = 0; i < 5; i += 1) {
+      const res = await request(prodApp)
+        .post('/request')
+        .set('X-Forwarded-For', '198.51.100.55')
+        .send({ email: `prod-${i}@example.com` });
+      expect(res.status).toBe(202);
+    }
+    const blocked = await request(prodApp)
+      .post('/request')
+      .set('X-Forwarded-For', '198.51.100.55')
+      .send({ email: 'prod-5@example.com' });
+    expect(blocked.status).toBe(429);
+
+    hoistedConfig.RATE_LIMIT_DISABLED = false;
+    hoistedConfig.NODE_ENV = 'test';
+  });
+
+  it('keeps AC-15 headers when setPasswordResetSecurityHeaders runs before malformed JSON errors', async () => {
+    const { setPasswordResetSecurityHeaders } =
+      await import('./password-reset-rate-limit.middleware.js');
+    const app = express();
+    app.use('/api/auth/password-reset', setPasswordResetSecurityHeaders);
+    app.use(express.json());
+
+    const res = await request(app)
+      .post('/api/auth/password-reset/request')
+      .set('Content-Type', 'application/json')
+      .send('{bad-json');
+
+    expect(res.status).toBe(400);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['referrer-policy']).toBe('no-referrer');
+    expect(res.headers['x-robots-tag']).toBe('noindex');
   });
 });

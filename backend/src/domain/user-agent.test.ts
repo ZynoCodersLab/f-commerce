@@ -8,7 +8,9 @@ import {
   getPasswordResetTokenState,
   hashPasswordResetToken,
   hashesMatch,
+  isPasswordResetTokenLive,
   normaliseRequestIp,
+  passwordResetExpiryFromNow,
   truncateUserAgent,
 } from './password-reset-token.js';
 
@@ -109,5 +111,64 @@ describe('password-reset-token helpers', () => {
     expect(normaliseRequestIp('')).toBeNull();
     expect(truncateUserAgent('x'.repeat(600))?.length).toBe(512);
     expect(truncateUserAgent('   ')).toBeNull();
+  });
+
+  // Covers AC-4, AC-10: undefined user agent resolves to the unknown device label.
+  it('returns unknown device fallback for undefined user agent', () => {
+    expect(describeDevice(undefined)).toBe('an unknown device');
+  });
+
+  // Covers AC-4: token generation produces distinct 43 character secrets.
+  it('generates distinct random tokens across consecutive calls', () => {
+    const first = generatePasswordResetToken();
+    const second = generatePasswordResetToken();
+    expect(first).not.toBe(second);
+    expect(hashPasswordResetToken(first)).not.toBe(hashPasswordResetToken(second));
+  });
+
+  // Covers AC-5, AC-6: exact expiry boundary, state precedence, and 60 minute helper.
+  it('treats exact expiry timestamp as EXPIRED and prioritises USED over REVOKED and EXPIRED', () => {
+    const now = new Date('2026-12-07T10:00:00.000Z');
+    const past = new Date('2026-12-07T09:00:00.000Z');
+    const future = new Date('2026-12-07T11:00:00.000Z');
+
+    expect(getPasswordResetTokenState({ usedAt: null, revokedAt: null, expiresAt: now }, now)).toBe(
+      'EXPIRED',
+    );
+    expect(getPasswordResetTokenState({ usedAt: now, revokedAt: now, expiresAt: past }, now)).toBe(
+      'USED',
+    );
+    expect(getPasswordResetTokenState({ usedAt: null, revokedAt: now, expiresAt: past }, now)).toBe(
+      'REVOKED',
+    );
+
+    expect(
+      isPasswordResetTokenLive({ usedAt: null, revokedAt: null, expiresAt: future }, now),
+    ).toBe(true);
+    expect(isPasswordResetTokenLive({ usedAt: now, revokedAt: null, expiresAt: future }, now)).toBe(
+      false,
+    );
+    expect(isPasswordResetTokenLive({ usedAt: null, revokedAt: now, expiresAt: future }, now)).toBe(
+      false,
+    );
+    expect(isPasswordResetTokenLive({ usedAt: null, revokedAt: null, expiresAt: now }, now)).toBe(
+      false,
+    );
+
+    expect(passwordResetExpiryFromNow(now).toISOString()).toBe('2026-12-07T11:00:00.000Z');
+  });
+
+  // Covers AC-4: IP and user agent sanitisation edge cases.
+  it('handles nullish or padded request IPs and exact 512 character user agents', () => {
+    expect(normaliseRequestIp(null)).toBeNull();
+    expect(normaliseRequestIp(undefined)).toBeNull();
+    expect(normaliseRequestIp('   ')).toBeNull();
+    expect(normaliseRequestIp('  ::ffff:203.0.113.10  ')).toBe('203.0.113.10');
+
+    expect(truncateUserAgent(null)).toBeNull();
+    expect(truncateUserAgent(undefined)).toBeNull();
+    const exact512 = 'U'.repeat(512);
+    expect(truncateUserAgent(exact512)).toBe(exact512);
+    expect(truncateUserAgent(`   ${'A'.repeat(512)}   `)).toBe('A'.repeat(512));
   });
 });

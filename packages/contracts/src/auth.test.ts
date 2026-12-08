@@ -6,7 +6,9 @@ import {
   OAuthLoginSchema,
   PASSWORD_RESET_TTL_MINUTES,
   PasswordResetConfirmSchema,
+  PasswordResetErrorCode,
   PasswordResetRequestSchema,
+  PasswordResetVerifyResponseSchema,
   PasswordResetVerifySchema,
   RegisterSchema,
 } from './index.js';
@@ -117,5 +119,70 @@ describe('NewPasswordSchema and password reset contracts', () => {
     expect(PasswordResetVerifySchema.safeParse({ token: `${'A'.repeat(42)}+` }).success).toBe(
       false,
     );
+  });
+
+  // Covers AC-2: invalid request emails fail schema validation.
+  it('rejects empty, whitespace only, and malformed emails in PasswordResetRequestSchema', () => {
+    expect(PasswordResetRequestSchema.safeParse({ email: '' }).success).toBe(false);
+    expect(PasswordResetRequestSchema.safeParse({ email: '   ' }).success).toBe(false);
+    expect(PasswordResetRequestSchema.safeParse({ email: 'not-an-email' }).success).toBe(false);
+  });
+
+  // Covers AC-5, AC-7: tokens outside strict 43 char base64url are rejected.
+  it('rejects slash characters and padded whitespace on reset tokens', () => {
+    expect(PasswordResetVerifySchema.safeParse({ token: `${'A'.repeat(42)}/` }).success).toBe(
+      false,
+    );
+    expect(PasswordResetVerifySchema.safeParse({ token: ` ${'A'.repeat(43)} ` }).success).toBe(
+      false,
+    );
+  });
+
+  // Covers AC-7: verify response requires email and strict ISO datetime expiresAt.
+  it('validates PasswordResetVerifyResponseSchema with ISO datetime expiresAt', () => {
+    expect(
+      PasswordResetVerifyResponseSchema.safeParse({
+        email: 'owner@example.com',
+        expiresAt: '2026-12-07T09:05:00.000Z',
+      }).success,
+    ).toBe(true);
+    expect(
+      PasswordResetVerifyResponseSchema.safeParse({
+        email: 'owner@example.com',
+        expiresAt: 'not-a-date',
+      }).success,
+    ).toBe(false);
+    expect(
+      PasswordResetVerifyResponseSchema.safeParse({
+        expiresAt: '2026-12-07T09:05:00.000Z',
+      }).success,
+    ).toBe(false);
+  });
+
+  // Covers AC-18: passwords keep leading and trailing spaces intact.
+  it('preserves leading and trailing spaces on passwords without trimming', () => {
+    const parsed = PasswordResetConfirmSchema.parse({
+      token: VALID_RESET_TOKEN,
+      password: '   abcde',
+    });
+    expect(parsed.password).toBe('   abcde');
+    expect(
+      RegisterSchema.parse({
+        email: 'owner@example.com',
+        password: 'abcde   ',
+        name: 'Owner',
+        businessName: 'Shop',
+      }).password,
+    ).toBe('abcde   ');
+  });
+
+  // Covers AC-15: pins shared password reset error codes.
+  it('exports all four password reset error codes', () => {
+    expect(PasswordResetErrorCode).toEqual({
+      VALIDATION_ERROR: 'VALIDATION_ERROR',
+      RESET_LINK_INVALID: 'RESET_LINK_INVALID',
+      RATE_LIMITED: 'RATE_LIMITED',
+      PASSWORD_RESET_UNAVAILABLE: 'PASSWORD_RESET_UNAVAILABLE',
+    });
   });
 });

@@ -308,4 +308,372 @@ describe('processPasswordResetJob', () => {
       'password-changed-tok-id-1',
     );
   });
+
+  // Covers AC-3: worker normalises padded mixed case email before lookup.
+  it('normalises padded mixed case email before checking eligibility (AC-3)', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { deps, repo } = makeDeps();
+
+    const outcome = await processPasswordResetJob(
+      deps,
+      {
+        kind: 'RESET_LINK',
+        email: '  Secret-Owner@Example.COM  ',
+        requestIp: null,
+        requestUserAgent: null,
+        requestedAt: NOW.toISOString(),
+      },
+      1,
+      vi.fn(async () => undefined),
+    );
+
+    expect(outcome).toEqual({ outcome: 'SENT' });
+    expect(repo.findUserEligibilityByEmail).toHaveBeenCalledWith('secret-owner@example.com');
+  });
+
+  // Covers AC-3, AC-16: transactional eligibility race inside issueToken skips safely.
+  it.each(['NO_ACCOUNT', 'INACTIVE', 'NO_PASSWORD'] as const)(
+    'skips safely when issueToken returns %s without calling saveIssuedToken or sending email',
+    async (reason) => {
+      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+      const { deps, repo, sendResetLink } = makeDeps();
+      const saveIssuedToken = vi.fn(async () => undefined);
+      repo.issueToken.mockResolvedValueOnce({ status: 'SKIPPED', reason });
+
+      const outcome = await processPasswordResetJob(
+        deps,
+        {
+          kind: 'RESET_LINK',
+          email: 'secret-owner@example.com',
+          requestIp: null,
+          requestUserAgent: null,
+          requestedAt: NOW.toISOString(),
+        },
+        1,
+        saveIssuedToken,
+      );
+
+      expect(outcome).toEqual({ outcome: 'SKIPPED', reason });
+      expect(saveIssuedToken).not.toHaveBeenCalled();
+      expect(sendResetLink).not.toHaveBeenCalled();
+      const log = JSON.parse(String(infoSpy.mock.calls[0]?.[0])) as Record<string, unknown>;
+      expect(log.reason).toBe(reason);
+      if (reason === 'NO_ACCOUNT') {
+        expect(log.userId).toBeUndefined();
+      } else {
+        expect(log.userId).toBe('user-1');
+      }
+    },
+  );
+
+  // Covers AC-3, AC-14: missing row, tampered raw token, or newly ineligible user stops retry cleanly.
+  it('ignores TOKEN_MISSING and TOKEN_MISMATCH and skips newly inactive or passwordless users on retry', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { deps, repo, sendResetLink } = makeDeps();
+
+    repo.findTokenById.mockResolvedValueOnce(null);
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'RESET_LINK',
+          email: 'secret-owner@example.com',
+          requestIp: null,
+          requestUserAgent: null,
+          requestedAt: NOW.toISOString(),
+          tokenId: 'tok-id-1',
+          token: RAW_TOKEN,
+        },
+        2,
+        vi.fn(),
+      ),
+    ).resolves.toEqual({ outcome: 'IGNORED', reason: 'TOKEN_MISSING' });
+
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'RESET_LINK',
+          email: 'secret-owner@example.com',
+          requestIp: null,
+          requestUserAgent: null,
+          requestedAt: NOW.toISOString(),
+          tokenId: 'tok-id-1',
+          token: 'B'.repeat(43),
+        },
+        2,
+        vi.fn(),
+      ),
+    ).resolves.toEqual({ outcome: 'IGNORED', reason: 'TOKEN_MISMATCH' });
+
+    repo.findTokenById.mockResolvedValueOnce({
+      id: 'tok-id-1',
+      userId: 'user-1',
+      tokenHash: TOKEN_HASH,
+      expiresAt: FUTURE,
+      usedAt: null,
+      revokedAt: null,
+      requestIp: null,
+      requestUserAgent: null,
+      createdAt: NOW,
+      userEmail: 'secret-owner@example.com',
+      userIsActive: false,
+      userHasPassword: true,
+    });
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'RESET_LINK',
+          email: 'secret-owner@example.com',
+          requestIp: null,
+          requestUserAgent: null,
+          requestedAt: NOW.toISOString(),
+          tokenId: 'tok-id-1',
+          token: RAW_TOKEN,
+        },
+        2,
+        vi.fn(),
+      ),
+    ).resolves.toEqual({ outcome: 'SKIPPED', reason: 'INACTIVE' });
+
+    repo.findTokenById.mockResolvedValueOnce({
+      id: 'tok-id-1',
+      userId: 'user-1',
+      tokenHash: TOKEN_HASH,
+      expiresAt: FUTURE,
+      usedAt: null,
+      revokedAt: null,
+      requestIp: null,
+      requestUserAgent: null,
+      createdAt: NOW,
+      userEmail: 'secret-owner@example.com',
+      userIsActive: true,
+      userHasPassword: false,
+    });
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'RESET_LINK',
+          email: 'secret-owner@example.com',
+          requestIp: null,
+          requestUserAgent: null,
+          requestedAt: NOW.toISOString(),
+          tokenId: 'tok-id-1',
+          token: RAW_TOKEN,
+        },
+        2,
+        vi.fn(),
+      ),
+    ).resolves.toEqual({ outcome: 'SKIPPED', reason: 'NO_PASSWORD' });
+
+    expect(sendResetLink).not.toHaveBeenCalled();
+  });
+
+  // Covers AC-4, AC-14, AC-16: permanent errors, attempt 4 cap, null fallbacks, and catch logging.
+  it('stops on permanent provider errors, stops retrying at attempt 4, uses unknown fallbacks, and logs unexpected errors safely', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { deps, repo, sendResetLink } = makeDeps();
+
+    for (const errorCode of ['PROVIDER_UNAUTHORIZED', 'PROVIDER_REJECTED']) {
+      sendResetLink.mockResolvedValueOnce({ ok: false, errorCode });
+      await expect(
+        processPasswordResetJob(
+          deps,
+          {
+            kind: 'RESET_LINK',
+            email: 'secret-owner@example.com',
+            requestIp: null,
+            requestUserAgent: null,
+            requestedAt: NOW.toISOString(),
+            tokenId: 'tok-id-1',
+            token: RAW_TOKEN,
+          },
+          1,
+          vi.fn(),
+        ),
+      ).resolves.toEqual({ outcome: 'FAILED', reason: errorCode });
+    }
+
+    sendResetLink.mockResolvedValueOnce({ ok: false, errorCode: 'EMAIL_SEND_TIMEOUT' });
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'RESET_LINK',
+          email: 'secret-owner@example.com',
+          requestIp: null,
+          requestUserAgent: null,
+          requestedAt: NOW.toISOString(),
+          tokenId: 'tok-id-1',
+          token: RAW_TOKEN,
+        },
+        1,
+        vi.fn(),
+      ),
+    ).resolves.toEqual({ outcome: 'RETRY', reason: 'EMAIL_SEND_TIMEOUT' });
+    expect(
+      warnSpy.mock.calls.some(([line]) => {
+        const parsed = JSON.parse(String(line)) as Record<string, unknown>;
+        return (
+          parsed.event === 'password_reset.send_failed' &&
+          parsed.errorCode === 'EMAIL_SEND_TIMEOUT' &&
+          parsed.attempt === 1
+        );
+      }),
+    ).toBe(true);
+
+    repo.findTokenById.mockResolvedValueOnce({
+      id: 'tok-id-1',
+      userId: 'user-1',
+      tokenHash: TOKEN_HASH,
+      expiresAt: FUTURE,
+      usedAt: null,
+      revokedAt: null,
+      requestIp: null,
+      requestUserAgent: null,
+      createdAt: NOW,
+      userEmail: 'secret-owner@example.com',
+      userIsActive: true,
+      userHasPassword: true,
+    });
+    sendResetLink.mockResolvedValueOnce({ ok: false, errorCode: 'PROVIDER_RATE_LIMITED' });
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'RESET_LINK',
+          email: 'secret-owner@example.com',
+          requestIp: null,
+          requestUserAgent: null,
+          requestedAt: NOW.toISOString(),
+          tokenId: 'tok-id-1',
+          token: RAW_TOKEN,
+        },
+        4,
+        vi.fn(),
+      ),
+    ).resolves.toEqual({ outcome: 'FAILED', reason: 'PROVIDER_RATE_LIMITED' });
+    expect(sendResetLink).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        device: 'an unknown device',
+        ipAddress: 'an unknown IP address',
+      }),
+      'password-reset-tok-id-1',
+    );
+
+    repo.findTokenById.mockRejectedValueOnce(
+      new Error('DB connection lost for secret-owner@example.com'),
+    );
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'RESET_LINK',
+          email: 'secret-owner@example.com',
+          requestIp: null,
+          requestUserAgent: null,
+          requestedAt: NOW.toISOString(),
+          tokenId: 'tok-id-1',
+          token: RAW_TOKEN,
+        },
+        1,
+        vi.fn(),
+      ),
+    ).rejects.toThrow('DB connection lost');
+
+    const warnings = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warnings).not.toContain('secret-owner@example.com');
+    expect(warnings).not.toContain(RAW_TOKEN);
+    expect(warnings).not.toContain(TOKEN_HASH);
+  });
+
+  // Covers AC-10, AC-14, AC-16: PASSWORD_CHANGED missing account, retries, permanent failures, and fallbacks.
+  it('handles PASSWORD_CHANGED missing user, unknown fallbacks, retries, and permanent provider errors', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { deps, repo, sendPasswordChanged } = makeDeps();
+
+    repo.findUserByIdForNotification.mockResolvedValueOnce(null);
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'PASSWORD_CHANGED',
+          userId: 'missing-user',
+          tokenId: 'tok-id-1',
+          changedAt: NOW.toISOString(),
+          ip: null,
+          userAgent: null,
+        },
+        1,
+        vi.fn(),
+      ),
+    ).resolves.toEqual({ outcome: 'IGNORED', reason: 'NO_ACCOUNT' });
+
+    sendPasswordChanged.mockResolvedValueOnce({ ok: false, errorCode: 'PROVIDER_RATE_LIMITED' });
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'PASSWORD_CHANGED',
+          userId: 'user-1',
+          tokenId: 'tok-id-1',
+          changedAt: NOW.toISOString(),
+          ip: null,
+          userAgent: null,
+        },
+        1,
+        vi.fn(),
+      ),
+    ).resolves.toEqual({ outcome: 'RETRY', reason: 'PROVIDER_RATE_LIMITED' });
+    expect(sendPasswordChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        device: 'an unknown device',
+        ipAddress: 'an unknown IP address',
+      }),
+      'password-changed-tok-id-1',
+    );
+
+    sendPasswordChanged.mockResolvedValueOnce({ ok: false, errorCode: 'PROVIDER_RATE_LIMITED' });
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'PASSWORD_CHANGED',
+          userId: 'user-1',
+          tokenId: 'tok-id-1',
+          changedAt: NOW.toISOString(),
+          ip: null,
+          userAgent: null,
+        },
+        4,
+        vi.fn(),
+      ),
+    ).resolves.toEqual({ outcome: 'FAILED', reason: 'PROVIDER_RATE_LIMITED' });
+
+    for (const errorCode of [EMAIL_NOT_CONFIGURED, 'PROVIDER_UNAUTHORIZED', 'PROVIDER_REJECTED']) {
+      sendPasswordChanged.mockResolvedValueOnce({ ok: false, errorCode });
+      await expect(
+        processPasswordResetJob(
+          deps,
+          {
+            kind: 'PASSWORD_CHANGED',
+            userId: 'user-1',
+            tokenId: 'tok-id-1',
+            changedAt: NOW.toISOString(),
+            ip: null,
+            userAgent: null,
+          },
+          1,
+          vi.fn(),
+        ),
+      ).resolves.toEqual({ outcome: 'FAILED', reason: errorCode });
+    }
+
+    const warnings = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warnings).not.toContain('secret-owner@example.com');
+  });
 });
