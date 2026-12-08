@@ -1,5 +1,6 @@
 import {
   PasswordResetErrorCode,
+  PasswordResetTokenSchema,
   PasswordResetVerifyResponseSchema,
   type PasswordResetErrorCodeType,
   type PasswordResetVerifyResponse,
@@ -152,4 +153,14 @@ export async function confirmPasswordReset(token: string, password: string): Pro
   if (!response.ok) {
     throw await parseErrorResponse(response);
   }
+}
+
+/** Extract a valid reset token from a raw URL fragment without trimming whitespace. */
+export function readResetTokenFromHash(rawHash: string): string | null {
+  if (!rawHash.startsWith('#')) return null;
+  const candidate = rawHash.slice(1);
+  if (!candidate || !PasswordResetTokenSchema.safeParse(candidate).success) {
+    return null;
+  }
+  return candidate;
 }

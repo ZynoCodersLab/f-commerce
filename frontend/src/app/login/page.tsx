@@ -1,8 +1,9 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { LoginSchema, NAME_MAX_LENGTH, RegisterSchema } from '@f-commerce/contracts';
 import { Alert, Button, Card, Field, FormMessage, Input } from '@/components/ui/primitives';
 import { ThemeToggle } from '@/components/theme/theme';
@@ -72,11 +73,16 @@ function readRootDetailMessages(details: unknown): string[] {
   return messages;
 }
 
-export default function LoginPage() {
+const LOGIN_PLACEHOLDER = (
+  <div className="flex min-h-screen items-center justify-center bg-canvas p-4" />
+);
+
+function LoginPageContent() {
   // Authenticated users shouldn't see the sign-in / register form.
   // Note: all hooks below must stay unconditional so hook order is stable
   // across the ready/not-ready renders.
   const ready = useRequireAuth({ requireAuth: false, redirectTo: landingPath });
+  const searchParams = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [businessName, setBusinessName] = useState('');
@@ -259,13 +265,9 @@ export default function LoginPage() {
 
   // Render a lightweight placeholder while redirecting so React swaps the
   // tree cleanly instead of leaving a null shell behind.
-  if (!ready)
-    return <div className="flex min-h-screen items-center justify-center bg-canvas p-4" />;
+  if (!ready) return LOGIN_PLACEHOLDER;
 
-  const showResetSuccess =
-    !isRegistering &&
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('reset') === 'success';
+  const showResetSuccess = !isRegistering && searchParams.get('reset') === 'success';
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-canvas px-4 py-8 sm:px-6">
@@ -439,5 +441,13 @@ export default function LoginPage() {
         </Card>
       </div>
     </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={LOGIN_PLACEHOLDER}>
+      <LoginPageContent />
+    </Suspense>
   );
 }

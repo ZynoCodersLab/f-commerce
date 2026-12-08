@@ -4,11 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Link2Off } from 'lucide-react';
-import {
-  NewPasswordSchema,
-  PASSWORD_RESET_TTL_MINUTES,
-  PasswordResetTokenSchema,
-} from '@f-commerce/contracts';
+import { NewPasswordSchema, PASSWORD_RESET_TTL_MINUTES } from '@f-commerce/contracts';
 import { AuthPageFrame } from '@/components/auth/auth-page-frame';
 import { Button, Field, FormMessage, Input } from '@/components/ui/primitives';
 import { clearAuth } from '@/lib/auth-client';
@@ -17,6 +13,7 @@ import {
   GENERIC_RESET_ERROR_MESSAGE,
   PasswordResetApiError,
   confirmPasswordReset,
+  readResetTokenFromHash,
   verifyPasswordResetToken,
 } from '@/lib/password-reset-client';
 
@@ -58,8 +55,7 @@ export default function ResetPasswordPage() {
     if (!hasReadHashRef.current) {
       hasReadHashRef.current = true;
       const rawHash = window.location.hash;
-      const candidate = rawHash.startsWith('#') ? rawHash.slice(1).trim() : '';
-      tokenRef.current = candidate || null;
+      tokenRef.current = readResetTokenFromHash(rawHash);
       if (rawHash) {
         window.history.replaceState(
           null,
@@ -70,8 +66,7 @@ export default function ResetPasswordPage() {
     }
 
     const token = tokenRef.current;
-    if (!token || !PasswordResetTokenSchema.safeParse(token).success) {
-      tokenRef.current = null;
+    if (!token) {
       setView('invalid');
       return;
     }

@@ -129,7 +129,13 @@ export const refreshTokens = pgTable(
     revoked: boolean('revoked').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('refresh_tokens_expires_at_idx').on(table.expiresAt)],
+  (table) => [
+    index('refresh_tokens_expires_at_idx').on(table.expiresAt),
+    // Covers live session revocation on password reset while holding the user row lock.
+    index('refresh_tokens_user_live_idx')
+      .on(table.userId)
+      .where(sql`${table.revoked} = false`),
+  ],
 );
 
 export const passwordResetTokens = pgTable(

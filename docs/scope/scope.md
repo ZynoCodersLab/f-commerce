@@ -10,34 +10,34 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 
 ## At a glance
 
-| #   | Feature                           | Phase            | Status  |
-| --- | --------------------------------- | ---------------- | ------- |
-| 1   | Stack & architecture              | Foundation       | done    |
-| 2   | Data model                        | Foundation       | done    |
-| 3   | Coding standards & tooling        | Foundation       | done    |
-| 4   | Design system & UI foundation     | Foundation       | done    |
-| 5   | Authentication & tenant isolation | Slice 1          | done    |
-| 6   | Business profile & onboarding     | Slice 1          | done    |
-| 7   | Customers                         | Slice 1          | done    |
-| 8   | Products & categories             | Slice 2          | done    |
-| 9   | Orders (CRUD + status workflow)   | Slice 2          | done    |
-| 10  | Payments                          | Slice 2          | done    |
-| 11  | Inventory management              | Slice 4          | planned |
-| 12  | Delivery & shipping               | Slice 4          | planned |
-| 13  | Expenses & profit calculation     | Slice 4          | planned |
-| 14  | Dashboard                         | Slice 3 (Launch) | done    |
-| 15  | Reports                           | Slice 5          | planned |
-| 16  | Search & filters                  | Slice 5          | planned |
-| 17  | Notifications                     | Slice 5          | planned |
-| 18  | Invoice generation                | Slice 4          | planned |
-| 19  | OAuth provider login              | Slice 5          | planned |
-| 20  | Marketing site                    | Slice 3 (Launch) | planned |
-| 21  | Product variant archiving         | Slice 2          | done    |
-| 22  | Business timezone                 | Slice 1          | done    |
-| 23  | Team & staff invites              | Slice 1          | done    |
+| #   | Feature                           | Phase            | Status      |
+| --- | --------------------------------- | ---------------- | ----------- |
+| 1   | Stack & architecture              | Foundation       | done        |
+| 2   | Data model                        | Foundation       | done        |
+| 3   | Coding standards & tooling        | Foundation       | done        |
+| 4   | Design system & UI foundation     | Foundation       | done        |
+| 5   | Authentication & tenant isolation | Slice 1          | done        |
+| 6   | Business profile & onboarding     | Slice 1          | done        |
+| 7   | Customers                         | Slice 1          | done        |
+| 8   | Products & categories             | Slice 2          | done        |
+| 9   | Orders (CRUD + status workflow)   | Slice 2          | done        |
+| 10  | Payments                          | Slice 2          | done        |
+| 11  | Inventory management              | Slice 4          | planned     |
+| 12  | Delivery & shipping               | Slice 4          | planned     |
+| 13  | Expenses & profit calculation     | Slice 4          | planned     |
+| 14  | Dashboard                         | Slice 3 (Launch) | done        |
+| 15  | Reports                           | Slice 5          | planned     |
+| 16  | Search & filters                  | Slice 5          | planned     |
+| 17  | Notifications                     | Slice 5          | planned     |
+| 18  | Invoice generation                | Slice 4          | planned     |
+| 19  | OAuth provider login              | Slice 5          | planned     |
+| 20  | Marketing site                    | Slice 3 (Launch) | planned     |
+| 21  | Product variant archiving         | Slice 2          | done        |
+| 22  | Business timezone                 | Slice 1          | done        |
+| 23  | Team & staff invites              | Slice 1          | done        |
 | 24  | Password reset                    | Slice 3 (Launch) | in-progress |
-| 25  | Owner name on registration        | Slice 3 (Launch) | done    |
-| 26  | Change password from settings     | Slice 5          | planned |
+| 25  | Owner name on registration        | Slice 3 (Launch) | done        |
+| 26  | Change password from settings     | Slice 5          | planned     |
 
 ## Foundations
 
@@ -312,9 +312,9 @@ Self serve forgot password flow from the sign in screen so an owner or staff mem
   - [x] Harden: user row locks, serialised refresh, retry safe token reuse, rate limiters, `503` path, response headers, error envelope, and JSON logs (AC-6, AC-8, AC-11, AC-12, AC-14, AC-15, AC-16)
   - [x] Emails and screens: device, timezone, and IP lines, the password changed email, full screen copy, Send again countdown, page headers, and accessibility (AC-4, AC-10, AC-13, AC-15, AC-17)
         Code in `packages/contracts/src/auth.ts`, `packages/contracts/src/team.ts`, `backend/drizzle/migrations/0014_password_reset_tokens.sql`, `backend/src/domain/password-reset-token.ts`, `backend/src/domain/user-agent.ts`, `backend/src/domain/repositories/password-reset.repository.ts`, `backend/src/infrastructure/database/drizzle/repositories/password-reset.repository.ts`, `backend/src/infrastructure/database/drizzle/repositories/auth.repository.ts`, `backend/src/application/services/auth.service.ts`, `backend/src/application/services/password-reset.service.ts`, `backend/src/application/services/password-reset-job.ts`, `backend/src/application/services/password-reset-logger.ts`, `backend/src/application/services/password-reset-worker.ts`, `backend/src/infrastructure/queue/password-reset-queue.ts`, `backend/src/infrastructure/services/password-reset-email.ts`, `backend/src/infrastructure/services/resend-email.service.ts`, `backend/src/presentation/middlewares/password-reset-rate-limit.middleware.ts`, `backend/src/presentation/controllers/password-reset.controller.ts`, `backend/src/server.ts`, `backend/src/worker.ts`, `frontend/next.config.ts`, `frontend/src/lib/password-reset-client.ts`, `frontend/src/components/auth/auth-page-frame.tsx`, `frontend/src/app/login/page.tsx`, `frontend/src/app/forgot-password/page.tsx`, `frontend/src/app/reset-password/page.tsx`
-- [ ] Verify it: `/check verify password reset`
-- [ ] Test it: `/test password reset`
-- [ ] Review it (fresh model): `/check review password reset`
+- [x] Verify it: `/check verify password reset`
+- [x] Test it: `/test password reset`
+- [x] Review it (fresh model): `/check review password reset`
 - [ ] Document it: `/document password reset`
 
 ### 20. Marketing site · needs a decision

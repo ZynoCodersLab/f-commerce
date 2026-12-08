@@ -20,6 +20,49 @@ import {
 /** The sandbox sender a development machine uses when EMAIL_FROM is unset. */
 const DEFAULT_INVITE_FROM = 'F Commerce <onboarding@resend.dev>';
 
+/** Bounded wall-clock deadline for one Resend HTTP send attempt. */
+export const EMAIL_SEND_TIMEOUT_MS = 15_000;
+
+/** Subset of Resend's structured error shape (`{ name, statusCode, message }`). */
+export interface ResendErrorLike {
+  name?: string | null;
+  statusCode?: number | null;
+  message?: string | null;
+}
+
+const UNAUTHORIZED_RESEND_NAMES = new Set([
+  'missing_api_key',
+  'invalid_api_key',
+  'restricted_api_key',
+  'invalid_access',
+]);
+
+const REJECTED_RESEND_NAMES = new Set([
+  'validation_error',
+  'invalid_from_address',
+  'invalid_parameter',
+  'missing_required_field',
+  'invalid_attachment',
+  'invalid_idempotency_key',
+  'invalid_idempotent_request',
+  'invalid_region',
+  'not_found',
+  'method_not_allowed',
+  'security_error',
+]);
+
+const RATE_LIMITED_RESEND_NAMES = new Set([
+  'rate_limit_exceeded',
+  'daily_quota_exceeded',
+  'monthly_quota_exceeded',
+]);
+
+const TRANSIENT_RESEND_NAMES = new Set([
+  'application_error',
+  'internal_server_error',
+  'concurrent_idempotent_requests',
+]);
+
 /** One client for the process; the key is fixed at startup by the config gate. */
 let resendClient: Resend | null = null;
 
@@ -32,12 +75,7 @@ export function isEmailConfigured(): boolean {
   return typeof config.RESEND_API_KEY === 'string' && config.RESEND_API_KEY.trim() !== '';
 }
 
-/**
- * Turn whatever the provider said into a short code the screen may show. The
- * raw text often echoes addresses or request ids, so it is reduced to a code
- * and never stored verbatim (AC-3).
- */
-export function sanitiseEmailError(message: string | undefined): string {
+function sanitiseEmailErrorMessage(message: string | undefined): string {
   if (!message) return 'EMAIL_SEND_FAILED';
   const known: Record<string, string> = {
     'invalid api key': 'PROVIDER_UNAUTHORIZED',
@@ -54,42 +92,57 @@ export function sanitiseEmailError(message: string | undefined): string {
 }
 
 /**
+ * Turn whatever the provider said into a short code the screen or worker may
+ * record. Structured Resend `name` and `statusCode` fields are classified first
+ * so permanent errors stop retrying immediately (AC-14), and raw text (which
+ * may echo addresses or request ids) is never stored verbatim (AC-3).
+ */
+export function sanitiseEmailError(input: string | ResendErrorLike | undefined): string {
+  if (!input) return 'EMAIL_SEND_FAILED';
+  if (typeof input === 'string') return sanitiseEmailErrorMessage(input);
+
+  const name = typeof input.name === 'string' ? input.name.toLowerCase() : '';
+  if (name) {
+    if (UNAUTHORIZED_RESEND_NAMES.has(name)) return 'PROVIDER_UNAUTHORIZED';
+    if (REJECTED_RESEND_NAMES.has(name)) return 'PROVIDER_REJECTED';
+    if (RATE_LIMITED_RESEND_NAMES.has(name)) return 'PROVIDER_RATE_LIMITED';
+    if (TRANSIENT_RESEND_NAMES.has(name)) return 'EMAIL_SEND_FAILED';
+  }
+
+  if (typeof input.statusCode === 'number') {
+    if (input.statusCode === 401) return 'PROVIDER_UNAUTHORIZED';
+    if (input.statusCode === 429) return 'PROVIDER_RATE_LIMITED';
+    if (input.statusCode === 408 || input.statusCode === 409 || input.statusCode >= 500) {
+      return 'EMAIL_SEND_FAILED';
+    }
+    if (input.statusCode >= 400 && input.statusCode < 500) {
+      return 'PROVIDER_REJECTED';
+    }
+  }
+
+  return sanitiseEmailErrorMessage(input.message ?? undefined);
+}
+
+/**
  * Send one invitation through Resend.
  *
- * The SDK reports failure in the result rather than by throwing, so the result
- * is checked every time. The idempotency key ties one attempt to one token, so
- * a retry after a response was lost never sends a second email for the same
- * link.
+ * The idempotency key ties one attempt to one token, so a retry after a
+ * response was lost never sends a second email for the same link.
  */
 export async function sendInviteEmail(
   content: InviteEmailContent,
   idempotencyKey: string,
 ): Promise<SendResult> {
-  const apiKey = config.RESEND_API_KEY;
-  if (!apiKey) return { ok: false, errorCode: EMAIL_NOT_CONFIGURED };
-
-  const resend = getResendClient(apiKey);
-
-  try {
-    const { error } = await resend.emails.send(
-      {
-        from: config.EMAIL_FROM ?? DEFAULT_INVITE_FROM,
-        to: content.to,
-        subject: buildInviteSubject(content),
-        html: buildInviteHtml(content),
-        text: buildInviteText(content),
-        replyTo: content.replyTo ?? config.EMAIL_REPLY_TO ?? undefined,
-      },
-      { idempotencyKey },
-    );
-
-    if (error) {
-      return { ok: false, errorCode: sanitiseEmailError(error.message) };
-    }
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, errorCode: sanitiseEmailError((error as Error).message) };
-  }
+  return sendSingleEmail(
+    {
+      to: content.to,
+      subject: buildInviteSubject(content),
+      html: buildInviteHtml(content),
+      text: buildInviteText(content),
+      replyTo: content.replyTo,
+    },
+    idempotencyKey,
+  );
 }
 
 /** Send one password reset link email through Resend with an idempotency key. */
@@ -140,9 +193,19 @@ async function sendSingleEmail(
   if (!apiKey) return { ok: false, errorCode: EMAIL_NOT_CONFIGURED };
 
   const resend = getResendClient(apiKey);
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error('EMAIL_SEND_TIMEOUT');
+      controller.abort(err);
+      reject(err);
+    }, EMAIL_SEND_TIMEOUT_MS);
+  });
 
   try {
-    const { error } = await resend.emails.send(
+    const sendPromise = resend.emails.send(
       {
         from: config.EMAIL_FROM ?? DEFAULT_INVITE_FROM,
         to: payload.to,
@@ -151,14 +214,30 @@ async function sendSingleEmail(
         text: payload.text,
         replyTo: payload.replyTo ?? config.EMAIL_REPLY_TO ?? undefined,
       },
-      { idempotencyKey },
+      { idempotencyKey, signal: controller.signal },
     );
+    // Avoid an unhandled rejection if the underlying SDK rejects after the deadline fires.
+    sendPromise.catch(() => undefined);
 
+    const { error } = await Promise.race([sendPromise, timeoutPromise]);
+
+    if (controller.signal.aborted) {
+      return { ok: false, errorCode: 'EMAIL_SEND_TIMEOUT' };
+    }
     if (error) {
-      return { ok: false, errorCode: sanitiseEmailError(error.message) };
+      return { ok: false, errorCode: sanitiseEmailError(error) };
     }
     return { ok: true };
   } catch (error) {
-    return { ok: false, errorCode: sanitiseEmailError((error as Error).message) };
+    if (controller.signal.aborted) {
+      return { ok: false, errorCode: 'EMAIL_SEND_TIMEOUT' };
+    }
+    const detail =
+      typeof error === 'string' || (typeof error === 'object' && error !== null)
+        ? (error as string | ResendErrorLike)
+        : undefined;
+    return { ok: false, errorCode: sanitiseEmailError(detail) };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
