@@ -22,19 +22,51 @@ export const PASSWORD_RESET_JOB_BACKOFF_MS = 60_000;
 /**
  * Fail-closed staging protocol for `RESET_LINK` jobs (spec 0014 AC-12):
  * jobs enter BullMQ delayed by `RESET_LINK_STAGING_DELAY_MS` without an approval
- * key. Only after both enqueue and the Redis approval write finish within the 2
- * second budget is the job promoted and eligible to send.
+ * key. Only after enqueue succeeds and Redis atomically writes the approval key
+ * while Redis `TIME` is still before the request deadline (with a reply buffer)
+ * is the job promoted and eligible to send.
  */
 export const APPROVED_RESET_JOB_PREFIX = 'password-reset:approved:';
 export const APPROVED_RESET_JOB_TTL_SECONDS = 2 * 60 * 60;
 export const RESET_LINK_STAGING_DELAY_MS = 10_000;
+export const APPROVAL_REPLY_BUFFER_MS = 250;
+
+export const APPROVE_RESET_JOB_LUA = `
+if redis.replicate_commands then
+  redis.replicate_commands()
+end
+local t = redis.call('TIME')
+local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+if nowMs <= tonumber(ARGV[1]) then
+  redis.call('SET', KEYS[1], '1', 'EX', tonumber(ARGV[2]))
+  return 1
+end
+return 0
+`.trim();
 
 export function approvedResetJobKey(jobId: string): string {
   return `${APPROVED_RESET_JOB_PREFIX}${jobId}`;
 }
 
 /** Bounded wait before giving up on Redis acceptance (matches invite queue). */
-const ENQUEUE_TIMEOUT_MS = 2_000;
+export const ENQUEUE_TIMEOUT_MS = 2_000;
+
+function parseRedisTimeMs(raw: unknown): number {
+  if (!Array.isArray(raw) || raw.length < 2) {
+    throw new Error('Invalid Redis TIME reply');
+  }
+  const seconds = Number(raw[0]);
+  const micros = Number(raw[1]);
+  if (!Number.isFinite(seconds) || !Number.isFinite(micros)) {
+    throw new Error('Non-numeric Redis TIME reply');
+  }
+  return seconds * 1_000 + Math.floor(micros / 1_000);
+}
+
+function logCleanupFailure(action: string, jobId: string, error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  console.warn(`Password reset queue ${action} cleanup warning (${jobId}):`, message);
+}
 
 /**
  * Job options for a reset link email. Uses a random job id (never keyed by
@@ -103,53 +135,96 @@ export async function isPasswordResetJobApproved(
 
 /**
  * Queue a `RESET_LINK` job using fail-closed staging with a 2 second bounded wait.
- * Returns `true` only once BullMQ accepted the delayed job and Redis confirmed
- * the approval key; otherwise returns `false` (`503`) and tears down any staged
- * job or late approval key (AC-12).
+ * Returns `true` only once BullMQ accepted the delayed job and Redis atomically
+ * confirmed the approval key while Redis `TIME` remained before the deadline
+ * minus a reply buffer; otherwise returns `false` (`503`) and tears down any
+ * staged job or approval key with logged fallback cleanup (AC-12).
  */
 export async function enqueuePasswordResetLink(data: PasswordResetLinkJobData): Promise<boolean> {
   const active = ensureQueue();
   const redis = producerRedis;
   if (!redis) return false;
 
+  const startedAt = Date.now();
+  const deadlineAt = startedAt + ENQUEUE_TIMEOUT_MS;
+  const approvalCutoffAt = deadlineAt - APPROVAL_REPLY_BUFFER_MS;
+
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let timedOut = false;
   let approvedInTime = false;
+  let approvalRejectedByRedis = false;
   let stagedJob: { promote(): Promise<void>; remove(): Promise<void> } | undefined;
-  let approvalWritten: Promise<unknown> | undefined;
+  let approvalAttempt: Promise<unknown> | undefined;
 
   const jobId = `password-reset-${randomUUID()}`;
   const approvalKey = approvedResetJobKey(jobId);
+  const redisTimeSnapshot = redis.time().then((reply) => ({
+    redisNowMs: parseRedisTimeMs(reply),
+    receivedAt: Date.now(),
+  }));
   const added = active.add(RESET_LINK_JOB_NAME, data, resetLinkJobOptions(jobId));
 
   try {
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        timedOut = true;
         reject(new Error('Redis did not accept the job in time'));
       }, ENQUEUE_TIMEOUT_MS);
     });
 
-    stagedJob = await Promise.race([added, timeout]);
-    approvalWritten = redis.set(approvalKey, '1', 'EX', APPROVED_RESET_JOB_TTL_SECONDS);
-    await Promise.race([approvalWritten, timeout]);
+    const [snapshot, job] = await Promise.race([Promise.all([redisTimeSnapshot, added]), timeout]);
+    stagedJob = job;
+
+    const remainingUntilCutoffMs = approvalCutoffAt - snapshot.receivedAt;
+    if (remainingUntilCutoffMs <= 0 || Date.now() >= approvalCutoffAt) {
+      throw new Error('Redis approval budget elapsed before approval');
+    }
+
+    const redisApprovalDeadlineMs = snapshot.redisNowMs + remainingUntilCutoffMs;
+    approvalAttempt = redis.eval(
+      APPROVE_RESET_JOB_LUA,
+      1,
+      approvalKey,
+      String(redisApprovalDeadlineMs),
+      String(APPROVED_RESET_JOB_TTL_SECONDS),
+    );
+    const approvalResult = await Promise.race([approvalAttempt, timeout]);
+    if (Number(approvalResult) !== 1) {
+      approvalRejectedByRedis = true;
+      throw new Error('Redis rejected late password reset approval');
+    }
     approvedInTime = true;
 
     // Best effort: skip the staging delay for healthy requests; if promote lags
     // or fails, the worker still runs once the delay elapses since 202 was sent.
-    void stagedJob.promote().catch(() => undefined);
+    void stagedJob.promote().catch((err: unknown) => logCleanupFailure('promote', jobId, err));
     return true;
   } catch (error) {
     console.error('Could not queue a password reset email:', (error as Error).message);
     if (!approvedInTime) {
-      if (approvalWritten) {
-        void redis.del(approvalKey).catch(() => undefined);
-        void approvalWritten.then(() => redis.del(approvalKey)).catch(() => undefined);
+      void redisTimeSnapshot.catch(() => undefined);
+      if (approvalAttempt && !approvalRejectedByRedis) {
+        void redis
+          .del(approvalKey)
+          .catch((err: unknown) => logCleanupFailure('del-approval', jobId, err));
+        void approvalAttempt
+          .then((result) =>
+            Number(result) === 1
+              ? redis
+                  .del(approvalKey)
+                  .catch((err: unknown) => logCleanupFailure('del-late-approval', jobId, err))
+              : undefined,
+          )
+          .catch(() => undefined);
       }
       if (stagedJob) {
-        void stagedJob.remove().catch(() => undefined);
-      } else if (timedOut) {
-        void added.then((job) => job.remove()).catch(() => undefined);
+        void stagedJob
+          .remove()
+          .catch((err: unknown) => logCleanupFailure('remove-staged-job', jobId, err));
+      } else {
+        void added
+          .then((job) =>
+            job.remove().catch((err: unknown) => logCleanupFailure('remove-late-job', jobId, err)),
+          )
+          .catch(() => undefined);
       }
     }
     return false;
