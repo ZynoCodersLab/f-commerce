@@ -17,6 +17,7 @@ import { DrizzleAuthRepository } from '../../infrastructure/database/drizzle/rep
 import { PasswordResetService } from '../../application/services/password-reset.service.js';
 import { processPasswordResetJob } from '../../application/services/password-reset-worker.js';
 import { AuthService } from '../../application/services/auth.service.js';
+import { UnauthorizedError } from '../../domain/errors.js';
 import { createPasswordResetRouter } from './password-reset.controller.js';
 import {
   generatePasswordResetToken,
@@ -695,6 +696,7 @@ describe('password reset routes and PostgreSQL concurrency', () => {
       emailReplyTo: undefined,
       buildResetUrl: (tok: string) => `https://shop.example.com/reset-password#${tok}`,
       buildForgotPasswordUrl: () => 'https://shop.example.com/forgot-password',
+      isJobApproved: async () => true,
       now: () => t2,
     };
 
@@ -720,13 +722,13 @@ describe('password reset routes and PostgreSQL concurrency', () => {
       .send({ token: tokenB });
     expect(verifyBefore.status).toBe(200);
 
-    // Late active job (requested earlier at t1) cancelled via the shared Redis
-    // fence must be ignored immediately without touching PG or sending.
-    const cancelledKeys = new Set<string>(['password-reset-late']);
+    // Late active job (requested earlier at t1) without an approval key must
+    // fail closed without touching PG or sending.
+    const approvedKeys = new Set<string>(['password-reset-approved-retry']);
     const fencedOutcome = await processPasswordResetJob(
       {
         ...baseDeps,
-        isJobCancelled: async (id) => cancelledKeys.has(id),
+        isJobApproved: async (id) => (id ? approvedKeys.has(id) : false),
       },
       {
         kind: 'RESET_LINK',
@@ -739,7 +741,7 @@ describe('password reset routes and PostgreSQL concurrency', () => {
       vi.fn(async () => undefined),
       'password-reset-late',
     );
-    expect(fencedOutcome).toEqual({ outcome: 'IGNORED', reason: 'CANCELLED' });
+    expect(fencedOutcome).toEqual({ outcome: 'IGNORED', reason: 'UNAPPROVED' });
     expect(sendResetLink).toHaveBeenCalledTimes(1);
 
     // Late active job (requested earlier at t1) without the cancellation fence
@@ -770,5 +772,109 @@ describe('password reset routes and PostgreSQL concurrency', () => {
       .where(eq(passwordResetTokens.userId, user.id));
     expect(rows).toHaveLength(1);
     expect(rows[0].revokedAt).toBeNull();
+  });
+
+  // Covers AC-8: an in-flight old-password login must fail or be revoked when confirmReset commits.
+  it('prevents an in-flight old-password login from leaving a usable refresh token after confirm (AC-8)', async () => {
+    const db = getTestDb();
+    const user = await seedUser({ email: 'login-race@example.com', password: 'old-password-123' });
+    const [biz] = await db.insert(businesses).values({ name: 'Race Shop' }).returning();
+    await db.insert(businessMembers).values({
+      businessId: biz.id,
+      userId: user.id,
+      role: 'OWNER',
+      status: 'ACTIVE',
+    });
+
+    const rawToken = generatePasswordResetToken();
+    await resetRepo.issueToken({
+      userId: user.id,
+      tokenHash: hashPasswordResetToken(rawToken),
+      ttlMinutes: 60,
+      requestIp: null,
+      requestUserAgent: null,
+    });
+
+    let resolveCompareStarted: () => void = () => undefined;
+    const compareStarted = new Promise<void>((resolve) => {
+      resolveCompareStarted = resolve;
+    });
+    let releaseCompare: () => void = () => undefined;
+    const compareReleased = new Promise<void>((resolve) => {
+      releaseCompare = resolve;
+    });
+
+    const realCompare = bcrypt.compare.bind(bcrypt);
+    const compareSpy = vi
+      .spyOn(bcrypt, 'compare')
+      .mockImplementationOnce(async (data, encrypted) => {
+        const matched = await realCompare(data, encrypted);
+        resolveCompareStarted();
+        await compareReleased;
+        return matched;
+      });
+
+    const inFlightLogin = authService.login('login-race@example.com', 'old-password-123');
+    await compareStarted;
+
+    const confirmRes = await request(app)
+      .post('/api/auth/password-reset/confirm')
+      .send({ token: rawToken, password: 'new-password-456' });
+    expect(confirmRes.status).toBe(200);
+
+    releaseCompare();
+    await expect(inFlightLogin).rejects.toThrow(UnauthorizedError);
+    compareSpy.mockRestore();
+
+    const activeAfterInterleave = (
+      await db.select().from(refreshTokens).where(eq(refreshTokens.userId, user.id))
+    ).filter((row) => !row.revoked);
+    expect(activeAfterInterleave).toHaveLength(0);
+
+    // True concurrent PG race between confirm and multiple old-password logins.
+    const concurrentUser = await seedUser({
+      email: 'login-concurrent@example.com',
+      password: 'old-password-123',
+    });
+    await db.insert(businessMembers).values({
+      businessId: biz.id,
+      userId: concurrentUser.id,
+      role: 'STAFF',
+      status: 'ACTIVE',
+    });
+    const concurrentRaw = generatePasswordResetToken();
+    await resetRepo.issueToken({
+      userId: concurrentUser.id,
+      tokenHash: hashPasswordResetToken(concurrentRaw),
+      ttlMinutes: 60,
+      requestIp: null,
+      requestUserAgent: null,
+    });
+
+    const [confirmConcurrent, ...loginAttempts] = await Promise.all([
+      request(app)
+        .post('/api/auth/password-reset/confirm')
+        .send({ token: concurrentRaw, password: 'new-password-789' }),
+      authService.login('login-concurrent@example.com', 'old-password-123').then(
+        (tokens) => ({ ok: true as const, refreshToken: tokens.refreshToken }),
+        () => ({ ok: false as const }),
+      ),
+      authService.login('login-concurrent@example.com', 'old-password-123').then(
+        (tokens) => ({ ok: true as const, refreshToken: tokens.refreshToken }),
+        () => ({ ok: false as const }),
+      ),
+    ]);
+
+    expect(confirmConcurrent.status).toBe(200);
+    for (const attempt of loginAttempts) {
+      if (attempt.ok) {
+        await expect(authService.refresh(attempt.refreshToken)).rejects.toThrow();
+      }
+    }
+
+    const activeAfterConcurrent = (
+      await db.select().from(refreshTokens).where(eq(refreshTokens.userId, concurrentUser.id))
+    ).filter((row) => !row.revoked);
+    expect(activeAfterConcurrent).toHaveLength(0);
   });
 });

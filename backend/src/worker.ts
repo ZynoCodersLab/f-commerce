@@ -5,7 +5,7 @@ import { createRedisConnection } from './infrastructure/queue/redis-connection.j
 import { INVITE_QUEUE_NAME } from './infrastructure/queue/invite-queue.js';
 import {
   PASSWORD_RESET_QUEUE_NAME,
-  isPasswordResetJobCancelled,
+  isPasswordResetJobApproved,
 } from './infrastructure/queue/password-reset-queue.js';
 import type { InviteEmailJobData } from './application/services/invite-job.js';
 import type { PasswordResetJobData } from './application/services/password-reset-job.js';
@@ -80,7 +80,7 @@ function createPasswordResetWorker(connection: Redis): Worker<PasswordResetJobDa
     emailReplyTo: config.EMAIL_REPLY_TO,
     buildResetUrl: (token) => buildPasswordResetUrl(config.APP_ORIGIN, token),
     buildForgotPasswordUrl: () => buildForgotPasswordUrl(config.APP_ORIGIN),
-    isJobCancelled: (id) => isPasswordResetJobCancelled(connection, id),
+    isJobApproved: (id) => isPasswordResetJobApproved(connection, id),
     now: () => new Date(),
   };
 

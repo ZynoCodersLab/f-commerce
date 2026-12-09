@@ -71,6 +71,7 @@ function makeDeps() {
     emailReplyTo: 'support@example.com',
     buildResetUrl: (token) => `https://shop.example.com/reset-password#${token}`,
     buildForgotPasswordUrl: () => 'https://shop.example.com/forgot-password',
+    isJobApproved: vi.fn(async () => true),
     generateToken: () => RAW_TOKEN,
     now: () => NOW,
   };
@@ -677,11 +678,12 @@ describe('processPasswordResetJob', () => {
     expect(warnings).not.toContain('secret-owner@example.com');
   });
 
-  it('ignores RESET_LINK jobs flagged by the cancellation fence before issueToken or before sendResetLink (AC-12)', async () => {
+  it('ignores RESET_LINK jobs when not approved before issueToken or before sendResetLink, and retries if approval lookup fails (AC-12)', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { deps, repo, sendResetLink } = makeDeps();
     const saveIssuedToken = vi.fn(async () => undefined);
 
-    deps.isJobCancelled = vi.fn(async () => true);
+    deps.isJobApproved = vi.fn(async () => false);
     await expect(
       processPasswordResetJob(
         deps,
@@ -696,13 +698,13 @@ describe('processPasswordResetJob', () => {
         saveIssuedToken,
         'password-reset-late-1',
       ),
-    ).resolves.toEqual({ outcome: 'IGNORED', reason: 'CANCELLED' });
+    ).resolves.toEqual({ outcome: 'IGNORED', reason: 'UNAPPROVED' });
     expect(repo.findUserEligibilityByEmail).not.toHaveBeenCalled();
     expect(repo.issueToken).not.toHaveBeenCalled();
     expect(sendResetLink).not.toHaveBeenCalled();
 
-    // Also re-check the cancellation fence right before sending if timeout landed mid-issue.
-    deps.isJobCancelled = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    // Also re-check approval right before sending if an approval expired or was cleared mid-issue.
+    deps.isJobApproved = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     await expect(
       processPasswordResetJob(
         deps,
@@ -717,8 +719,29 @@ describe('processPasswordResetJob', () => {
         saveIssuedToken,
         'password-reset-late-2',
       ),
-    ).resolves.toEqual({ outcome: 'IGNORED', reason: 'CANCELLED' });
+    ).resolves.toEqual({ outcome: 'IGNORED', reason: 'UNAPPROVED' });
     expect(sendResetLink).not.toHaveBeenCalled();
+
+    // A Redis read error while verifying approval throws so BullMQ retries instead of sending unverified.
+    deps.isJobApproved = vi.fn().mockRejectedValueOnce(new Error('ECONNRESET'));
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'RESET_LINK',
+          email: 'secret-owner@example.com',
+          requestIp: '203.0.113.9',
+          requestUserAgent: null,
+          requestedAt: NOW.toISOString(),
+        },
+        1,
+        saveIssuedToken,
+        'password-reset-late-3',
+      ),
+    ).rejects.toThrow('ECONNRESET');
+    expect(sendResetLink).not.toHaveBeenCalled();
+    const warnings = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warnings).not.toContain('secret-owner@example.com');
   });
 
   it('ignores RESET_LINK when issueToken returns STALE without saving or logging skipped (AC-12)', async () => {

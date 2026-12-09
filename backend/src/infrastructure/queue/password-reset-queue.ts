@@ -19,12 +19,18 @@ export const PASSWORD_CHANGED_JOB_NAME = 'send-password-changed';
 
 export const PASSWORD_RESET_JOB_BACKOFF_MS = 60_000;
 
-/** Shared Redis cancellation prefix and TTL for timed out RESET_LINK jobs (AC-12). */
-export const CANCELLED_RESET_JOB_PREFIX = 'password-reset:cancelled:';
-export const CANCELLED_RESET_JOB_TTL_SECONDS = 2 * 60 * 60;
+/**
+ * Fail-closed staging protocol for `RESET_LINK` jobs (spec 0014 AC-12):
+ * jobs enter BullMQ delayed by `RESET_LINK_STAGING_DELAY_MS` without an approval
+ * key. Only after both enqueue and the Redis approval write finish within the 2
+ * second budget is the job promoted and eligible to send.
+ */
+export const APPROVED_RESET_JOB_PREFIX = 'password-reset:approved:';
+export const APPROVED_RESET_JOB_TTL_SECONDS = 2 * 60 * 60;
+export const RESET_LINK_STAGING_DELAY_MS = 10_000;
 
-export function cancelledResetJobKey(jobId: string): string {
-  return `${CANCELLED_RESET_JOB_PREFIX}${jobId}`;
+export function approvedResetJobKey(jobId: string): string {
+  return `${APPROVED_RESET_JOB_PREFIX}${jobId}`;
 }
 
 /** Bounded wait before giving up on Redis acceptance (matches invite queue). */
@@ -32,13 +38,15 @@ const ENQUEUE_TIMEOUT_MS = 2_000;
 
 /**
  * Job options for a reset link email. Uses a random job id (never keyed by
- * email) and removes the job as soon as it settles so raw tokens do not linger
- * in Redis (spec 0014 AC-4, AC-14).
+ * email), starts delayed until approved within the enqueue deadline, and removes
+ * the job as soon as it settles so raw tokens do not linger in Redis
+ * (spec 0014 AC-4, AC-12, AC-14).
  */
 export function resetLinkJobOptions(jobId: string = `password-reset-${randomUUID()}`): JobsOptions {
   return {
     attempts: PASSWORD_RESET_JOB_ATTEMPTS,
     backoff: { type: 'exponential', delay: PASSWORD_RESET_JOB_BACKOFF_MS },
+    delay: RESET_LINK_STAGING_DELAY_MS,
     removeOnComplete: true,
     removeOnFail: true,
     jobId,
@@ -80,56 +88,38 @@ function ensureQueue(): Queue<PasswordResetJobData> {
   return queue;
 }
 
-export interface RedisCancelWriter {
-  set(key: string, value: string, expiryMode: 'EX', seconds: number): Promise<unknown>;
-}
-
-export interface RedisCancelReader {
+export interface RedisApprovalReader {
   exists(key: string): Promise<number>;
 }
 
-/**
- * Write a short lived Redis fence key so any worker that locks a timed out
- * RESET_LINK job before `job.remove()` completes ignores it instead of sending
- * an email after the API answered `503` (spec 0014 AC-12).
- */
-export async function markPasswordResetJobCancelled(
-  jobId: string,
-  redis?: RedisCancelWriter,
-): Promise<void> {
-  const client = redis ?? producerRedis;
-  if (!client) return;
-
-  try {
-    await client.set(cancelledResetJobKey(jobId), '1', 'EX', CANCELLED_RESET_JOB_TTL_SECONDS);
-  } catch (error) {
-    console.error(
-      'Could not mark timed out password reset job as cancelled:',
-      (error as Error).message,
-    );
-  }
-}
-
-/** Check whether the API cancelled a RESET_LINK job after an enqueue timeout. */
-export async function isPasswordResetJobCancelled(
-  redis: RedisCancelReader,
+/** Check whether the API durably approved this `RESET_LINK` job before returning `202`. */
+export async function isPasswordResetJobApproved(
+  redis: RedisApprovalReader,
   jobId: string | undefined,
 ): Promise<boolean> {
   if (!jobId) return false;
-  return (await redis.exists(cancelledResetJobKey(jobId))) === 1;
+  return (await redis.exists(approvedResetJobKey(jobId))) === 1;
 }
 
 /**
- * Queue a `RESET_LINK` job with a 2 second bounded wait. If Redis accepts the
- * job after the timeout, mark it cancelled via the shared Redis fence and
- * remove it so it cannot send or revoke a link from a retry after `503` (AC-12).
+ * Queue a `RESET_LINK` job using fail-closed staging with a 2 second bounded wait.
+ * Returns `true` only once BullMQ accepted the delayed job and Redis confirmed
+ * the approval key; otherwise returns `false` (`503`) and tears down any staged
+ * job or late approval key (AC-12).
  */
 export async function enqueuePasswordResetLink(data: PasswordResetLinkJobData): Promise<boolean> {
   const active = ensureQueue();
+  const redis = producerRedis;
+  if (!redis) return false;
+
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
+  let approvedInTime = false;
+  let stagedJob: { promote(): Promise<void>; remove(): Promise<void> } | undefined;
+  let approvalWritten: Promise<unknown> | undefined;
 
   const jobId = `password-reset-${randomUUID()}`;
+  const approvalKey = approvedResetJobKey(jobId);
   const added = active.add(RESET_LINK_JOB_NAME, data, resetLinkJobOptions(jobId));
 
   try {
@@ -140,21 +130,27 @@ export async function enqueuePasswordResetLink(data: PasswordResetLinkJobData): 
       }, ENQUEUE_TIMEOUT_MS);
     });
 
-    await Promise.race([added, timeout]);
+    stagedJob = await Promise.race([added, timeout]);
+    approvalWritten = redis.set(approvalKey, '1', 'EX', APPROVED_RESET_JOB_TTL_SECONDS);
+    await Promise.race([approvalWritten, timeout]);
+    approvedInTime = true;
+
+    // Best effort: skip the staging delay for healthy requests; if promote lags
+    // or fails, the worker still runs once the delay elapses since 202 was sent.
+    void stagedJob.promote().catch(() => undefined);
     return true;
   } catch (error) {
     console.error('Could not queue a password reset email:', (error as Error).message);
-    if (timedOut) {
-      void markPasswordResetJobCancelled(jobId);
-      void added
-        .then(async (job) => {
-          await markPasswordResetJobCancelled(jobId);
-          await job.remove();
-        })
-        .catch(() => {
-          // Redis stayed unreachable or the worker already locked the job;
-          // the cancellation fence guards execution either way.
-        });
+    if (!approvedInTime) {
+      if (approvalWritten) {
+        void redis.del(approvalKey).catch(() => undefined);
+        void approvalWritten.then(() => redis.del(approvalKey)).catch(() => undefined);
+      }
+      if (stagedJob) {
+        void stagedJob.remove().catch(() => undefined);
+      } else if (timedOut) {
+        void added.then((job) => job.remove()).catch(() => undefined);
+      }
     }
     return false;
   } finally {

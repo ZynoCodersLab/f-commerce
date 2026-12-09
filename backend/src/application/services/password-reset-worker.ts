@@ -37,7 +37,7 @@ export interface PasswordResetWorkerDeps {
   emailReplyTo: string | undefined;
   buildResetUrl: (token: string) => string;
   buildForgotPasswordUrl: () => string;
-  isJobCancelled?: (jobId: string) => Promise<boolean>;
+  isJobApproved: (jobId: string | undefined) => Promise<boolean>;
   generateToken?: () => string;
   hashToken?: (token: string) => string;
   now: () => Date;
@@ -95,8 +95,8 @@ async function processResetLinkJob(
   let knownUserId: string | undefined;
 
   try {
-    if (jobId && deps.isJobCancelled && (await deps.isJobCancelled(jobId))) {
-      return { outcome: 'IGNORED', reason: 'CANCELLED' };
+    if (!(await deps.isJobApproved(jobId))) {
+      return { outcome: 'IGNORED', reason: 'UNAPPROVED' };
     }
 
     // Always branch on whether a tokenId was saved, never on attemptNumber, so
@@ -187,8 +187,8 @@ async function processResetLinkJob(
       return { outcome: 'IGNORED', reason: state };
     }
 
-    if (jobId && deps.isJobCancelled && (await deps.isJobCancelled(jobId))) {
-      return { outcome: 'IGNORED', reason: 'CANCELLED' };
+    if (!(await deps.isJobApproved(jobId))) {
+      return { outcome: 'IGNORED', reason: 'UNAPPROVED' };
     }
 
     const timeZone = await deps.passwordResetRepository.findPrimaryTimeZone(record.userId);

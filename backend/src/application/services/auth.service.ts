@@ -77,7 +77,27 @@ export class AuthService {
       throw new UnauthorizedError('Invalid credentials');
     }
 
-    return this.createTokensForUser(user);
+    const refreshTokenValue = randomBytes(40).toString('hex');
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + 7);
+
+    const created = await this.authRepository.createLoginRefreshToken(
+      user.id,
+      user.passwordHash,
+      refreshTokenValue,
+      expiresAt,
+    );
+    if (created.status !== 'CREATED') {
+      throw new UnauthorizedError('Invalid credentials');
+    }
+
+    const accessToken = jwt.sign(
+      { userId: user.id, memberships: created.memberships },
+      config.JWT_SECRET,
+      { expiresIn: '15m' },
+    );
+
+    return { accessToken, refreshToken: refreshTokenValue };
   }
 
   async oauthLogin(

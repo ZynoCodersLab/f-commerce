@@ -1,5 +1,12 @@
 import { User } from '../entities/user.entity.js';
 
+export type CreateLoginRefreshTokenResult =
+  | {
+      status: 'CREATED';
+      memberships: { businessId: string; role: 'OWNER' | 'STAFF' }[];
+    }
+  | { status: 'INVALID' };
+
 export type RotateRefreshTokenResult =
   | {
       status: 'ROTATED';
@@ -25,6 +32,12 @@ export interface IAuthRepository {
   findBusinessMember(businessId: string, userId: string): Promise<unknown | null>;
   findUserBusinesses(userId: string): Promise<unknown[]>;
   createRefreshToken(userId: string, token: string, expiresAt: Date): Promise<void>;
+  createLoginRefreshToken(
+    userId: string,
+    expectedPasswordHash: string,
+    token: string,
+    expiresAt: Date,
+  ): Promise<CreateLoginRefreshTokenResult>;
   rotateRefreshToken(
     currentToken: string,
     nextToken: string,

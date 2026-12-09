@@ -27,6 +27,7 @@ describe('AuthService', () => {
       findBusinessMember: vi.fn(),
       findUserBusinesses: vi.fn(),
       createRefreshToken: vi.fn(),
+      createLoginRefreshToken: vi.fn(),
       rotateRefreshToken: vi.fn(),
       revokeRefreshToken: vi.fn(),
     } as unknown as Mocked<IAuthRepository>;
@@ -169,16 +170,34 @@ describe('AuthService', () => {
         passwordHash: 'hash',
       } as User);
       vi.mocked(bcrypt.compare).mockResolvedValueOnce(true as never);
-      mockAuthRepository.findUserBusinesses.mockResolvedValueOnce([
-        { businessId: 'biz1', role: 'OWNER', status: 'ACTIVE' },
-      ]);
-      mockAuthRepository.createRefreshToken.mockResolvedValueOnce(undefined);
+      mockAuthRepository.createLoginRefreshToken.mockResolvedValueOnce({
+        status: 'CREATED',
+        memberships: [{ businessId: 'biz1', role: 'OWNER' }],
+      });
       vi.mocked(jwt.sign).mockReturnValue('access_token' as unknown as void);
 
       const result = await authService.login('test@test.com', 'pass');
 
+      expect(mockAuthRepository.createLoginRefreshToken).toHaveBeenCalledWith(
+        '123',
+        'hash',
+        result.refreshToken,
+        expect.any(Date),
+      );
       expect(result.accessToken).toBe('access_token');
       expect(result.refreshToken).toBeDefined();
+    });
+
+    it('rejects login when the password hash changes before session creation', async () => {
+      mockAuthRepository.findUserByEmail.mockResolvedValueOnce({
+        id: '123',
+        passwordHash: 'old-hash',
+      } as User);
+      vi.mocked(bcrypt.compare).mockResolvedValueOnce(true as never);
+      mockAuthRepository.createLoginRefreshToken.mockResolvedValueOnce({ status: 'INVALID' });
+
+      await expect(authService.login('test@test.com', 'pass')).rejects.toThrow(UnauthorizedError);
+      expect(jwt.sign).not.toHaveBeenCalled();
     });
   });
 
