@@ -117,6 +117,18 @@ export class DrizzlePasswordResetRepository implements IPasswordResetRepository 
       if (!userRow.is_active) return { status: 'SKIPPED', reason: 'INACTIVE' };
       if (userRow.password_hash === null) return { status: 'SKIPPED', reason: 'NO_PASSWORD' };
 
+      if (input.requestedAt) {
+        const newer = await tx.execute(
+          sql`select 1 from ${passwordResetTokens}
+              where user_id = ${input.userId}
+                and requested_at > ${input.requestedAt}
+              limit 1`,
+        );
+        if ((newer.rows ?? []).length > 0) {
+          return { status: 'STALE' };
+        }
+      }
+
       await tx.execute(
         sql`update ${passwordResetTokens}
             set revoked_at = now()
@@ -131,13 +143,15 @@ export class DrizzlePasswordResetRepository implements IPasswordResetRepository 
               token_hash,
               expires_at,
               request_ip,
-              request_user_agent
+              request_user_agent,
+              requested_at
             ) values (
               ${input.userId},
               ${input.tokenHash},
               now() + make_interval(mins => ${input.ttlMinutes}),
               ${input.requestIp},
-              ${input.requestUserAgent}
+              ${input.requestUserAgent},
+              coalesce(${input.requestedAt ?? null}, now())
             )
             returning id, user_id, token_hash, expires_at, used_at, revoked_at, request_ip, request_user_agent, created_at`,
       );

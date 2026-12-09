@@ -676,4 +676,73 @@ describe('processPasswordResetJob', () => {
     const warnings = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
     expect(warnings).not.toContain('secret-owner@example.com');
   });
+
+  it('ignores RESET_LINK jobs flagged by the cancellation fence before issueToken or before sendResetLink (AC-12)', async () => {
+    const { deps, repo, sendResetLink } = makeDeps();
+    const saveIssuedToken = vi.fn(async () => undefined);
+
+    deps.isJobCancelled = vi.fn(async () => true);
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'RESET_LINK',
+          email: 'secret-owner@example.com',
+          requestIp: '203.0.113.9',
+          requestUserAgent: null,
+          requestedAt: NOW.toISOString(),
+        },
+        1,
+        saveIssuedToken,
+        'password-reset-late-1',
+      ),
+    ).resolves.toEqual({ outcome: 'IGNORED', reason: 'CANCELLED' });
+    expect(repo.findUserEligibilityByEmail).not.toHaveBeenCalled();
+    expect(repo.issueToken).not.toHaveBeenCalled();
+    expect(sendResetLink).not.toHaveBeenCalled();
+
+    // Also re-check the cancellation fence right before sending if timeout landed mid-issue.
+    deps.isJobCancelled = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(
+      processPasswordResetJob(
+        deps,
+        {
+          kind: 'RESET_LINK',
+          email: 'secret-owner@example.com',
+          requestIp: '203.0.113.9',
+          requestUserAgent: null,
+          requestedAt: NOW.toISOString(),
+        },
+        1,
+        saveIssuedToken,
+        'password-reset-late-2',
+      ),
+    ).resolves.toEqual({ outcome: 'IGNORED', reason: 'CANCELLED' });
+    expect(sendResetLink).not.toHaveBeenCalled();
+  });
+
+  it('ignores RESET_LINK when issueToken returns STALE without saving or logging skipped (AC-12)', async () => {
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { deps, repo, sendResetLink } = makeDeps();
+    const saveIssuedToken = vi.fn(async () => undefined);
+    repo.issueToken.mockResolvedValueOnce({ status: 'STALE' });
+
+    const outcome = await processPasswordResetJob(
+      deps,
+      {
+        kind: 'RESET_LINK',
+        email: 'secret-owner@example.com',
+        requestIp: '203.0.113.9',
+        requestUserAgent: null,
+        requestedAt: NOW.toISOString(),
+      },
+      1,
+      saveIssuedToken,
+    );
+
+    expect(outcome).toEqual({ outcome: 'IGNORED', reason: 'STALE_REQUEST' });
+    expect(saveIssuedToken).not.toHaveBeenCalled();
+    expect(sendResetLink).not.toHaveBeenCalled();
+    expect(infoSpy).not.toHaveBeenCalled();
+  });
 });

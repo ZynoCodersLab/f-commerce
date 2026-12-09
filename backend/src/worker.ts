@@ -3,7 +3,10 @@ import type { Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { createRedisConnection } from './infrastructure/queue/redis-connection.js';
 import { INVITE_QUEUE_NAME } from './infrastructure/queue/invite-queue.js';
-import { PASSWORD_RESET_QUEUE_NAME } from './infrastructure/queue/password-reset-queue.js';
+import {
+  PASSWORD_RESET_QUEUE_NAME,
+  isPasswordResetJobCancelled,
+} from './infrastructure/queue/password-reset-queue.js';
 import type { InviteEmailJobData } from './application/services/invite-job.js';
 import type { PasswordResetJobData } from './application/services/password-reset-job.js';
 import { processInviteEmailJob } from './application/services/invite-worker.js';
@@ -77,6 +80,7 @@ function createPasswordResetWorker(connection: Redis): Worker<PasswordResetJobDa
     emailReplyTo: config.EMAIL_REPLY_TO,
     buildResetUrl: (token) => buildPasswordResetUrl(config.APP_ORIGIN, token),
     buildForgotPasswordUrl: () => buildForgotPasswordUrl(config.APP_ORIGIN),
+    isJobCancelled: (id) => isPasswordResetJobCancelled(connection, id),
     now: () => new Date(),
   };
 
@@ -93,6 +97,7 @@ function createPasswordResetWorker(connection: Redis): Worker<PasswordResetJobDa
             await job.updateData({ ...job.data, tokenId, token });
           }
         },
+        job.id,
       );
       if (outcome.outcome === 'RETRY') {
         throw new Error(`Password reset email attempt ${attempt} failed: ${outcome.reason}`);

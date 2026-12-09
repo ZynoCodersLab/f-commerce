@@ -15,6 +15,7 @@ import {
 import { DrizzlePasswordResetRepository } from '../../infrastructure/database/drizzle/repositories/password-reset.repository.js';
 import { DrizzleAuthRepository } from '../../infrastructure/database/drizzle/repositories/auth.repository.js';
 import { PasswordResetService } from '../../application/services/password-reset.service.js';
+import { processPasswordResetJob } from '../../application/services/password-reset-worker.js';
 import { AuthService } from '../../application/services/auth.service.js';
 import { createPasswordResetRouter } from './password-reset.controller.js';
 import {
@@ -671,5 +672,103 @@ describe('password reset routes and PostgreSQL concurrency', () => {
         expect(allowedKeys.has(key)).toBe(true);
       }
     }
+  });
+
+  // Covers AC-6, AC-12: an active late job from a timed out request must neither
+  // send an email nor revoke a newer token issued by a successful retry.
+  it('prevents an active late job from revoking a newer retry link or sending after 503 (AC-12)', async () => {
+    const user = await seedUser({ email: 'late-job@example.com', password: 'old-password-123' });
+    const issuedTokens: string[] = [];
+    const sendResetLink = vi.fn(async (content: { resetUrl: string }) => {
+      const token = content.resetUrl.split('#')[1] ?? '';
+      issuedTokens.push(token);
+      return { ok: true };
+    });
+
+    const t1 = new Date('2026-12-08T10:00:00.000Z');
+    const t2 = new Date('2026-12-08T10:00:05.000Z');
+
+    const baseDeps = {
+      passwordResetRepository: resetRepo,
+      sendResetLink,
+      sendPasswordChanged: vi.fn(async () => ({ ok: true })),
+      emailReplyTo: undefined,
+      buildResetUrl: (tok: string) => `https://shop.example.com/reset-password#${tok}`,
+      buildForgotPasswordUrl: () => 'https://shop.example.com/forgot-password',
+      now: () => t2,
+    };
+
+    // Retry succeeds and issues Token B.
+    const retryOutcome = await processPasswordResetJob(
+      baseDeps,
+      {
+        kind: 'RESET_LINK',
+        email: 'late-job@example.com',
+        requestIp: '203.0.113.1',
+        requestUserAgent: null,
+        requestedAt: t2.toISOString(),
+      },
+      1,
+      vi.fn(async () => undefined),
+    );
+    expect(retryOutcome).toEqual({ outcome: 'SENT' });
+    expect(issuedTokens).toHaveLength(1);
+    const tokenB = issuedTokens[0];
+
+    const verifyBefore = await request(app)
+      .post('/api/auth/password-reset/verify')
+      .send({ token: tokenB });
+    expect(verifyBefore.status).toBe(200);
+
+    // Late active job (requested earlier at t1) cancelled via the shared Redis
+    // fence must be ignored immediately without touching PG or sending.
+    const cancelledKeys = new Set<string>(['password-reset-late']);
+    const fencedOutcome = await processPasswordResetJob(
+      {
+        ...baseDeps,
+        isJobCancelled: async (id) => cancelledKeys.has(id),
+      },
+      {
+        kind: 'RESET_LINK',
+        email: 'late-job@example.com',
+        requestIp: '203.0.113.1',
+        requestUserAgent: null,
+        requestedAt: t1.toISOString(),
+      },
+      1,
+      vi.fn(async () => undefined),
+      'password-reset-late',
+    );
+    expect(fencedOutcome).toEqual({ outcome: 'IGNORED', reason: 'CANCELLED' });
+    expect(sendResetLink).toHaveBeenCalledTimes(1);
+
+    // Late active job (requested earlier at t1) without the cancellation fence
+    // must still be refused by issueToken so Token B stays live.
+    const lateOutcome = await processPasswordResetJob(
+      baseDeps,
+      {
+        kind: 'RESET_LINK',
+        email: 'late-job@example.com',
+        requestIp: '203.0.113.1',
+        requestUserAgent: null,
+        requestedAt: t1.toISOString(),
+      },
+      1,
+      vi.fn(async () => undefined),
+    );
+    expect(lateOutcome).toEqual({ outcome: 'IGNORED', reason: 'STALE_REQUEST' });
+    expect(sendResetLink).toHaveBeenCalledTimes(1);
+
+    const verifyAfter = await request(app)
+      .post('/api/auth/password-reset/verify')
+      .send({ token: tokenB });
+    expect(verifyAfter.status).toBe(200);
+
+    const rows = await getTestDb()
+      .select()
+      .from(passwordResetTokens)
+      .where(eq(passwordResetTokens.userId, user.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].revokedAt).toBeNull();
   });
 });

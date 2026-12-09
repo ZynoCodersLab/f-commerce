@@ -37,6 +37,7 @@ export interface PasswordResetWorkerDeps {
   emailReplyTo: string | undefined;
   buildResetUrl: (token: string) => string;
   buildForgotPasswordUrl: () => string;
+  isJobCancelled?: (jobId: string) => Promise<boolean>;
   generateToken?: () => string;
   hashToken?: (token: string) => string;
   now: () => Date;
@@ -71,9 +72,10 @@ export async function processPasswordResetJob(
   data: PasswordResetJobData,
   attemptNumber: number,
   saveIssuedToken: SaveIssuedToken,
+  jobId?: string,
 ): Promise<PasswordResetJobOutcome> {
   if (data.kind === 'RESET_LINK') {
-    return processResetLinkJob(deps, data, attemptNumber, saveIssuedToken);
+    return processResetLinkJob(deps, data, attemptNumber, saveIssuedToken, jobId);
   }
   return processPasswordChangedJob(deps, data, attemptNumber);
 }
@@ -83,6 +85,7 @@ async function processResetLinkJob(
   data: PasswordResetLinkJobData,
   attemptNumber: number,
   saveIssuedToken: SaveIssuedToken,
+  jobId?: string,
 ): Promise<PasswordResetJobOutcome> {
   const generate = deps.generateToken ?? generatePasswordResetToken;
   const hash = deps.hashToken ?? hashPasswordResetToken;
@@ -92,6 +95,10 @@ async function processResetLinkJob(
   let knownUserId: string | undefined;
 
   try {
+    if (jobId && deps.isJobCancelled && (await deps.isJobCancelled(jobId))) {
+      return { outcome: 'IGNORED', reason: 'CANCELLED' };
+    }
+
     // Always branch on whether a tokenId was saved, never on attemptNumber, so
     // a crash between insert and saveIssuedToken issues a fresh link on retry.
     if (!tokenId || !rawToken) {
@@ -128,7 +135,12 @@ async function processResetLinkJob(
         ttlMinutes: PASSWORD_RESET_TTL_MINUTES,
         requestIp: data.requestIp,
         requestUserAgent: data.requestUserAgent,
+        requestedAt: new Date(data.requestedAt),
       });
+
+      if (issued.status === 'STALE') {
+        return { outcome: 'IGNORED', reason: 'STALE_REQUEST' };
+      }
 
       if (issued.status === 'SKIPPED') {
         logPasswordResetEvent(
@@ -173,6 +185,10 @@ async function processResetLinkJob(
     const state = getPasswordResetTokenState(record, deps.now());
     if (state !== 'LIVE') {
       return { outcome: 'IGNORED', reason: state };
+    }
+
+    if (jobId && deps.isJobCancelled && (await deps.isJobCancelled(jobId))) {
+      return { outcome: 'IGNORED', reason: 'CANCELLED' };
     }
 
     const timeZone = await deps.passwordResetRepository.findPrimaryTimeZone(record.userId);

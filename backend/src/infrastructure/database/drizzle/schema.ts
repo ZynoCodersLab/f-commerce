@@ -153,6 +153,7 @@ export const passwordResetTokens = pgTable(
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     requestIp: text('request_ip'),
     requestUserAgent: text('request_user_agent'),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -167,6 +168,7 @@ export const passwordResetTokens = pgTable(
       sql`${table.usedAt} is null or ${table.revokedAt} is null`,
     ),
     index('password_reset_tokens_created_at_idx').on(table.createdAt),
+    index('password_reset_tokens_user_requested_at_idx').on(table.userId, table.requestedAt),
   ],
 );
 

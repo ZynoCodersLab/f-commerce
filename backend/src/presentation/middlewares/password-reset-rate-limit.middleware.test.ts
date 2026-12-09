@@ -201,4 +201,67 @@ describe('password reset rate limiters (AC-11, AC-15)', () => {
     expect(res.headers['referrer-policy']).toBe('no-referrer');
     expect(res.headers['x-robots-tag']).toBe('noindex');
   });
+
+  it('uses reset 429 copy and AC-15 headers when globalRateLimiter rejects password reset routes', async () => {
+    const { globalRateLimiter } = await import('./rate-limit.middleware.js');
+    const {
+      passwordResetRequestIpRateLimiter,
+      passwordResetTokenIpRateLimiter,
+      setPasswordResetSecurityHeaders,
+    } = await import('./password-reset-rate-limit.middleware.js');
+
+    const app = express();
+    app.set('trust proxy', 1);
+    app.use('/api/auth/password-reset', setPasswordResetSecurityHeaders);
+    app.use(express.json());
+    app.use(globalRateLimiter);
+    app.post('/api/auth/password-reset/request', passwordResetRequestIpRateLimiter, (_req, res) => {
+      res.status(202).json({ ok: true });
+    });
+    app.post('/api/auth/password-reset/verify', passwordResetTokenIpRateLimiter, (_req, res) => {
+      res.status(200).json({ ok: true });
+    });
+    app.get('/api/other', (_req, res) => {
+      res.status(200).json({ ok: true });
+    });
+
+    const ip = '198.51.100.77';
+    for (let i = 0; i < 100; i += 1) {
+      const ok = await request(app).get('/api/other').set('X-Forwarded-For', ip);
+      expect(ok.status).toBe(200);
+    }
+
+    const resetRequestLimited = await request(app)
+      .post('/api/auth/password-reset/request')
+      .set('X-Forwarded-For', ip)
+      .send({ email: 'seller@example.com' });
+    expect(resetRequestLimited.status).toBe(429);
+    expect(resetRequestLimited.body).toEqual({
+      error: 'RATE_LIMITED',
+      message: 'Too many attempts. Try again later.',
+    });
+    expect(resetRequestLimited.headers['cache-control']).toBe('no-store');
+    expect(resetRequestLimited.headers['referrer-policy']).toBe('no-referrer');
+    expect(resetRequestLimited.headers['x-robots-tag']).toBe('noindex');
+
+    const resetVerifyLimited = await request(app)
+      .post('/api/auth/password-reset/verify')
+      .set('X-Forwarded-For', ip)
+      .send({ token: 'tok' });
+    expect(resetVerifyLimited.status).toBe(429);
+    expect(resetVerifyLimited.body).toEqual({
+      error: 'RATE_LIMITED',
+      message: 'Too many attempts. Try again later.',
+    });
+    expect(resetVerifyLimited.headers['cache-control']).toBe('no-store');
+    expect(resetVerifyLimited.headers['referrer-policy']).toBe('no-referrer');
+    expect(resetVerifyLimited.headers['x-robots-tag']).toBe('noindex');
+
+    const otherLimited = await request(app).get('/api/other').set('X-Forwarded-For', ip);
+    expect(otherLimited.status).toBe(429);
+    expect(otherLimited.body).toEqual({
+      error: 'RATE_LIMITED',
+      message: 'Too many requests. Please try again later.',
+    });
+  });
 });

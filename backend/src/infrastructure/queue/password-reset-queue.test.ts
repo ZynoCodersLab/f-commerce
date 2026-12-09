@@ -4,7 +4,8 @@ const mocks = vi.hoisted(() => {
   const add = vi.fn();
   const closeQueue = vi.fn(() => Promise.resolve());
   const quit = vi.fn(() => Promise.resolve());
-  return { add, closeQueue, quit };
+  const set = vi.fn(() => Promise.resolve('OK'));
+  return { add, closeQueue, quit, set };
 });
 
 // BullMQ Queue is constructed with `new`, so use a regular function rather than an arrow.
@@ -16,17 +17,20 @@ vi.mock('bullmq', () => ({
 
 vi.mock('./redis-connection.js', () => ({
   createRedisConnection: vi.fn(function createRedisConnection() {
-    return { quit: mocks.quit };
+    return { quit: mocks.quit, set: mocks.set };
   }),
 }));
 
 import {
+  CANCELLED_RESET_JOB_TTL_SECONDS,
   PASSWORD_CHANGED_JOB_NAME,
   PASSWORD_RESET_JOB_BACKOFF_MS,
   RESET_LINK_JOB_NAME,
+  cancelledResetJobKey,
   closePasswordResetQueue,
   enqueuePasswordChangedEmail,
   enqueuePasswordResetLink,
+  isPasswordResetJobCancelled,
   passwordChangedJobOptions,
   resetLinkJobOptions,
 } from './password-reset-queue.js';
@@ -146,6 +150,47 @@ describe('password reset queue', () => {
 
     rejectAdd(new Error('Redis stayed offline'));
     await vi.advanceTimersByTimeAsync(0);
+  });
+
+  it('writes a cancellation fence key even if job.remove rejects on an active late job (AC-12)', async () => {
+    let resolveAdd: (job: { remove: () => Promise<void> }) => void = () => undefined;
+    mocks.add.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveAdd = resolve;
+      }),
+    );
+    const remove = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Error('Job could not be removed because it is locked by another worker'),
+      );
+
+    const pending = enqueuePasswordResetLink(RESET_JOB);
+    const passedJobId = (mocks.add.mock.calls[0]?.[2] as { jobId?: string } | undefined)?.jobId;
+    expect(passedJobId).toMatch(/^password-reset-/);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(pending).resolves.toBe(false);
+
+    expect(mocks.set).toHaveBeenCalledWith(
+      cancelledResetJobKey(passedJobId!),
+      '1',
+      'EX',
+      CANCELLED_RESET_JOB_TTL_SECONDS,
+    );
+
+    resolveAdd({ remove });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(remove).toHaveBeenCalledTimes(1);
+
+    const fakeRedis = {
+      exists: vi.fn(async (key: string) => (key === cancelledResetJobKey(passedJobId!) ? 1 : 0)),
+    };
+    await expect(isPasswordResetJobCancelled(fakeRedis, passedJobId)).resolves.toBe(true);
+    await expect(isPasswordResetJobCancelled(fakeRedis, 'password-reset-other')).resolves.toBe(
+      false,
+    );
+    await expect(isPasswordResetJobCancelled(fakeRedis, undefined)).resolves.toBe(false);
   });
 
   it('queues PASSWORD_CHANGED by tokenId and keeps late jobs after timeout (AC-10)', async () => {

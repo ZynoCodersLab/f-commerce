@@ -32,7 +32,8 @@ export interface PasswordResetTokenWithUser extends PasswordResetTokenRecord {
 
 export type IssuePasswordResetTokenResult =
   | { status: 'ISSUED'; token: PasswordResetTokenRecord; email: string }
-  | { status: 'SKIPPED'; reason: PasswordResetSkipReason };
+  | { status: 'SKIPPED'; reason: PasswordResetSkipReason }
+  | { status: 'STALE' };
 
 export type ConfirmPasswordResetResult =
   | { ok: true; userId: string; tokenId: string; changedAt: Date }
@@ -44,6 +45,7 @@ export interface IssuePasswordResetTokenInput {
   ttlMinutes: number;
   requestIp: string | null;
   requestUserAgent: string | null;
+  requestedAt?: Date;
 }
 
 export interface ConfirmPasswordResetInput {
