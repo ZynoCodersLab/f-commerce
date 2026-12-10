@@ -326,7 +326,7 @@ A public multipage site that explains the product, builds trust, and sends visit
 - [x] Design it (spec): `/architect marketing site`
       Spec [0015](../specs/0015-marketing-site/index.md)
 - [ ] Build it: `/develop marketing site`
-  - [ ] Route groups and thin public thread: seller routes into `(app)` with the business provider, marketing layout with header and footer, signed in header swap, thin Home at `/`, full page links into the app, and `/login?mode=register` (AC-1, AC-2, AC-3, AC-4, AC-5, AC-21)
+  - [x] Route groups and thin public thread: seller routes into `(app)` with the business provider, marketing layout with header and footer, signed in header swap, thin Home at `/`, full page links into the app, and `/login?mode=register` (AC-1, AC-2, AC-3, AC-4, AC-5, AC-21)
   - [ ] Contact end to end: contracts, Turnstile check, rate limits, staged `contact-email` queue, worker and email, logging, the Contact page with fallbacks, and the `/contact` CSP (AC-13 to AC-19, AC-26)
   - [ ] Content and pages: typed content modules, full Home, Features, Pricing with the currency switch, Customer Stories, About, FAQ, Privacy, and Terms (AC-6 to AC-12, AC-25)
   - [ ] Discoverability and polish: metadata, Open Graph images, sitemap, robots, JSON-LD, the 404 page, the design.md marketing section, accessibility and responsive pass, screenshots, the marketing e2e suite, and Lighthouse (AC-11, AC-20, AC-22, AC-23, AC-24, AC-26, AC-27)

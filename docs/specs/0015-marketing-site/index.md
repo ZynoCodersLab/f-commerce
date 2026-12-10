@@ -1,7 +1,7 @@
 # 0015. Public marketing site in a static route group with a protected contact form
 
 **Date**: 2026-12-11
-**Status**: Proposed
+**Status**: In Progress
 
 ## Summary
 

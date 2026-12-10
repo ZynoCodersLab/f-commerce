@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { DM_Sans, IBM_Plex_Mono } from 'next/font/google';
 import { ThemeBoundary } from '@/components/theme/theme';
 import { themeScript } from '@/components/theme/theme-script';
-import { BusinessSettingsProvider } from '@/components/business/business-settings-provider';
+import { getSiteOrigin } from '@/lib/site-env';
 import './globals.css';
 
 export const viewport: Viewport = {
@@ -24,6 +24,7 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(getSiteOrigin()),
   title: 'F Commerce Order Desk',
   description: 'A clear order desk for growing commerce teams.',
   manifest: '/site.webmanifest',
@@ -51,9 +52,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       </head>
       {/* Grammarly and similar extensions add attributes to body before React hydrates. */}
       <body suppressHydrationWarning>
-        <ThemeBoundary>
-          <BusinessSettingsProvider>{children}</BusinessSettingsProvider>
-        </ThemeBoundary>
+        <ThemeBoundary>{children}</ThemeBoundary>
       </body>
     </html>
   );

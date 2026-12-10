@@ -67,11 +67,6 @@ test.describe('live seller dashboard', () => {
     const { accessToken, businessId } = await registerAndOnboard(apiRequest, 'empty');
     await setAuthState(page, accessToken, businessId);
 
-    // `/` answers 307 temporary redirect to `/dashboard`.
-    const rootRes = await apiRequest.get('/', { maxRedirects: 0 });
-    expect(rootRes.status()).toBe(307);
-    expect(rootRes.headers().location).toMatch(/\/dashboard$/);
-
     await page.goto('/dashboard');
 
     await expect(page.getByRole('heading', { name: 'Dashboard', level: 2 })).toBeVisible();

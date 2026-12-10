@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { getAuth, subscribeToAuth } from '@/lib/auth-client';
 
-function subscribeToSession(onChange: () => void): () => void {
+export function subscribeToSession(onChange: () => void): () => void {
   // The auth store covers changes made in this tab, such as clearing the
   // session after a BUSINESS_ACCESS_DENIED response. The storage event covers
   // another tab. Together the guard redirects on both.

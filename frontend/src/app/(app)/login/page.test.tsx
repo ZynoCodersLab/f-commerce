@@ -737,4 +737,32 @@ describe('LoginPage', () => {
     await user.click(screen.getByRole('button', { name: /^sign in$/i }));
     expect(screen.getByText('Password updated. Sign in with your new password.')).toBeVisible();
   });
+
+  // Covers Spec 0015 AC-5: /login?mode=register opens in register mode and toggles cleanly.
+  it('opens in register mode when mode=register and keeps sign in mode for other values (AC-5)', async () => {
+    const user = userEvent.setup();
+    currentSearchParams = new URLSearchParams('mode=register');
+
+    const { unmount } = render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    expect(screen.getByRole('heading', { name: /create your account/i })).toBeVisible();
+    expect(screen.getByRole('button', { name: /^create account$/i })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }));
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeVisible();
+
+    unmount();
+
+    currentSearchParams = new URLSearchParams('mode=signin');
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeVisible();
+  });
 });
