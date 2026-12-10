@@ -121,6 +121,32 @@ describe('backend scaffold', () => {
     }
   }, 75_000);
 
+  // covers Spec 0015 AC-26: production API startup requires CONTACT_INBOX_EMAIL
+  // and TURNSTILE_SECRET_KEY.
+  it('exits before listening when production contact or Turnstile settings are missing', async () => {
+    const server = startServer(
+      4127,
+      {
+        APP_ORIGIN: 'https://orderdesk.example.com',
+        CONTACT_INBOX_EMAIL: 'support@example.com',
+        TURNSTILE_SECRET_KEY: '',
+      },
+      true,
+    );
+
+    let output = '';
+    server.stdout?.on('data', (chunk: Buffer) => (output += chunk.toString()));
+    server.stderr?.on('data', (chunk: Buffer) => (output += chunk.toString()));
+
+    try {
+      await expect(waitForExit(server)).resolves.toBe(1);
+      expect(output).toContain('TURNSTILE_SECRET_KEY is required in production');
+      expect(output).not.toContain('port 4127');
+    } finally {
+      server.kill();
+    }
+  }, 75_000);
+
   // Signals do not exist on Windows, where Node terminates the child instead of
   // delivering a handler; CI runs this test on Linux.
   it.skipIf(process.platform === 'win32')(
