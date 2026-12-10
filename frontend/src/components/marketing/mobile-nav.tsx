@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { Menu, X } from 'lucide-react';
 import { HEADER_NAV_ROUTES } from '@/lib/marketing-routes';
 import { SITE_CONTENT } from '@/content/marketing/site';
-import { ActiveMarketingLink } from './active-marketing-link';
+import { MarketingLink } from './hard-nav-link';
 import { HeaderAuthActions } from './header-auth-actions';
 
 /**
@@ -14,6 +15,7 @@ import { HeaderAuthActions } from './header-auth-actions';
  * returns focus to the toggle button.
  */
 export function MobileNav() {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -70,19 +72,25 @@ export function MobileNav() {
         >
           <nav aria-label={SITE_CONTENT.mobileNavAriaLabel}>
             <ul className="space-y-1">
-              {HEADER_NAV_ROUTES.map((route) => (
-                <li key={route.href}>
-                  <ActiveMarketingLink
-                    href={route.href}
-                    onClick={closeAndReturnFocus}
-                    className="flex min-h-11 items-center rounded-md px-3 text-base font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-                    activeClassName="bg-sky-soft font-semibold text-sky-strong underline decoration-2 underline-offset-4"
-                    inactiveClassName="text-body hover:bg-surface-muted hover:text-ink"
-                  >
-                    {route.label}
-                  </ActiveMarketingLink>
-                </li>
-              ))}
+              {HEADER_NAV_ROUTES.map((route) => {
+                const isCurrent = pathname === route.href;
+                return (
+                  <li key={route.href}>
+                    <MarketingLink
+                      href={route.href}
+                      aria-current={isCurrent ? 'page' : undefined}
+                      onClick={closeAndReturnFocus}
+                      className={`flex min-h-11 items-center rounded-md px-3 text-base font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky ${
+                        isCurrent
+                          ? 'bg-sky-soft font-semibold text-sky-strong underline decoration-2 underline-offset-4'
+                          : 'text-body hover:bg-surface-muted hover:text-ink'
+                      }`}
+                    >
+                      {route.label}
+                    </MarketingLink>
+                  </li>
+                );
+              })}
             </ul>
           </nav>
 

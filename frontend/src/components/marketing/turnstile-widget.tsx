@@ -114,7 +114,7 @@ export function TurnstileWidget({
         onReady={mountWidget}
         onError={() => callbacksRef.current.onError()}
       />
-      <div ref={containerRef} className="min-h-[65px]" />
+      <div ref={containerRef} className="min-h-[65px] max-w-full overflow-x-auto" />
     </div>
   );
 }

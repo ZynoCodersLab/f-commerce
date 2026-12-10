@@ -1,8 +1,7 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
-import { getAuth } from '@/lib/auth-client';
-import { subscribeToSession } from '@/lib/auth-guard';
+import { getAuth, subscribeToSession } from '@/lib/auth-session';
 import { APP_DASHBOARD_HREF, APP_LOGIN_HREF, APP_REGISTER_HREF } from '@/lib/marketing-routes';
 import { SITE_CONTENT } from '@/content/marketing/site';
 import { HardNavLink } from './hard-nav-link';
@@ -63,7 +62,7 @@ export function HeaderAuthActions({ layout = 'inline', onNavigate }: HeaderAuthA
 
   // Fixed minimum width prevents layout shift when swapping from two actions to one (AC-3).
   return (
-    <div className="flex min-w-[13.5rem] items-center justify-end gap-2">
+    <div className="flex min-w-45 items-center justify-end gap-2">
       {isSignedIn === true ? (
         <HardNavLink
           href={APP_DASHBOARD_HREF}

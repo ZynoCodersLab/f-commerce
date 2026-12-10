@@ -1,16 +1,21 @@
 import type { Metadata } from 'next';
 import { ArrowRight } from 'lucide-react';
 import { CONTACT_HREF } from '@/lib/marketing-routes';
+import { buildMarketingMetadata } from '@/lib/marketing/metadata';
+import { getSiteOrigin } from '@/lib/site-env';
 import { PRICING_CONTENT } from '@/content/marketing/pricing';
+import { SITE_CONTENT } from '@/content/marketing/site';
 import { CtaBand } from '@/components/marketing/cta-band';
 import { HardNavLink, MarketingLink } from '@/components/marketing/hard-nav-link';
+import { JsonLd } from '@/components/marketing/json-ld';
 import { PricingPlans } from '@/components/marketing/pricing-plans';
 import { Section } from '@/components/marketing/section';
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildMarketingMetadata({
+  path: '/pricing',
   title: PRICING_CONTENT.metaTitle,
   description: PRICING_CONTENT.metaDescription,
-};
+});
 
 export default function PricingPage() {
   const {
@@ -24,8 +29,26 @@ export default function PricingPage() {
     ctaBand,
   } = PRICING_CONTENT;
 
+  const siteOrigin = getSiteOrigin();
+  const softwareApplicationJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: SITE_CONTENT.productName,
+    applicationCategory: 'BusinessApplication',
+    operatingSystem: 'Web',
+    url: `${siteOrigin}/pricing`,
+    offers: {
+      '@type': 'Offer',
+      name: PRICING_CONTENT.plans[0].name,
+      price: String(PRICING_CONTENT.plans[0].prices.USD),
+      priceCurrency: 'USD',
+      availability: 'https://schema.org/InStock',
+    },
+  };
+
   return (
     <>
+      <JsonLd data={softwareApplicationJsonLd} />
       <Section tone="canvas" className="pb-16 pt-12 sm:pb-20 sm:pt-16">
         <div className="max-w-3xl space-y-4">
           <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-sky-strong">

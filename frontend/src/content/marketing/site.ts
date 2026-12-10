@@ -8,6 +8,7 @@ export interface SiteContent {
   /** International digits only (no +, spaces, or dashes) used to build https://wa.me/<digits>. */
   readonly whatsappDigits: string;
   readonly whatsappDisplay: string;
+  readonly whatsappLabel: string;
   readonly facebookUrl: string;
   readonly facebookLabel: string;
   readonly primaryCtaLabel: string;
@@ -20,6 +21,12 @@ export interface SiteContent {
     readonly product: string;
     readonly company: string;
     readonly legal: string;
+  };
+  readonly legal: {
+    readonly lastUpdatedPrefix: string;
+    readonly questionsPrefix: string;
+    readonly questionsOrLabel: string;
+    readonly contactPageLabel: string;
   };
 }
 
@@ -36,6 +43,7 @@ export const SITE_CONTENT: SiteContent = {
   whatsappDigits: '8801700000000',
   // TODO(launch): replace placeholder display number with the real support number
   whatsappDisplay: '+880 1700 000000',
+  whatsappLabel: 'WhatsApp',
   // TODO(launch): replace placeholder Facebook URL with the official page URL
   facebookUrl: 'https://www.facebook.com/fcommerceorderdesk',
   facebookLabel: 'Facebook',
@@ -49,6 +57,12 @@ export const SITE_CONTENT: SiteContent = {
     product: 'Product',
     company: 'Company',
     legal: 'Legal',
+  },
+  legal: {
+    lastUpdatedPrefix: 'Last updated:',
+    questionsPrefix: 'Questions? Email',
+    questionsOrLabel: 'or visit our',
+    contactPageLabel: 'Contact page',
   },
 };
 

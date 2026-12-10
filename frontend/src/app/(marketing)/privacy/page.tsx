@@ -1,11 +1,13 @@
 import type { Metadata } from 'next';
 import { PRIVACY_CONTENT } from '@/content/marketing/privacy';
+import { buildMarketingMetadata } from '@/lib/marketing/metadata';
 import { LegalDocument } from '@/components/marketing/legal-document';
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildMarketingMetadata({
+  path: '/privacy',
   title: PRIVACY_CONTENT.metaTitle,
   description: PRIVACY_CONTENT.metaDescription,
-};
+});
 
 export default function PrivacyPage() {
   return (

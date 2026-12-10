@@ -10,7 +10,7 @@ test.describe('seller console foundation', () => {
 
     await page.goto('/');
     await expect(page.locator('h1')).toHaveCount(1);
-    await expect(page.getByRole('link', { name: /^sign in$/i }).first()).toBeVisible();
+    await expect(page.getByRole('link', { name: /start free/i }).first()).toBeVisible();
 
     await page.goto('/dashboard');
     await page.waitForURL(/\/login$/, { timeout: 15_000 });

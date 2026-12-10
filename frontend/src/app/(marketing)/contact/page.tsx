@@ -2,14 +2,16 @@ import type { Metadata } from 'next';
 import { Clock, Globe, Mail, MessageCircle } from 'lucide-react';
 import { CONTACT_CONTENT } from '@/content/marketing/contact';
 import { SITE_CONTENT, getSupportMailtoUrl, getWhatsAppUrl } from '@/content/marketing/site';
+import { buildMarketingMetadata } from '@/lib/marketing/metadata';
 import { getTurnstileSiteKey } from '@/lib/site-env';
 import { ContactForm } from '@/components/marketing/contact-form';
 import { Section } from '@/components/marketing/section';
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildMarketingMetadata({
+  path: '/contact',
   title: CONTACT_CONTENT.metaTitle,
   description: CONTACT_CONTENT.metaDescription,
-};
+});
 
 export default function ContactPage() {
   const siteKey = getTurnstileSiteKey();
@@ -61,12 +63,15 @@ export default function ContactPage() {
         </noscript>
 
         <div className="mt-10 grid gap-8 lg:grid-cols-12">
-          <div className="rounded-xl border border-border bg-surface p-6 shadow-card sm:p-8 lg:col-span-7">
+          <div className="min-w-0 rounded-xl border border-border bg-surface p-4 shadow-card sm:p-8 lg:col-span-7">
             <ContactForm siteKey={siteKey} />
           </div>
 
-          <aside aria-label={CONTACT_CONTENT.directHeading} className="space-y-6 lg:col-span-5">
-            <div className="rounded-xl border border-border bg-surface p-6 shadow-card">
+          <aside
+            aria-label={CONTACT_CONTENT.directHeading}
+            className="min-w-0 space-y-6 lg:col-span-5"
+          >
+            <div className="rounded-xl border border-border bg-surface p-4 shadow-card sm:p-6">
               <h2 className="text-lg font-semibold text-ink">{CONTACT_CONTENT.directHeading}</h2>
               <p className="mt-2 text-sm leading-relaxed text-body">
                 {CONTACT_CONTENT.directIntro}
@@ -130,7 +135,7 @@ export default function ContactPage() {
               </ul>
             </div>
 
-            <div className="rounded-xl border border-border bg-surface p-6">
+            <div className="rounded-xl border border-border bg-surface p-4 sm:p-6">
               <div className="flex items-start gap-3">
                 <Clock aria-hidden="true" className="mt-0.5 shrink-0 text-sky-strong" size={18} />
                 <div>

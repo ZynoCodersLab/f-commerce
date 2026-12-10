@@ -24,15 +24,14 @@ export function BrandMark({ size = 36, compact = false }: BrandMarkProps) {
           className={`app-logo-light ${imageClassName}`}
           height={size}
           src="/logo-light.png"
-          unoptimized
           width={size}
         />
         <Image
           alt=""
           className={`app-logo-dark ${imageClassName}`}
           height={size}
+          loading="lazy"
           src="/logo-dark.png"
-          unoptimized
           width={size}
         />
       </span>

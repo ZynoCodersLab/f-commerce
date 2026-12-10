@@ -12,6 +12,7 @@ export interface ScreenshotAsset {
 interface ScreenshotFrameProps {
   asset: ScreenshotAsset;
   priority?: boolean;
+  sizes?: string;
 }
 
 /**
@@ -20,7 +21,11 @@ interface ScreenshotFrameProps {
  * hydration mismatches, and shows a styled 16:10 studio placeholder until
  * screenshots are captured.
  */
-export function ScreenshotFrame({ asset, priority = false }: ScreenshotFrameProps) {
+export function ScreenshotFrame({
+  asset,
+  priority = false,
+  sizes = '(max-width: 768px) 100vw, 640px',
+}: ScreenshotFrameProps) {
   const hasRealImages = Boolean(asset.lightSrc && asset.darkSrc);
 
   return (
@@ -47,15 +52,15 @@ export function ScreenshotFrame({ asset, priority = false }: ScreenshotFrameProp
                 className="app-logo-light h-full w-full object-cover object-top"
                 fill
                 priority={priority}
-                sizes="(max-width: 768px) 100vw, (max-width: 1200px) 90vw, 1088px"
+                sizes={sizes}
                 src={asset.lightSrc}
               />
               <Image
                 alt={asset.alt}
                 className="app-logo-dark h-full w-full object-cover object-top"
                 fill
-                priority={priority}
-                sizes="(max-width: 768px) 100vw, (max-width: 1200px) 90vw, 1088px"
+                loading="lazy"
+                sizes={sizes}
                 src={asset.darkSrc}
               />
             </>

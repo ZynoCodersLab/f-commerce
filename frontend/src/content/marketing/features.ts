@@ -28,21 +28,23 @@ export const FEATURES_CONTENT = {
   intro:
     'Every screen is designed around how social sellers actually work: fast entry from messages, clear payment balances, and one shared view for owners and staff.',
   jumpNavLabel: 'Jump to capability',
+  includedLabel: 'Built into every workspace',
   capabilities: [
     {
       id: 'orders',
       eyebrow: 'Orders & status workflow',
-      heading: 'Move orders from New to Delivered without losing a single message.',
+      heading: 'Move orders from Pending to Delivered without losing a single message.',
       summary:
         'Log orders taken over Facebook Messenger, WhatsApp, or Instagram in seconds, attach delivery deadlines, and track every status transition in one clean queue.',
       bullets: [
-        'Structured lifecycle from New, Confirmed, Packed, and Shipped to Delivered, Cancelled, or Returned',
+        'Structured lifecycle from Pending, Confirmed, Processing, and Shipped to Delivered, Cancelled, or Returned',
         'Delivery deadline tracking in your business timezone with overdue visibility',
         'Snapshot pricing on every order line so later catalog edits never rewrite past receipts',
       ],
       icon: 'shopping-bag',
       screenshot: {
-        // TODO(launch): replace with captured orders light and dark screenshots in public/marketing/
+        lightSrc: '/marketing/orders-light.png',
+        darkSrc: '/marketing/orders-dark.png',
         alt: 'F Commerce Order Desk orders list showing order statuses, customer names, delivery deadlines, and due balances.',
         caption:
           'Filter orders by status, due balance, or date range in one keyboard-friendly queue.',
@@ -64,7 +66,8 @@ export const FEATURES_CONTENT = {
       ],
       icon: 'users',
       screenshot: {
-        // TODO(launch): replace with captured customers light and dark screenshots in public/marketing/
+        lightSrc: '/marketing/customers-light.png',
+        darkSrc: '/marketing/customers-dark.png',
         alt: 'F Commerce Order Desk customers directory showing repeat buyers, contact numbers, and order counts.',
         caption: 'Instant buyer history and delivery details whenever a customer messages back.',
         placeholderLabel: 'Customer Directory View',
@@ -85,7 +88,8 @@ export const FEATURES_CONTENT = {
       ],
       icon: 'package',
       screenshot: {
-        // TODO(launch): replace with captured products light and dark screenshots in public/marketing/
+        lightSrc: '/marketing/products-light.png',
+        darkSrc: '/marketing/products-dark.png',
         alt: 'F Commerce Order Desk product catalog showing items with photos, variant counts, and stock statuses.',
         caption:
           'Structured product variants keep quotes and order totals consistent across your team.',
@@ -107,7 +111,8 @@ export const FEATURES_CONTENT = {
       ],
       icon: 'wallet',
       screenshot: {
-        // TODO(launch): replace with captured payments light and dark screenshots in public/marketing/
+        lightSrc: '/marketing/payments-light.png',
+        darkSrc: '/marketing/payments-dark.png',
         alt: 'F Commerce Order Desk payments ledger showing recorded payments, methods, references, and order balances.',
         caption: 'Every advance payment and refund sits in one auditable ledger.',
         placeholderLabel: 'Payments Ledger View',
@@ -128,7 +133,8 @@ export const FEATURES_CONTENT = {
       ],
       icon: 'layout-dashboard',
       screenshot: {
-        // TODO(launch): replace with captured dashboard light and dark screenshots in public/marketing/
+        lightSrc: '/marketing/dashboard-light.png',
+        darkSrc: '/marketing/dashboard-dark.png',
         alt: 'F Commerce Order Desk seller dashboard showing daily sales, unpaid balances, and open order counts.',
         caption: 'One calm daily overview built for repeated morning and evening check-ins.',
         placeholderLabel: 'Seller Dashboard View',

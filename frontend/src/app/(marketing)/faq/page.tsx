@@ -1,15 +1,18 @@
 import type { Metadata } from 'next';
 import { ArrowRight, ChevronDown } from 'lucide-react';
 import { CONTACT_HREF } from '@/lib/marketing-routes';
+import { buildMarketingMetadata } from '@/lib/marketing/metadata';
 import { FAQ_CONTENT, FAQ_ITEMS, FAQ_TOPICS } from '@/content/marketing/faq';
 import { CtaBand } from '@/components/marketing/cta-band';
 import { HardNavLink } from '@/components/marketing/hard-nav-link';
+import { JsonLd } from '@/components/marketing/json-ld';
 import { Section } from '@/components/marketing/section';
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildMarketingMetadata({
+  path: '/faq',
   title: FAQ_CONTENT.metaTitle,
   description: FAQ_CONTENT.metaDescription,
-};
+});
 
 export default function FaqPage() {
   const {
@@ -22,8 +25,22 @@ export default function FaqPage() {
     ctaBand,
   } = FAQ_CONTENT;
 
+  const faqPageJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: FAQ_ITEMS.map((item) => ({
+      '@type': 'Question',
+      name: item.question,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: item.answer,
+      },
+    })),
+  };
+
   return (
     <>
+      <JsonLd data={faqPageJsonLd} />
       <Section tone="canvas" className="pb-14 pt-12 sm:pb-20 sm:pt-16">
         <div className="max-w-3xl space-y-4">
           <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-sky-strong">

@@ -1,15 +1,17 @@
 import type { Metadata } from 'next';
 import { ArrowRight } from 'lucide-react';
 import { CONTACT_HREF } from '@/lib/marketing-routes';
+import { buildMarketingMetadata } from '@/lib/marketing/metadata';
 import { ABOUT_CONTENT } from '@/content/marketing/about';
 import { CtaBand } from '@/components/marketing/cta-band';
 import { HardNavLink } from '@/components/marketing/hard-nav-link';
 import { Section } from '@/components/marketing/section';
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildMarketingMetadata({
+  path: '/about',
   title: ABOUT_CONTENT.metaTitle,
   description: ABOUT_CONTENT.metaDescription,
-};
+});
 
 export default function AboutPage() {
   const {

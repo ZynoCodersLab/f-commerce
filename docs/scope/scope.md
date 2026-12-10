@@ -325,11 +325,12 @@ A public multipage site that explains the product, builds trust, and sends visit
 
 - [x] Design it (spec): `/architect marketing site`
       Spec [0015](../specs/0015-marketing-site/index.md)
-- [ ] Build it: `/develop marketing site`
+- [x] Build it: `/develop marketing site`
   - [x] Route groups and thin public thread: seller routes into `(app)` with the business provider, marketing layout with header and footer, signed in header swap, thin Home at `/`, full page links into the app, and `/login?mode=register` (AC-1, AC-2, AC-3, AC-4, AC-5, AC-21)
   - [x] Contact end to end: contracts, Turnstile check, rate limits, staged `contact-email` queue, worker and email, logging, the Contact page with fallbacks, and the `/contact` CSP (AC-13 to AC-19, AC-26)
   - [x] Content and pages: typed content modules, full Home, Features, Pricing with the currency switch, Customer Stories, About, FAQ, Privacy, and Terms (AC-6 to AC-12, AC-25)
-  - [ ] Discoverability and polish: metadata, Open Graph images, sitemap, robots, JSON-LD, the 404 page, the design.md marketing section, accessibility and responsive pass, screenshots, the marketing e2e suite, and Lighthouse (AC-11, AC-20, AC-22, AC-23, AC-24, AC-26, AC-27)
+  - [x] Discoverability and polish: metadata, Open Graph images, sitemap, robots, JSON-LD, the 404 page, the design.md marketing section, accessibility and responsive pass, screenshots, the marketing e2e suite, and Lighthouse (AC-11, AC-20, AC-22, AC-23, AC-24, AC-26, AC-27)
+        Code in `packages/contracts/src/contact.ts`, `backend/src/infrastructure/config.ts`, `backend/src/infrastructure/services/turnstile-verifier.ts`, `backend/src/infrastructure/services/contact-email.ts`, `backend/src/infrastructure/services/resend-email.service.ts`, `backend/src/infrastructure/queue/contact-queue.ts`, `backend/src/application/services/contact-job.ts`, `backend/src/application/services/contact-logger.ts`, `backend/src/application/services/contact-service.ts`, `backend/src/application/services/contact-worker.ts`, `backend/src/presentation/middlewares/contact-rate-limit.middleware.ts`, `backend/src/presentation/controllers/contact.controller.ts`, `backend/src/server.ts`, `backend/src/worker.ts`, `frontend/next.config.ts`, `frontend/design.md`, `frontend/src/lib/site-env.ts`, `frontend/src/lib/auth-session.ts`, `frontend/src/lib/marketing-routes.ts`, `frontend/src/lib/contact-client.ts`, `frontend/src/lib/marketing/`, `frontend/src/content/marketing/`, `frontend/src/components/marketing/`, `frontend/src/app/(app)/`, `frontend/src/app/(marketing)/`, `frontend/src/app/not-found.tsx`, `frontend/src/app/sitemap.ts`, `frontend/src/app/robots.ts`, `frontend/public/marketing/`, `frontend/e2e/marketing.spec.ts`
 - [ ] Verify it: `/check verify marketing site`
 - [ ] Test it: `/test marketing site`
 - [ ] Review it (fresh model): `/check review marketing site`

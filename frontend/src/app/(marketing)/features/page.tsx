@@ -10,14 +10,16 @@ import {
   Wallet,
 } from 'lucide-react';
 import { FEATURES_CONTENT, type FeatureIconName } from '@/content/marketing/features';
+import { buildMarketingMetadata } from '@/lib/marketing/metadata';
 import { CtaBand } from '@/components/marketing/cta-band';
 import { ScreenshotFrame } from '@/components/marketing/screenshot-frame';
 import { Section } from '@/components/marketing/section';
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildMarketingMetadata({
+  path: '/features',
   title: FEATURES_CONTENT.metaTitle,
   description: FEATURES_CONTENT.metaDescription,
-};
+});
 
 function FeatureIcon({ icon }: { icon: FeatureIconName }) {
   if (icon === 'shopping-bag') return <ShoppingBag aria-hidden="true" size={20} />;
@@ -30,7 +32,7 @@ function FeatureIcon({ icon }: { icon: FeatureIconName }) {
 }
 
 export default function FeaturesPage() {
-  const { eyebrow, heading, intro, jumpNavLabel, capabilities, roadmap, ctaBand } =
+  const { eyebrow, heading, intro, jumpNavLabel, includedLabel, capabilities, roadmap, ctaBand } =
     FEATURES_CONTENT;
 
   return (
@@ -117,7 +119,7 @@ export default function FeaturesPage() {
                       <FeatureIcon icon={capability.icon} />
                     </span>
                     <p className="mt-4 font-mono text-xs font-medium uppercase tracking-[0.14em] text-muted">
-                      Built into every workspace
+                      {includedLabel}
                     </p>
                     <p className="mt-2 text-sm leading-relaxed text-body">{capability.summary}</p>
                   </div>

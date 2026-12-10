@@ -51,7 +51,7 @@ export const HOME_CONTENT = {
     eyebrow: 'Built for social commerce teams',
     headline: 'Keep every chat order, customer, and payment in one calm desk.',
     subline:
-      'Stop losing orders across Facebook comments, WhatsApp threads, and spreadsheets. F Commerce Order Desk turns daily social sales into a clear workflow from New to Delivered.',
+      'Stop losing orders across Facebook comments, WhatsApp threads, and spreadsheets. F Commerce Order Desk turns daily social sales into a clear workflow from Pending to Delivered.',
     primaryCtaLabel: 'Start free',
     secondaryCtaLabel: 'See pricing',
     secondaryCtaHref: '/pricing',
@@ -61,7 +61,8 @@ export const HOME_CONTENT = {
       'Multi-currency and business timezone ready',
     ],
     screenshot: {
-      // TODO(launch): replace with captured dashboard light and dark screenshots in public/marketing/
+      lightSrc: '/marketing/dashboard-light.png',
+      darkSrc: '/marketing/dashboard-dark.png',
       alt: 'F Commerce Order Desk seller dashboard showing daily sales totals, open orders, and recent order status updates.',
       caption: 'Live daily totals, open orders, and payment balances in one workspace.',
       placeholderLabel: 'Seller Dashboard Preview',
@@ -92,11 +93,13 @@ export const HOME_CONTENT = {
   painToSolution: {
     eyebrow: 'Why spreadsheets fall apart',
     heading: 'Three everyday chat-order headaches, solved cleanly.',
+    problemLabel: 'The problem',
+    solutionLabel: 'With Order Desk',
     items: [
       {
         problem: 'Orders buried in chat screenshots and notebooks',
         solution:
-          'Log every order in one structured queue with statuses from New and Confirmed to Packed, Shipped, and Delivered.',
+          'Log every order in one structured queue with statuses from Pending and Confirmed to Processing, Shipped, and Delivered.',
       },
       {
         problem: 'Guessing who paid an advance and who still owes COD',
@@ -119,7 +122,7 @@ export const HOME_CONTENT = {
         id: 'orders',
         title: 'Orders & status flow',
         description:
-          'Capture catalog items, delivery deadlines, and notes, then move orders cleanly from New to Delivered.',
+          'Capture catalog items, delivery deadlines, and notes, then move orders cleanly from Pending to Delivered.',
         href: '/features#orders',
         linkLabel: 'Explore orders',
       },
@@ -153,6 +156,7 @@ export const HOME_CONTENT = {
   howItWorks: {
     eyebrow: 'How it works',
     heading: 'From sign up to your first logged order in three steps.',
+    stepPrefix: 'Step',
     steps: [
       {
         step: '01',
@@ -185,6 +189,7 @@ export const HOME_CONTENT = {
     heading: 'Simple plans. Start free today.',
     description: 'Every seller starts on the Free plan while Growth and Pro are coming soon.',
     linkLabel: 'Compare plans & BDT / USD pricing',
+    comingSoonPriceLabel: 'Coming soon',
   },
   faqTeaser: {
     eyebrow: 'Common questions',

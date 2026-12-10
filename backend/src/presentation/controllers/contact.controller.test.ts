@@ -2,6 +2,17 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ContactErrorCode } from '@f-commerce/contracts';
+
+// Force RedisRateLimitStore into its deterministic in-process fallback so lazy
+// Redis connection startup never splits the first hit from later hits in tests.
+vi.mock('../middlewares/redis-rate-limit-store.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../middlewares/redis-rate-limit-store.js')>();
+  return {
+    ...actual,
+    getRateLimitRedisClient: () => null,
+  };
+});
+
 import { ContactService } from '../../application/services/contact-service.js';
 import {
   productionContactInboxProblems,

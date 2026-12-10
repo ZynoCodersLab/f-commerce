@@ -11,6 +11,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { APP_REGISTER_HREF } from '@/lib/marketing-routes';
+import { buildMarketingMetadata } from '@/lib/marketing/metadata';
+import { getSiteOrigin } from '@/lib/site-env';
 import { FAQ_ITEMS } from '@/content/marketing/faq';
 import {
   HOME_CONTENT,
@@ -18,16 +20,20 @@ import {
   type HomeFeatureHighlight,
 } from '@/content/marketing/home';
 import { PRICING_CONTENT, formatPlanPrice } from '@/content/marketing/pricing';
+import { SITE_CONTENT } from '@/content/marketing/site';
 import { STORIES_CONTENT } from '@/content/marketing/stories';
 import { CtaBand } from '@/components/marketing/cta-band';
 import { HardNavLink, MarketingLink } from '@/components/marketing/hard-nav-link';
+import { JsonLd } from '@/components/marketing/json-ld';
 import { ScreenshotFrame } from '@/components/marketing/screenshot-frame';
 import { Section } from '@/components/marketing/section';
 
-export const metadata: Metadata = {
-  title: { absolute: HOME_CONTENT.metaTitle },
+export const metadata: Metadata = buildMarketingMetadata({
+  path: '/',
+  title: HOME_CONTENT.metaTitle,
   description: HOME_CONTENT.metaDescription,
-};
+  isHome: true,
+});
 
 function ChannelIcon({ id }: { id: ChannelItem['id'] }) {
   if (id === 'facebook') return <MessagesSquare aria-hidden="true" size={18} />;
@@ -61,9 +67,29 @@ export default function MarketingHomePage() {
 
   const freePlan = PRICING_CONTENT.plans[0];
   const freeUsdPrice = formatPlanPrice(freePlan.prices.USD, 'USD');
+  const siteOrigin = getSiteOrigin();
+
+  const structuredData = [
+    {
+      '@context': 'https://schema.org',
+      '@type': 'Organization',
+      name: SITE_CONTENT.productName,
+      url: `${siteOrigin}/`,
+      logo: `${siteOrigin}/logo-light.png`,
+      sameAs: [SITE_CONTENT.facebookUrl],
+    },
+    {
+      '@context': 'https://schema.org',
+      '@type': 'WebSite',
+      name: SITE_CONTENT.productName,
+      url: `${siteOrigin}/`,
+      description: HOME_CONTENT.metaDescription,
+    },
+  ];
 
   return (
     <>
+      <JsonLd data={structuredData} />
       {/* 1. Hero */}
       <section className="relative overflow-hidden bg-canvas pb-16 pt-12 sm:pb-24 sm:pt-16 lg:pt-20">
         <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
@@ -110,7 +136,11 @@ export default function MarketingHomePage() {
             </div>
 
             <div className="lg:col-span-6">
-              <ScreenshotFrame asset={hero.screenshot} priority />
+              <ScreenshotFrame
+                asset={hero.screenshot}
+                priority
+                sizes="(max-width: 768px) 100vw, 560px"
+              />
             </div>
           </div>
         </div>
@@ -160,12 +190,12 @@ export default function MarketingHomePage() {
             >
               <div className="space-y-4">
                 <p className="font-mono text-xs font-medium uppercase tracking-[0.12em] text-muted">
-                  The problem
+                  {painToSolution.problemLabel}
                 </p>
                 <h3 className="text-lg font-semibold leading-snug text-ink">{item.problem}</h3>
                 <div className="border-t border-border pt-4">
                   <p className="font-mono text-xs font-medium uppercase tracking-[0.12em] text-sky-strong">
-                    With Order Desk
+                    {painToSolution.solutionLabel}
                   </p>
                   <p className="mt-2 text-sm leading-relaxed text-body">{item.solution}</p>
                 </div>
@@ -241,7 +271,7 @@ export default function MarketingHomePage() {
               className="rounded-xl border border-border bg-surface p-6 shadow-card"
             >
               <p className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-sky-strong">
-                Step {item.step}
+                {howItWorks.stepPrefix} {item.step}
               </p>
               <h3 className="mt-3 text-lg font-semibold text-ink">{item.title}</h3>
               <p className="mt-2 text-sm leading-relaxed text-body">{item.description}</p>
@@ -279,7 +309,7 @@ export default function MarketingHomePage() {
             >
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-mono text-xs font-medium uppercase tracking-[0.1em] text-muted">
+                  <p className="font-mono text-xs font-medium uppercase tracking-widest text-muted">
                     {story.businessType}
                   </p>
                   {story.isSample && (
@@ -347,7 +377,9 @@ export default function MarketingHomePage() {
                     </span>
                   </p>
                 ) : (
-                  <p className="font-mono text-sm font-medium text-muted">Coming soon</p>
+                  <p className="font-mono text-sm font-medium text-muted">
+                    {pricingTeaser.comingSoonPriceLabel}
+                  </p>
                 )}
               </div>
             </article>

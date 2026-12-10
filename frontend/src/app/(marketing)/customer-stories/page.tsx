@@ -1,13 +1,15 @@
 import type { Metadata } from 'next';
 import { Check } from 'lucide-react';
 import { STORIES_CONTENT } from '@/content/marketing/stories';
+import { buildMarketingMetadata } from '@/lib/marketing/metadata';
 import { CtaBand } from '@/components/marketing/cta-band';
 import { Section } from '@/components/marketing/section';
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildMarketingMetadata({
+  path: '/customer-stories',
   title: STORIES_CONTENT.metaTitle,
   description: STORIES_CONTENT.metaDescription,
-};
+});
 
 export default function CustomerStoriesPage() {
   const { eyebrow, heading, intro, sampleLabel, outcomesHeading, stories, ctaBand } =

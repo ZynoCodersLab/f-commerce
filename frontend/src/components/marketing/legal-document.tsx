@@ -39,7 +39,7 @@ export function LegalDocument({
             {heading}
           </h1>
           <p className="font-mono text-xs text-muted">
-            Last updated: <time dateTime={updatedAt}>{updatedAt}</time>
+            {SITE_CONTENT.legal.lastUpdatedPrefix} <time dateTime={updatedAt}>{updatedAt}</time>
           </p>
           <p className="text-base leading-relaxed text-body">{intro}</p>
 
@@ -76,19 +76,19 @@ export function LegalDocument({
 
         <div className="rounded-xl border border-border bg-surface p-6">
           <p className="text-sm leading-relaxed text-body">
-            Questions? Email{' '}
+            {SITE_CONTENT.legal.questionsPrefix}{' '}
             <a
               href={getSupportMailtoUrl()}
               className="font-semibold text-sky underline underline-offset-4 hover:text-sky-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
             >
               {SITE_CONTENT.supportEmail}
             </a>{' '}
-            or visit our{' '}
+            {SITE_CONTENT.legal.questionsOrLabel}{' '}
             <HardNavLink
               href={CONTACT_HREF}
               className="font-semibold text-sky underline underline-offset-4 hover:text-sky-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
             >
-              Contact page
+              {SITE_CONTENT.legal.contactPageLabel}
             </HardNavLink>
             .
           </p>
