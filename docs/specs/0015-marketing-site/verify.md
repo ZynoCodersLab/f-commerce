@@ -44,3 +44,14 @@ _Steps derived from spec 0015 acceptance criteria and Value sourcing table. `/ch
 ## Acceptance-criteria coverage
 
 - AC-1 (UI 1, Commands 1) · AC-2 (UI 1, 2) · AC-3 (UI 3, 5) · AC-4 (UI 4) · AC-5 (UI 6) · AC-6 (UI 7) · AC-7 (UI 7) · AC-8 (UI 8) · AC-9 (UI 9) · AC-10 (UI 9) · AC-11 (UI 9, Commands 12) · AC-12 (UI 10) · AC-13 (UI 11, 13, 14) · AC-14 (UI 11) · AC-15 (Commands 4, 5, 6, 7, 8, 9) · AC-16 (Commands 4, 10) · AC-17 (UI 12) · AC-18 (Commands 11) · AC-19 (UI 4, Commands 3) · AC-20 (Commands 12, 13) · AC-21 (UI 3, Commands 1, 13, 16) · AC-22 (UI 15) · AC-23 (UI 16, Commands 16) · AC-24 (Commands 15) · AC-25 (Commands 14) · AC-26 (Commands 2) · AC-27 (UI 17)
+
+## Value sourcing build checks (added after /develop)
+
+- [ ] Build with two different `SITE_ORIGIN` values (including one with a trailing slash) → `/sitemap.xml`, canonical links, and Open Graph URLs match `SITE_ORIGIN` with no double slash → AC-20, AC-26
+- [ ] Switch between `USD` and `BDT` on `/pricing`, then reload → prices format via `Intl.NumberFormat('en-US', { style: 'currency', currency })` from `pricing.ts` and reload returns to `USD` → AC-8
+- [ ] Toggle `isSample` on one entry in `stories.ts` → the Sample story badge tracks only that flag → AC-9
+- [ ] Open `/privacy` and `/terms` in `next dev` and in `next build` plus `next start` → `Last updated` matches `updatedAt` and the draft banner appears only when `NODE_ENV !== 'production'` → AC-12
+- [ ] Send `POST /api/contact` with `X-Forwarded-For` and mixed case or padded emails → `req.ip` drives both the IP bucket and Turnstile `remoteip`, `normaliseEmail` drives the SHA 256 email bucket, and blank emails fall through to `400 VALIDATION_ERROR` → AC-15
+- [ ] With a real `TURNSTILE_SECRET_KEY`, test a wrong `action` or (in production) a hostname different from `new URL(APP_ORIGIN).hostname` → `403 CONTACT_CHALLENGE_FAILED` → AC-15
+- [ ] Start `backend/dist/worker.js` in production with `CONTACT_INBOX_EMAIL` set and `TURNSTILE_SECRET_KEY` unset → worker boots without requiring the Turnstile secret while `server.js` exits until `TURNSTILE_SECRET_KEY` is set → AC-26
+- [ ] Inspect network requests on `/` and `/pricing` in a production build → zero `/api/*` calls fire (signed in or signed out), marketing routes do not bundle Zod or seller API clients, and mobile Lighthouse scores at least 90 across Performance, Accessibility, Best Practices, and SEO → AC-3, AC-21, AC-24
