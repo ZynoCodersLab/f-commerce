@@ -7,9 +7,11 @@ import { getAuth, setAuth } from '@/lib/auth-client';
 
 const replaceMock = vi.fn();
 const stableRouter = { replace: replaceMock };
+let currentSearchParams = new URLSearchParams();
 vi.mock('next/navigation', () => ({
   usePathname: () => '/login',
   useRouter: () => stableRouter,
+  useSearchParams: () => currentSearchParams,
 }));
 
 import LoginPage from './page';
@@ -25,6 +27,7 @@ describe('LoginPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
+    currentSearchParams = new URLSearchParams();
   });
 
   it('renders the sign in form by default', () => {
@@ -466,7 +469,9 @@ describe('LoginPage', () => {
     await user.click(screen.getByRole('button', { name: /^create account$/i }));
 
     await waitFor(() => {
-      expect(document.getElementById('login-error')).toHaveTextContent('Body must be a JSON object');
+      expect(document.getElementById('login-error')).toHaveTextContent(
+        'Body must be a JSON object',
+      );
     });
   });
 
@@ -669,5 +674,67 @@ describe('LoginPage', () => {
     });
     // One navigation only: the guard resolves the destination before it moves.
     expect(replaceMock.mock.calls).toHaveLength(1);
+  });
+
+  it('shows Forgot password? and ?reset=success only in sign in mode even before window.location updates (AC-1, AC-9)', async () => {
+    const user = userEvent.setup();
+    // Simulate a Next.js App Router soft navigation where SearchParamsContext
+    // carries ?reset=success during render before history.replaceState runs.
+    window.history.replaceState(null, '', '/reset-password');
+    currentSearchParams = new URLSearchParams('reset=success');
+
+    try {
+      render(
+        <ThemeBoundary>
+          <LoginPage />
+        </ThemeBoundary>,
+      );
+
+      expect(screen.getByRole('link', { name: /forgot password\?/i })).toHaveAttribute(
+        'href',
+        '/forgot-password',
+      );
+      expect(screen.getByText('Password updated. Sign in with your new password.')).toBeVisible();
+
+      await user.click(screen.getByRole('button', { name: /^register$/i }));
+
+      expect(screen.queryByRole('link', { name: /forgot password\?/i })).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Password updated. Sign in with your new password.'),
+      ).not.toBeInTheDocument();
+    } finally {
+      window.history.replaceState(null, '', '/login');
+    }
+  });
+
+  // Covers AC-9: hides the banner unless reset=success and restores it on mode switch back to Sign in.
+  it('hides the reset success banner when reset=success is absent and restores it when returning to Sign in (AC-9)', async () => {
+    const user = userEvent.setup();
+    currentSearchParams = new URLSearchParams('reset=other');
+    const { rerender } = render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    expect(
+      screen.queryByText('Password updated. Sign in with your new password.'),
+    ).not.toBeInTheDocument();
+
+    currentSearchParams = new URLSearchParams('reset=success');
+    rerender(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+    expect(screen.getByText('Password updated. Sign in with your new password.')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: /^register$/i }));
+    expect(
+      screen.queryByText('Password updated. Sign in with your new password.'),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }));
+    expect(screen.getByText('Password updated. Sign in with your new password.')).toBeVisible();
   });
 });

@@ -77,7 +77,27 @@ export class AuthService {
       throw new UnauthorizedError('Invalid credentials');
     }
 
-    return this.createTokensForUser(user);
+    const refreshTokenValue = randomBytes(40).toString('hex');
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + 7);
+
+    const created = await this.authRepository.createLoginRefreshToken(
+      user.id,
+      user.passwordHash,
+      refreshTokenValue,
+      expiresAt,
+    );
+    if (created.status !== 'CREATED') {
+      throw new UnauthorizedError('Invalid credentials');
+    }
+
+    const accessToken = jwt.sign(
+      { userId: user.id, memberships: created.memberships },
+      config.JWT_SECRET,
+      { expiresIn: '15m' },
+    );
+
+    return { accessToken, refreshToken: refreshTokenValue };
   }
 
   async oauthLogin(
@@ -188,26 +208,29 @@ export class AuthService {
   }
 
   async refresh(token: string): Promise<AuthTokens> {
-    const refreshTokenDoc = (await this.authRepository.findRefreshToken(token)) as {
-      userId: string;
-      revoked: boolean;
-      expiresAt: Date;
-    } | null;
-    if (!refreshTokenDoc || refreshTokenDoc.revoked || refreshTokenDoc.expiresAt < new Date()) {
-      if (refreshTokenDoc && !refreshTokenDoc.revoked) {
-        await this.authRepository.revokeRefreshToken(token);
-      }
+    const nextRefreshToken = randomBytes(40).toString('hex');
+    const nextExpiresAt = new Date();
+    nextExpiresAt.setDate(nextExpiresAt.getDate() + 7);
+
+    const rotated = await this.authRepository.rotateRefreshToken(
+      token,
+      nextRefreshToken,
+      nextExpiresAt,
+    );
+    if (rotated.status === 'INVALID') {
       throw new UnauthorizedError('Invalid refresh token');
     }
-
-    const user = await this.authRepository.findUserById(refreshTokenDoc.userId.toString());
-    if (!user || !user.isActive) {
+    if (rotated.status === 'INACTIVE') {
       throw new NotFoundError('User not found or inactive');
     }
 
-    await this.authRepository.revokeRefreshToken(token);
+    const accessToken = jwt.sign(
+      { userId: rotated.userId, memberships: rotated.memberships },
+      config.JWT_SECRET,
+      { expiresIn: '15m' },
+    );
 
-    return this.createTokensForUser(user);
+    return { accessToken, refreshToken: nextRefreshToken };
   }
 
   async logout(token: string): Promise<void> {

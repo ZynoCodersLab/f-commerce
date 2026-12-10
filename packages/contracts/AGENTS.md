@@ -6,19 +6,20 @@ The contracts package contains shared TypeScript DTOs, Zod schemas, enums, and A
 
 ## Key files
 
-| File                  | Owns                                                                                |
-| --------------------- | ----------------------------------------------------------------------------------- |
-| `src/index.ts`        | Shared response schemas and inferred types                                          |
-| `src/business.ts`     | Business profile schemas, audit constants, `TimezoneSchema`, and `resolveTimeZone`  |
-| `src/email.ts`        | Shared `EmailSchema`: trim, lowercase, and 254 character bound                      |
-| `src/name.ts`         | Shared person and business name validators and the 120 character bound             |
-| `src/team.ts`         | Team member, invitation, accept, and role schemas shared by the API and UI          |
-| `src/datetime.ts`     | Shared calendar date schemas (`IsoDateSchema`, `CreateOptionalDateSchema`)          |
-| `src/payment.ts`      | Payment methods, currency filter helper, ledger schemas, audit actions, and errors  |
-| `src/dashboard.ts`    | Dashboard range, query, snapshot, section, and error schemas                        |
-| `src/index.test.ts`   | Contract validation tests                                                           |
-| `tsconfig.build.json` | Production build program; excludes `src/**/*.test.ts` so `dist/` ships no test code |
-| `package.json`        | Package exports and scripts                                                         |
+| File                  | Owns                                                                                    |
+| --------------------- | --------------------------------------------------------------------------------------- |
+| `src/index.ts`        | Shared response schemas and inferred types                                              |
+| `src/auth.ts`         | Auth credentials, `NewPasswordSchema` (8 to 128 characters), and password reset schemas |
+| `src/business.ts`     | Business profile schemas, audit constants, `TimezoneSchema`, and `resolveTimeZone`      |
+| `src/email.ts`        | Shared `EmailSchema`: trim, lowercase, and 254 character bound                          |
+| `src/name.ts`         | Shared person and business name validators and the 120 character bound                  |
+| `src/team.ts`         | Team member, invitation, accept, and role schemas shared by the API and UI              |
+| `src/datetime.ts`     | Shared calendar date schemas (`IsoDateSchema`, `CreateOptionalDateSchema`)              |
+| `src/payment.ts`      | Payment methods, currency filter helper, ledger schemas, audit actions, and errors      |
+| `src/dashboard.ts`    | Dashboard range, query, snapshot, section, and error schemas                            |
+| `src/index.test.ts`   | Contract validation tests                                                               |
+| `tsconfig.build.json` | Production build program; excludes `src/**/*.test.ts` so `dist/` ships no test code     |
+| `package.json`        | Package exports and scripts                                                             |
 
 ## Commands
 
@@ -42,5 +43,6 @@ npm run test --workspace @f-commerce/contracts
 - Validate person and business names through `PersonNameSchema` and `BusinessNameSchema` from `src/name.ts`. They trim, require 1 to 120 characters, and reject control characters and Unicode line breaks. Write schemas use them; response schemas that must read legacy stored values stay permissive.
 - Consumers resolve types from `src/index.ts` but runtime values from `dist/index.js` (the `package.json` exports map), so this workspace must be built before an application build or start. The applications' `prebuild` and `pretest` scripts do that automatically, and the frontend also keeps a `predev`. The backend dev server instead runs with `--conditions=tsx-dev`, and the exports map serves `src/index.ts` under that condition, so backend dev runs without a contracts build.
 - Validate calendar day fields (such as `deliveryDeadline` and `paymentDate`) through `IsoDateSchema` or `CreateOptionalDateSchema` from `src/datetime.ts` so every route shares one real calendar date check.
+- Validate new passwords through `NewPasswordSchema` from `src/auth.ts` (8 to 128 characters) on registration, invite acceptance, password reset, and any future password write route.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite._

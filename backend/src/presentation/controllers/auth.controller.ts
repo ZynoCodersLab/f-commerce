@@ -13,9 +13,12 @@ import { nameUpdateRateLimiter } from '../middlewares/rate-limit.middleware.js';
 import { DrizzleAuthRepository } from '../../infrastructure/database/drizzle/repositories/auth.repository.js';
 import { DuplicateEmailError, UnauthorizedError, NotFoundError } from '../../domain/errors.js';
 import { sendInternalError } from './internal-error.js';
+import { passwordResetRouter } from './password-reset.controller.js';
 import { setRefreshCookie } from './refresh-cookie.js';
 
 export const authRouter = Router();
+
+authRouter.use('/password-reset', passwordResetRouter);
 
 // Instantiate repository and service (simple DI for now)
 const authRepository = new DrizzleAuthRepository();

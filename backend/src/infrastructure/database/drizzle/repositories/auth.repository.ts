@@ -2,7 +2,11 @@ import { eq, and, sql } from 'drizzle-orm';
 import { getDb } from '../client.js';
 import { users, businesses, businessMembers, refreshTokens } from '../schema.js';
 import type { User } from '../../../../domain/entities/user.entity.js';
-import { IAuthRepository } from '../../../../domain/repositories/auth.repository.js';
+import {
+  IAuthRepository,
+  type CreateLoginRefreshTokenResult,
+  type RotateRefreshTokenResult,
+} from '../../../../domain/repositories/auth.repository.js';
 import { normaliseEmail } from '../../../../domain/email.js';
 
 function toUser(row: typeof users.$inferSelect): User {
@@ -154,9 +158,126 @@ export class DrizzleAuthRepository implements IAuthRepository {
     await getDb().insert(refreshTokens).values({ userId, token, expiresAt });
   }
 
-  async findRefreshToken(token: string): Promise<unknown | null> {
-    const result = await getDb().select().from(refreshTokens).where(eq(refreshTokens.token, token));
-    return result.length > 0 ? result[0] : null;
+  private async readActiveMemberships(
+    tx: Pick<ReturnType<typeof getDb>, 'select'>,
+    userId: string,
+  ): Promise<{ businessId: string; role: 'OWNER' | 'STAFF' }[]> {
+    const activeMembers = await tx
+      .select({
+        businessId: businessMembers.businessId,
+        role: businessMembers.role,
+      })
+      .from(businessMembers)
+      .where(and(eq(businessMembers.userId, userId), eq(businessMembers.status, 'ACTIVE')));
+
+    return activeMembers.map((member) => ({
+      businessId: member.businessId,
+      role: member.role === 'OWNER' ? 'OWNER' : 'STAFF',
+    }));
+  }
+
+  /**
+   * Finalise password login under a user `FOR SHARE` lock so an in-flight
+   * password reset (`FOR UPDATE`) cannot commit a new hash before login inserts
+   * a refresh token against the old password (spec 0014 AC-8).
+   */
+  async createLoginRefreshToken(
+    userId: string,
+    expectedPasswordHash: string,
+    token: string,
+    expiresAt: Date,
+  ): Promise<CreateLoginRefreshTokenResult> {
+    return getDb().transaction(async (tx) => {
+      // Uniform lock order: lock `users` before reading memberships or writing `refresh_tokens`.
+      const lockedUser = await tx.execute(
+        sql`select id, password_hash from ${users} where id = ${userId} for share`,
+      );
+      const userRow = (lockedUser.rows ?? [])[0] as unknown as
+        { id: string; password_hash: string | null } | undefined;
+      if (!userRow || !userRow.password_hash || userRow.password_hash !== expectedPasswordHash) {
+        return { status: 'INVALID' };
+      }
+
+      const memberships = await this.readActiveMemberships(tx, userRow.id);
+      await tx.insert(refreshTokens).values({
+        userId: userRow.id,
+        token,
+        expiresAt,
+      });
+
+      return { status: 'CREATED', memberships };
+    });
+  }
+
+  /**
+   * Rotate a refresh token inside one transaction, locking `users` `FOR SHARE`
+   * before touching `refresh_tokens`. Parallel refreshes on different devices
+   * proceed concurrently, duplicate refreshes on the same token are single use,
+   * and any refresh racing a password reset confirm (`FOR UPDATE`) either sees
+   * its token already revoked or commits before confirm revokes the new token
+   * (spec 0014 AC-8).
+   */
+  async rotateRefreshToken(
+    currentToken: string,
+    nextToken: string,
+    nextExpiresAt: Date,
+  ): Promise<RotateRefreshTokenResult> {
+    return getDb().transaction(async (tx) => {
+      const existing = await tx
+        .select({
+          userId: refreshTokens.userId,
+          revoked: refreshTokens.revoked,
+        })
+        .from(refreshTokens)
+        .where(eq(refreshTokens.token, currentToken))
+        .limit(1);
+
+      const tokenRow = existing[0];
+      if (!tokenRow || tokenRow.revoked) {
+        return { status: 'INVALID' };
+      }
+
+      // Uniform lock order: lock `users` before taking any write lock on `refresh_tokens`.
+      const lockedUser = await tx.execute(
+        sql`select id, is_active from ${users} where id = ${tokenRow.userId} for share`,
+      );
+      const userRow = (lockedUser.rows ?? [])[0] as unknown as
+        { id: string; is_active: boolean } | undefined;
+      if (!userRow) {
+        return { status: 'INACTIVE' };
+      }
+
+      const revoked = await tx.execute(
+        sql`update ${refreshTokens}
+            set revoked = true
+            where token = ${currentToken}
+              and revoked = false
+            returning id, (expires_at > now()) as is_unexpired`,
+      );
+      const revokedRow = (revoked.rows ?? [])[0] as unknown as
+        { id: string; is_unexpired: boolean } | undefined;
+      if (!revokedRow || !revokedRow.is_unexpired) {
+        return { status: 'INVALID' };
+      }
+
+      if (!userRow.is_active) {
+        return { status: 'INACTIVE' };
+      }
+
+      const memberships = await this.readActiveMemberships(tx, userRow.id);
+
+      await tx.insert(refreshTokens).values({
+        userId: userRow.id,
+        token: nextToken,
+        expiresAt: nextExpiresAt,
+      });
+
+      return {
+        status: 'ROTATED',
+        userId: userRow.id,
+        memberships,
+      };
+    });
   }
 
   async revokeRefreshToken(token: string): Promise<void> {

@@ -1,0 +1,2 @@
+ALTER TABLE "password_reset_tokens" ADD COLUMN "requested_at" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
+CREATE INDEX "password_reset_tokens_user_requested_at_idx" ON "password_reset_tokens" USING btree ("user_id","requested_at");

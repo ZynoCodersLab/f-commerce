@@ -160,7 +160,8 @@ function setup(): Stubs {
     findBusinessMember: vi.fn(),
     findUserBusinesses: vi.fn(async () => []),
     createRefreshToken: vi.fn(),
-    findRefreshToken: vi.fn(),
+    createLoginRefreshToken: vi.fn(),
+    rotateRefreshToken: vi.fn(),
     revokeRefreshToken: vi.fn(),
   };
 

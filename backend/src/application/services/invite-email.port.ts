@@ -16,6 +16,29 @@ export interface InviteEmailContent {
   replyTo?: string;
 }
 
+/** Everything the password reset link email needs. The token is in the URL fragment. */
+export interface PasswordResetEmailContent {
+  to: string;
+  resetUrl: string;
+  expiresAt: Date;
+  requestedAt: Date;
+  timeZone: string;
+  device: string;
+  ipAddress: string;
+  replyTo?: string;
+}
+
+/** Everything the password changed confirmation email needs. */
+export interface PasswordChangedEmailContent {
+  to: string;
+  changedAt: Date;
+  timeZone: string;
+  device: string;
+  ipAddress: string;
+  forgotPasswordUrl: string;
+  replyTo?: string;
+}
+
 /** The outcome of one provider send attempt. */
 export interface SendResult {
   ok: boolean;

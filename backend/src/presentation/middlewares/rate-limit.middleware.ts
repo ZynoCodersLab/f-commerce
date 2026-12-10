@@ -3,6 +3,10 @@ import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import type { Options } from 'express-rate-limit';
 
 import { config } from '../../infrastructure/config.js';
+import {
+  RESET_RATE_LIMITED_MESSAGE,
+  applyPasswordResetHeaders,
+} from './password-reset-rate-limit.middleware.js';
 import { RedisRateLimitStore, getRateLimitRedisClient } from './redis-rate-limit-store.js';
 
 /**
@@ -14,8 +18,22 @@ function rateLimitsDisabled(): boolean {
   return config.RATE_LIMIT_DISABLED && config.NODE_ENV !== 'production';
 }
 
+function isPasswordResetPath(path: string): boolean {
+  return path === '/api/auth/password-reset' || path.startsWith('/api/auth/password-reset/');
+}
+
 /** Every limiter returns the API's JSON error shape instead of Express's default text. */
-function sendRateLimited(_request: Request, response: Response): void {
+function sendRateLimited(request: Request, response: Response): void {
+  const originalPath = (request.originalUrl ?? '').split('?')[0] ?? '';
+  if (isPasswordResetPath(request.path) || isPasswordResetPath(originalPath)) {
+    applyPasswordResetHeaders(response);
+    response.status(429).json({
+      error: 'RATE_LIMITED',
+      message: RESET_RATE_LIMITED_MESSAGE,
+    });
+    return;
+  }
+
   response.status(429).json({
     error: 'RATE_LIMITED',
     message: 'Too many requests. Please try again later.',

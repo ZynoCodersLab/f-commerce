@@ -129,7 +129,47 @@ export const refreshTokens = pgTable(
     revoked: boolean('revoked').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('refresh_tokens_expires_at_idx').on(table.expiresAt)],
+  (table) => [
+    index('refresh_tokens_expires_at_idx').on(table.expiresAt),
+    // Covers live session revocation on password reset while holding the user row lock.
+    index('refresh_tokens_user_live_idx')
+      .on(table.userId)
+      .where(sql`${table.revoked} = false`),
+  ],
+);
+
+export const passwordResetTokens = pgTable(
+  'password_reset_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    // SHA 256 hex of the 32 random bytes sent in the URL fragment. The raw
+    // token is never stored (spec 0014 AC-4).
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    requestIp: text('request_ip'),
+    requestUserAgent: text('request_user_agent'),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('password_reset_tokens_token_hash_unq').on(table.tokenHash),
+    // At most one live reset link per account (spec 0014 AC-6).
+    uniqueIndex('password_reset_tokens_user_live_unq')
+      .on(table.userId)
+      .where(sql`${table.usedAt} is null and ${table.revokedAt} is null`),
+    // A link ends once, one way: used or revoked, never both.
+    check(
+      'password_reset_tokens_one_end_chk',
+      sql`${table.usedAt} is null or ${table.revokedAt} is null`,
+    ),
+    index('password_reset_tokens_created_at_idx').on(table.createdAt),
+    index('password_reset_tokens_user_requested_at_idx').on(table.userId, table.requestedAt),
+  ],
 );
 
 export const customers = pgTable(

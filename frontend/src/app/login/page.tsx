@@ -1,9 +1,11 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { LoginSchema, NAME_MAX_LENGTH, RegisterSchema } from '@f-commerce/contracts';
-import { Button, Card, Field, FormMessage, Input } from '@/components/ui/primitives';
+import { Alert, Button, Card, Field, FormMessage, Input } from '@/components/ui/primitives';
 import { ThemeToggle } from '@/components/theme/theme';
 import { apiFetch, setAuth } from '@/lib/auth-client';
 import { useRequireAuth } from '@/lib/auth-guard';
@@ -71,11 +73,16 @@ function readRootDetailMessages(details: unknown): string[] {
   return messages;
 }
 
-export default function LoginPage() {
+const LOGIN_PLACEHOLDER = (
+  <div className="flex min-h-screen items-center justify-center bg-canvas p-4" />
+);
+
+function LoginPageContent() {
   // Authenticated users shouldn't see the sign-in / register form.
   // Note: all hooks below must stay unconditional so hook order is stable
   // across the ready/not-ready renders.
   const ready = useRequireAuth({ requireAuth: false, redirectTo: landingPath });
+  const searchParams = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [businessName, setBusinessName] = useState('');
@@ -258,8 +265,9 @@ export default function LoginPage() {
 
   // Render a lightweight placeholder while redirecting so React swaps the
   // tree cleanly instead of leaving a null shell behind.
-  if (!ready)
-    return <div className="flex min-h-screen items-center justify-center bg-canvas p-4" />;
+  if (!ready) return LOGIN_PLACEHOLDER;
+
+  const showResetSuccess = !isRegistering && searchParams.get('reset') === 'success';
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-canvas px-4 py-8 sm:px-6">
@@ -305,6 +313,12 @@ export default function LoginPage() {
                 : 'Sign in to continue to your seller workspace.'}
             </p>
           </div>
+
+          {showResetSuccess && (
+            <div className="mb-5">
+              <Alert variant="success">Password updated. Sign in with your new password.</Alert>
+            </div>
+          )}
 
           {error && (
             <div className="mb-5 rounded-md border border-danger/40 bg-surface px-3.5 py-2.5">
@@ -398,6 +412,17 @@ export default function LoginPage() {
               />
             </Field>
 
+            {!isRegistering && (
+              <div className="-mt-3 flex justify-end">
+                <Link
+                  className="inline-flex min-h-11 items-center rounded-md px-1 text-sm font-semibold text-sky-strong underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+                  href="/forgot-password"
+                >
+                  Forgot password?
+                </Link>
+              </div>
+            )}
+
             <Button type="submit" disabled={isLoading} className="w-full">
               {isLoading ? 'Working...' : isRegistering ? 'Create account' : 'Sign in'}
             </Button>
@@ -416,5 +441,13 @@ export default function LoginPage() {
         </Card>
       </div>
     </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={LOGIN_PLACEHOLDER}>
+      <LoginPageContent />
+    </Suspense>
   );
 }
