@@ -84,11 +84,17 @@ function createGeneralLimiter(
   };
 }
 
+function isContactPath(path: string): boolean {
+  return path === '/api/contact' || path.startsWith('/api/contact/');
+}
+
 /**
  * Per-IP backstop for the whole API. `/health` is skipped before touching the
- * store so platform probes never open or depend on Redis. The limit is per
- * client IP, so the host's proxy must set or normalize `X-Forwarded-For`: the
- * backend trusts exactly one proxy hop (`trust proxy = 1`).
+ * store so platform probes never open or depend on Redis, and `/api/contact`
+ * is skipped because it enforces its own dedicated IP and email limiters
+ * (spec 0015 AC-15). The limit is per client IP, so the host's proxy must set
+ * or normalize `X-Forwarded-For`: the backend trusts exactly one proxy hop
+ * (`trust proxy = 1`).
  */
 export const globalRateLimiter = createGeneralLimiter(
   'global',
@@ -96,7 +102,7 @@ export const globalRateLimiter = createGeneralLimiter(
     windowMs: 60_000,
     limit: 100,
   },
-  (request) => request.path === '/health',
+  (request) => request.path === '/health' || isContactPath(request.path),
 );
 
 /**

@@ -3,13 +3,14 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import helmet from 'helmet';
-import { config } from './infrastructure/config.js';
+import { config, productionTurnstileProblems } from './infrastructure/config.js';
 import {
   closeDatabase,
   verifyDatabaseConnection,
 } from './infrastructure/database/drizzle/client.js';
 import { authRouter } from './presentation/controllers/auth.controller.js';
 import { businessRouter } from './presentation/controllers/business.controller.js';
+import { contactRouter } from './presentation/controllers/contact.controller.js';
 import { customerRouter } from './presentation/controllers/customer.controller.js';
 import { dashboardRouter } from './presentation/controllers/dashboard.controller.js';
 import { orderRouter } from './presentation/controllers/order.controller.js';
@@ -17,6 +18,7 @@ import { paymentRouter } from './presentation/controllers/payment.controller.js'
 import { categoryRouter } from './presentation/controllers/category.controller.js';
 import { productRouter } from './presentation/controllers/product.controller.js';
 import { invitationRouter, teamRouter } from './presentation/controllers/team.controller.js';
+import { closeContactQueue } from './infrastructure/queue/contact-queue.js';
 import { closeInviteQueue } from './infrastructure/queue/invite-queue.js';
 import { closePasswordResetQueue } from './infrastructure/queue/password-reset-queue.js';
 import { handleUnhandledError } from './presentation/middlewares/error-handler.middleware.js';
@@ -28,6 +30,11 @@ import {
   refreshRateLimiter,
   registerRateLimiter,
 } from './presentation/middlewares/rate-limit.middleware.js';
+import {
+  contactEmailRateLimiter,
+  contactIpRateLimiter,
+  setContactSecurityHeaders,
+} from './presentation/middlewares/contact-rate-limit.middleware.js';
 import {
   passwordResetRequestEmailRateLimiter,
   passwordResetRequestIpRateLimiter,
@@ -45,8 +52,9 @@ const shutdownTimeoutMs = 10_000;
 app.set('trust proxy', 1);
 app.use(helmet());
 // Set AC-15 headers ahead of JSON parsing and global rate limiting so every
-// password reset response carries them, including 400 and 429 early exits.
+// password reset and contact response carries them, including 400/413/429 early exits.
 app.use('/api/auth/password-reset', setPasswordResetSecurityHeaders);
+app.use('/api/contact', setContactSecurityHeaders);
 
 const corsOrigins = config.CORS_ORIGINS.split(',');
 app.use(
@@ -74,6 +82,7 @@ app.use('/api/auth/password-reset/confirm', passwordResetTokenIpRateLimiter);
 
 app.use('/api/auth', authRouter);
 app.use('/api/business', businessRouter);
+app.use('/api/contact', contactIpRateLimiter, contactEmailRateLimiter, contactRouter);
 app.use('/api/customers', customerRouter);
 app.use('/api/dashboard', dashboardRouter);
 app.use('/api/orders', orderRouter);
@@ -117,6 +126,7 @@ function installShutdownHandlers(server: Server): void {
     // The queue and the rate limit store hold Redis connections, so they close
     // with the database pool before the process exits.
     for (const [label, close] of [
+      ['contact queue', closeContactQueue],
       ['invite queue', closeInviteQueue],
       ['password reset queue', closePasswordResetQueue],
       ['rate limit store', closeRateLimitStore],
@@ -137,6 +147,12 @@ function installShutdownHandlers(server: Server): void {
 }
 
 async function startServer(): Promise<void> {
+  const turnstileProblems = productionTurnstileProblems(config);
+  if (turnstileProblems.length > 0) {
+    console.error('Invalid environment variables:', turnstileProblems.join(' '));
+    process.exit(1);
+  }
+
   try {
     await verifyDatabaseConnection();
     console.log('Database connected successfully');

@@ -2,13 +2,17 @@ import { Worker } from 'bullmq';
 import type { Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { createRedisConnection } from './infrastructure/queue/redis-connection.js';
+import { CONTACT_QUEUE_NAME, isContactJobApproved } from './infrastructure/queue/contact-queue.js';
 import { INVITE_QUEUE_NAME } from './infrastructure/queue/invite-queue.js';
 import {
   PASSWORD_RESET_QUEUE_NAME,
   isPasswordResetJobApproved,
 } from './infrastructure/queue/password-reset-queue.js';
+import type { ContactEmailJobData } from './application/services/contact-job.js';
 import type { InviteEmailJobData } from './application/services/invite-job.js';
 import type { PasswordResetJobData } from './application/services/password-reset-job.js';
+import { processContactEmailJob } from './application/services/contact-worker.js';
+import type { ContactWorkerDeps } from './application/services/contact-worker.js';
 import { processInviteEmailJob } from './application/services/invite-worker.js';
 import type { InviteWorkerDeps } from './application/services/invite-worker.js';
 import { processPasswordResetJob } from './application/services/password-reset-worker.js';
@@ -17,6 +21,7 @@ import { DrizzleTeamRepository } from './infrastructure/database/drizzle/reposit
 import { DrizzleAuthRepository } from './infrastructure/database/drizzle/repositories/auth.repository.js';
 import { DrizzlePasswordResetRepository } from './infrastructure/database/drizzle/repositories/password-reset.repository.js';
 import {
+  sendContactEmail,
   sendInviteEmail,
   sendPasswordChangedEmail,
   sendPasswordResetEmail,
@@ -27,7 +32,11 @@ import {
   closeDatabase,
   verifyDatabaseConnection,
 } from './infrastructure/database/drizzle/client.js';
-import { config, productionEmailProblems } from './infrastructure/config.js';
+import {
+  config,
+  productionContactInboxProblems,
+  productionEmailProblems,
+} from './infrastructure/config.js';
 
 /**
  * Builds the invite worker together with its dependencies.
@@ -119,6 +128,35 @@ function createPasswordResetWorker(connection: Redis): Worker<PasswordResetJobDa
   return worker;
 }
 
+function createContactWorker(connection: Redis): Worker<ContactEmailJobData> {
+  const deps: ContactWorkerDeps = {
+    contactInboxEmail: config.CONTACT_INBOX_EMAIL,
+    sendContactEmail,
+    isJobApproved: (id) => isContactJobApproved(connection, id),
+    now: () => new Date(),
+  };
+
+  const worker = new Worker<ContactEmailJobData>(
+    CONTACT_QUEUE_NAME,
+    async (job: Job<ContactEmailJobData>) => {
+      const attempt = job.attemptsMade + 1;
+      return processContactEmailJob(deps, job.data, attempt, job.id);
+    },
+    { connection, concurrency: 4 },
+  );
+
+  worker.on('failed', (job, error) => {
+    // Never log job.data: it holds visitor name, email, phone, and message (AC-18).
+    console.error(`Contact email job ${job?.id ?? 'unknown'} failed:`, error.message);
+  });
+
+  worker.on('stalled', (jobId) => {
+    console.error(`Contact email job ${jobId} stalled and will be retried.`);
+  });
+
+  return worker;
+}
+
 /**
  * The invitation worker, a process of its own.
  *
@@ -128,7 +166,7 @@ function createPasswordResetWorker(connection: Redis): Worker<PasswordResetJobDa
  * without an email provider (AC-23, AC-4).
  */
 async function main(): Promise<void> {
-  const problems = productionEmailProblems(config);
+  const problems = [...productionEmailProblems(config), ...productionContactInboxProblems(config)];
   if (problems.length > 0) {
     console.error('Worker cannot start:', problems.join(' '));
     process.exitCode = 1;
@@ -139,8 +177,10 @@ async function main(): Promise<void> {
 
   const inviteConnection = createRedisConnection('worker');
   const resetConnection = createRedisConnection('worker');
+  const contactConnection = createRedisConnection('worker');
   const inviteWorker = createInviteWorker(inviteConnection);
   const resetWorker = createPasswordResetWorker(resetConnection);
+  const contactWorker = createContactWorker(contactConnection);
 
   let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -156,8 +196,12 @@ async function main(): Promise<void> {
     deadline.unref();
 
     try {
-      await Promise.allSettled([inviteWorker.close(), resetWorker.close()]);
-      await Promise.allSettled([inviteConnection.quit(), resetConnection.quit()]);
+      await Promise.allSettled([inviteWorker.close(), resetWorker.close(), contactWorker.close()]);
+      await Promise.allSettled([
+        inviteConnection.quit(),
+        resetConnection.quit(),
+        contactConnection.quit(),
+      ]);
       await closeDatabase();
     } finally {
       clearTimeout(deadline);
@@ -173,6 +217,9 @@ async function main(): Promise<void> {
   });
   resetWorker.on('ready', () => {
     console.log('Password reset worker is ready for jobs.');
+  });
+  contactWorker.on('ready', () => {
+    console.log('Contact worker is ready for jobs.');
   });
 
   console.log('Email workers started.');

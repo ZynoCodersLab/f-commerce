@@ -1,4 +1,10 @@
 import type { NextConfig } from 'next';
+import { getSiteOrigin, getTurnstileSiteKey } from './src/lib/site-env';
+
+// Validate marketing build-time origins and Turnstile site key beside API_ORIGIN
+// so production builds fail loudly when either is missing or invalid (AC-26).
+getSiteOrigin();
+getTurnstileSiteKey();
 
 /**
  * The API origin the browser's /api/* calls are proxied to. Read when Next
@@ -38,11 +44,15 @@ const isProduction = process.env.NODE_ENV === 'production';
 /** Cloudinary serves business logos and product images. */
 const CLOUDINARY_IMAGE_ORIGIN = 'https://res.cloudinary.com';
 
+/** Cloudflare Turnstile is allowed on `/contact` only (spec 0015 AC-19). */
+const CLOUDFLARE_TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
+
 type SecurityHeader = { key: string; value: string };
 
 interface SecurityHeaderOptions {
   development: boolean;
   production: boolean;
+  allowTurnstile?: boolean;
 }
 
 /**
@@ -60,10 +70,19 @@ interface SecurityHeaderOptions {
 export function buildContentSecurityPolicy({
   development,
   production,
+  allowTurnstile = false,
 }: SecurityHeaderOptions): string {
+  const scriptSrc = [
+    "'self'",
+    "'unsafe-inline'",
+    ...(development ? ["'unsafe-eval'"] : []),
+    ...(allowTurnstile ? [CLOUDFLARE_TURNSTILE_ORIGIN] : []),
+  ].join(' ');
+  const frameSrc = allowTurnstile ? CLOUDFLARE_TURNSTILE_ORIGIN : "'none'";
+
   const directives = [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-inline'${development ? " 'unsafe-eval'" : ''}`,
+    `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline'",
     // Blob URLs back the local onboarding logo preview.
     `img-src 'self' blob: data: ${CLOUDINARY_IMAGE_ORIGIN}`,
@@ -75,7 +94,7 @@ export function buildContentSecurityPolicy({
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
-    "frame-src 'none'",
+    `frame-src ${frameSrc}`,
     "manifest-src 'self'",
     "worker-src 'self' blob:",
   ];
@@ -156,6 +175,21 @@ export const nextConfig: NextConfig = {
           { key: 'Referrer-Policy', value: 'no-referrer' },
           { key: 'Cache-Control', value: 'no-store' },
           { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      },
+      {
+        // Only /contact loads Cloudflare Turnstile; every other route keeps
+        // frame-src 'none' so third-party origins never sit beside the token (AC-19).
+        source: '/contact',
+        headers: [
+          {
+            key: 'Content-Security-Policy',
+            value: buildContentSecurityPolicy({
+              development: isDevelopment,
+              production: isProduction,
+              allowTurnstile: true,
+            }),
+          },
         ],
       },
     ];

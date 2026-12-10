@@ -81,4 +81,28 @@ describe('security headers', () => {
     expect(headersByName(invite?.headers ?? [])['Cache-Control']).toBe('no-store');
     expect(headersByName(invite?.headers ?? [])['X-Robots-Tag']).toContain('noindex');
   });
+
+  it('allows Cloudflare Turnstile only on /contact while keeping frame-src none everywhere else (AC-19)', async () => {
+    const defaultCsp = buildContentSecurityPolicy(production);
+    expect(defaultCsp).toContain("frame-src 'none'");
+    expect(defaultCsp).not.toContain('challenges.cloudflare.com');
+
+    const contactCsp = buildContentSecurityPolicy({ ...production, allowTurnstile: true });
+    expect(contactCsp).toContain(
+      "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
+    );
+    expect(contactCsp).toContain('frame-src https://challenges.cloudflare.com');
+    expect(contactCsp).not.toContain("frame-src 'none'");
+
+    const rules = await nextConfig.headers?.();
+    const globalIndex = rules?.findIndex((rule) => rule.source === '/(.*)') ?? -1;
+    const contactIndex = rules?.findIndex((rule) => rule.source === '/contact') ?? -1;
+    expect(globalIndex).toBeGreaterThanOrEqual(0);
+    expect(contactIndex).toBeGreaterThan(globalIndex);
+
+    const contactRule = rules?.[contactIndex];
+    expect(headersByName(contactRule?.headers ?? [])['Content-Security-Policy']).toContain(
+      'https://challenges.cloudflare.com',
+    );
+  });
 });

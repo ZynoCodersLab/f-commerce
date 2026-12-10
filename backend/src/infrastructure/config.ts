@@ -7,6 +7,19 @@ const optionalUrl = z.preprocess(
   z.string().url().optional(),
 );
 
+const optionalEmail = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().trim().email().optional(),
+);
+
+const optionalNonEmptyString = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().trim().optional(),
+);
+
+/** Cloudflare Turnstile always-pass secret key used outside production when unset. */
+export const CLOUDFLARE_TEST_SECRET_KEY = '1x0000000000000000000000000000000AA';
+
 export const envSchema = z.object({
   NODE_ENV: z.string().default('development'),
   PORT: z.string().default('4000'),
@@ -39,6 +52,12 @@ export const envSchema = z.object({
   // it missing and the production check would never fire.
   EMAIL_FROM: z.preprocess((value) => (value === '' ? undefined : value), z.string().optional()),
   EMAIL_REPLY_TO: z.string().optional(),
+  // Cloudflare Turnstile secret for POST /api/contact siteverify. Required on
+  // API startup in production; standalone workers do not need it (spec 0015 AC-26).
+  TURNSTILE_SECRET_KEY: optionalNonEmptyString,
+  // Support inbox receiving public contact form messages. Required in
+  // production for both API and worker startup (spec 0015 AC-26).
+  CONTACT_INBOX_EMAIL: optionalEmail,
   // Test-only escape hatch for end-to-end suites that create many accounts
   // from one IP. The rate-limit middleware ignores it in production.
   RATE_LIMIT_DISABLED: z
@@ -103,9 +122,53 @@ export function productionAppOriginProblems(env: {
   return [];
 }
 
+/**
+ * Contact form emails need a destination inbox in production, checked by both
+ * API and worker startup (spec 0015 AC-26).
+ */
+export function productionContactInboxProblems(env: {
+  NODE_ENV: string;
+  CONTACT_INBOX_EMAIL?: string;
+}): string[] {
+  if (env.NODE_ENV !== 'production') return [];
+  if (!env.CONTACT_INBOX_EMAIL?.trim()) {
+    return ['CONTACT_INBOX_EMAIL is required in production.'];
+  }
+  return [];
+}
+
+/**
+ * Turnstile verification runs in the HTTP API only, so server.ts calls this
+ * check while standalone workers never require TURNSTILE_SECRET_KEY (AC-26).
+ */
+export function productionTurnstileProblems(env: {
+  NODE_ENV: string;
+  TURNSTILE_SECRET_KEY?: string;
+}): string[] {
+  if (env.NODE_ENV !== 'production') return [];
+  if (!env.TURNSTILE_SECRET_KEY?.trim()) {
+    return ['TURNSTILE_SECRET_KEY is required in production.'];
+  }
+  return [];
+}
+
+/**
+ * Resolves the Turnstile secret key, falling back to Cloudflare's always-pass
+ * test secret outside production (spec 0015 AC-26).
+ */
+export function resolveTurnstileSecretKey(
+  env: { NODE_ENV: string; TURNSTILE_SECRET_KEY?: string } = config,
+): string {
+  const configured = env.TURNSTILE_SECRET_KEY?.trim();
+  if (configured) return configured;
+  if (env.NODE_ENV === 'production') return '';
+  return CLOUDFLARE_TEST_SECRET_KEY;
+}
+
 const problems = [
   ...productionEmailProblems(parsed.data),
   ...productionAppOriginProblems(parsed.data),
+  ...productionContactInboxProblems(parsed.data),
 ];
 
 if (problems.length > 0) {

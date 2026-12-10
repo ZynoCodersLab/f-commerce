@@ -33,8 +33,6 @@ const defaultControlBorderClassName =
 const invalidControlBorderClassName =
   'border-danger focus-visible:border-danger focus-visible:ring-danger/30';
 
-const controlClassName = `${baseControlClassName} ${defaultControlBorderClassName}`;
-
 export function Button({ className = '', variant = 'primary', ...props }: ButtonProps) {
   return (
     <button
@@ -82,11 +80,21 @@ export function Input({
   );
 }
 
-export function Select({ className = '', ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({
+  className = '',
+  ref,
+  ...props
+}: SelectHTMLAttributes<HTMLSelectElement> & { ref?: Ref<HTMLSelectElement> }) {
   const field = useContext(FieldControlContext);
+  const isInvalid = Boolean(
+    props['aria-invalid'] === true ||
+    props['aria-invalid'] === 'true' ||
+    (props['aria-invalid'] === undefined && field?.invalid),
+  );
   return (
     <select
-      className={`${controlClassName} w-full ${className}`}
+      ref={ref}
+      className={`${baseControlClassName} ${isInvalid ? invalidControlBorderClassName : defaultControlBorderClassName} w-full ${className}`}
       {...props}
       id={props.id ?? field?.id}
       aria-describedby={
@@ -99,12 +107,19 @@ export function Select({ className = '', ...props }: SelectHTMLAttributes<HTMLSe
 
 export function Textarea({
   className = '',
+  ref,
   ...props
-}: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: Ref<HTMLTextAreaElement> }) {
   const field = useContext(FieldControlContext);
+  const isInvalid = Boolean(
+    props['aria-invalid'] === true ||
+    props['aria-invalid'] === 'true' ||
+    (props['aria-invalid'] === undefined && field?.invalid),
+  );
   return (
     <textarea
-      className={`${controlClassName} min-h-28 w-full py-3 ${className}`}
+      ref={ref}
+      className={`${baseControlClassName} ${isInvalid ? invalidControlBorderClassName : defaultControlBorderClassName} min-h-28 w-full py-3 ${className}`}
       {...props}
       id={props.id ?? field?.id}
       aria-describedby={
