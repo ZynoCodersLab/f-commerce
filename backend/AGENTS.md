@@ -6,26 +6,26 @@ The backend is the Express API workspace. It currently exposes the health endpoi
 
 ## Key files
 
-| File                                                     | Owns                                                                               |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `src/server.ts`                                          | Express app setup, startup verification, graceful shutdown, `/health`, `/api/auth` |
-| `src/server.test.ts`                                     | Health smoke test and startup failure checks                                       |
-| `src/presentation/middlewares/rate-limit.middleware.ts`  | Rate limiters and the JSON 429 response                                            |
-| `src/presentation/middlewares/redis-rate-limit-store.ts` | Shared Redis store, multiplexed client, and in process fallback                    |
-| `src/infrastructure/database/drizzle/schema.ts`          | Single source of truth for every table, index, and constraint                      |
-| `src/infrastructure/database/drizzle/client.ts`          | Pool, `getDb`, startup probe, test database override                               |
-| `src/infrastructure/database/drizzle/context.ts`         | `AsyncLocalStorage` tenant context (`getTenantId`)                                 |
-| `src/application/services/auth.service.ts`               | Core authentication and tenant logic (Clean Arch)                                  |
-| `src/application/services/team.service.ts`               | Team list, invite lifecycle, accept, role change, and removal rules                |
-| `src/domain/business-audit.ts`                           | Profile diff and onboarding audit entry builders                                   |
-| `src/worker.ts`                                          | Invitation email worker process (BullMQ consumer, Resend delivery, shutdown)       |
-| `src/domain/timezone.ts`                                 | Server day rule: `DEFAULT_TIME_ZONE`, `isValidTimeZone`, `todayInTimeZone`         |
-| `src/domain/dashboard-window.ts`                         | Dashboard range windows, previous period, and month clamp rules                    |
-| `src/domain/order-payments.ts`                           | Pure order balance, derived payment status, and write/void guard rules             |
-| `src/application/services/payment.service.ts`            | Payment, refund, void, idempotency, and ledger list orchestration                  |
-| `src/domain/variant-archiving.ts`                        | Three state variant rules, last active guard, set aside restore hints, and labels  |
-| `src/domain/order-lines.ts`                              | Pure catalog line resolution, merging, totals, and archived variant guard order    |
-| `package.json`                                           | Backend scripts and dependencies                                                   |
+| File                                                     | Owns                                                                                                        |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `src/server.ts`                                          | Express app setup, startup verification, graceful shutdown, `/health`, `/api/auth`                          |
+| `src/server.test.ts`                                     | Health smoke test and startup failure checks                                                                |
+| `src/presentation/middlewares/rate-limit.middleware.ts`  | Rate limiters and the JSON 429 response                                                                     |
+| `src/presentation/middlewares/redis-rate-limit-store.ts` | Shared Redis store, multiplexed client, and in process fallback                                             |
+| `src/infrastructure/database/drizzle/schema.ts`          | Single source of truth for every table, index, and constraint                                               |
+| `src/infrastructure/database/drizzle/client.ts`          | Pool, `getDb`, startup probe, test database override                                                        |
+| `src/infrastructure/database/drizzle/context.ts`         | `AsyncLocalStorage` tenant context (`getTenantId`)                                                          |
+| `src/application/services/auth.service.ts`               | Core authentication and tenant logic (Clean Arch)                                                           |
+| `src/application/services/team.service.ts`               | Team list, invite lifecycle, accept, role change, and removal rules                                         |
+| `src/domain/business-audit.ts`                           | Profile diff and onboarding audit entry builders                                                            |
+| `src/worker.ts`                                          | Background email worker process (BullMQ invitation and password reset consumers, Resend delivery, shutdown) |
+| `src/domain/timezone.ts`                                 | Server day rule: `DEFAULT_TIME_ZONE`, `isValidTimeZone`, `todayInTimeZone`                                  |
+| `src/domain/dashboard-window.ts`                         | Dashboard range windows, previous period, and month clamp rules                                             |
+| `src/domain/order-payments.ts`                           | Pure order balance, derived payment status, and write/void guard rules                                      |
+| `src/application/services/payment.service.ts`            | Payment, refund, void, idempotency, and ledger list orchestration                                           |
+| `src/domain/variant-archiving.ts`                        | Three state variant rules, last active guard, set aside restore hints, and labels                           |
+| `src/domain/order-lines.ts`                              | Pure catalog line resolution, merging, totals, and archived variant guard order                             |
+| `package.json`                                           | Backend scripts and dependencies                                                                            |
 
 ## Commands
 
@@ -77,5 +77,7 @@ Migrations live in `backend/drizzle/migrations/`. `db:generate` derives them fro
 - `GET /api/dashboard` serves one repeatable read, read only transaction with a 5 second `statement_timeout`; money sums cast to `bigint`, stock counts share `stock-status-sql.ts` with the product list filter, and PostgreSQL `22023` retries once in a fresh transaction under `Asia/Dhaka`; a canceled query answers 503 `DASHBOARD_TIMEOUT`.
 - `product_variants` holds three states guarded by `product_variants_set_aside_archived` (`position IS NOT NULL OR archived_at IS NOT NULL`): active (`archived_at` null, `position` set), archived in the matrix (both set), and set aside outside the matrix (`archived_at` set, `position` null). Product stock sums, `stockStatus`, and the list `stockStatus` filter count active rows (`archived_at IS NULL`) only; product reads separate matrix rows from `setAsideVariants` and batch `hasOrders` via `order_items_variant_idx`; order detail builders in both `order.repository.ts` and `payment.repository.ts` left join `product_variants` to set `variantArchived`.
 - Always lock `products` rows before touching `product_variants` to prevent deadlocks: order create, order edit, and `applyStockMoves` lock referenced `products` rows `FOR SHARE` in ascending `id` order (after locking the `orders` row `FOR UPDATE` on edit and status changes), while product `PATCH` and variant archive or restore lock the `products` row `FOR UPDATE` first. Order create and edit resolve catalog snapshots, merges, totals, and `VARIANT_ARCHIVED` again under those locks.
+- Auth and password reset flows always lock the `users` row before touching `password_reset_tokens` or `refresh_tokens` (`FOR UPDATE` on reset issue and confirm; `FOR SHARE` on `AuthService.refresh` and `AuthService.login` via `createLoginRefreshToken`) so concurrent login, refresh, and reset confirm cannot deadlock or leave surviving sessions.
+- Password reset tokens are 32 random bytes stored only as SHA 256 hashes (at most one live link per user via `password_reset_tokens_user_live_unq`, 60 minute TTL), queued on `password-reset-email` in `src/worker.ts` using fail closed delayed staging (`APPROVE_RESET_JOB_LUA` and `isPasswordResetJobApproved`) and `requested_at` stale request fencing, and rate limited in `src/presentation/middlewares/password-reset-rate-limit.middleware.ts` on the shared `RedisRateLimitStore`. Never log raw tokens, token hashes, emails in reset logs, or raw body parser payloads; every reset route sends `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and `X-Robots-Tag: noindex`.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite._

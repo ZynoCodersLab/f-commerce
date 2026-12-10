@@ -1,7 +1,7 @@
 # 0014. Self serve password reset by emailed single use link
 
 **Date**: 2026-12-07
-**Status**: In Progress
+**Status**: Accepted
 
 ## Summary
 
@@ -246,6 +246,7 @@ Tracer Bullet: one thin working reset path through every layer first, then harde
 
 - An access token issued before the reset keeps working for up to 15 minutes. Closing that gap later needs a `password_changed_at` check on every authenticated request.
 - Reset depends on Redis and the worker being up; when either is down, sellers see a `503` (Redis) or wait for an email that only arrives when the worker comes back.
+- Under the Two Generals boundary between the API and Redis, if Redis executes `APPROVE_RESET_JOB_LUA` before the deadline, the reply stalls past the 2 second timeout (so the API answers `503`), and the API also stays unable to deliver its `DEL` and `job.remove()` cleanup commands for the full 10 second `RESET_LINK_STAGING_DELAY_MS` window while the worker can still reach Redis, one reset email can still send. Retries remain safe because `requested_at` fencing and the single live link unique index prevent that job from revoking a newer link or leaving two live links.
 - The raw token sits in Redis while its job is pending, the same exposure the invite flow accepts.
 - Token rows with IP and user agent are kept until a cleanup sweep exists.
 - Registration now rejects passwords over 128 characters, a small behaviour change.
