@@ -20,6 +20,7 @@ const plexMono = IBM_Plex_Mono({
   variable: '--font-plex-mono',
   subsets: ['latin'],
   display: 'swap',
+  preload: false,
   weight: ['400', '500', '600'],
 });
 

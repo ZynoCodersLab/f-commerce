@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildContentSecurityPolicy, buildSecurityHeaders, nextConfig } from './next.config';
 
@@ -104,5 +104,50 @@ describe('security headers', () => {
     expect(headersByName(contactRule?.headers ?? [])['Content-Security-Policy']).toContain(
       'https://challenges.cloudflare.com',
     );
+
+    // Every non-Turnstile directive on /contact matches the default policy byte for byte,
+    // and /invite/:path*, /forgot-password, /reset-password preserve frame-src none (AC-19).
+    const normalizeTurnstile = (policy: string) =>
+      policy
+        .replace(
+          `script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com`,
+          "script-src 'self' 'unsafe-inline'",
+        )
+        .replace('frame-src https://challenges.cloudflare.com', "frame-src 'none'");
+    expect(normalizeTurnstile(contactCsp)).toBe(defaultCsp);
+
+    for (const protectedRoute of ['/invite/:path*', '/forgot-password', '/reset-password']) {
+      const rule = rules?.find((r) => r.source === protectedRoute);
+      expect(headersByName(rule?.headers ?? [])['Content-Security-Policy']).toBeUndefined();
+    }
+  });
+});
+
+describe('next.config image formats and production env checks (AC-24, AC-26)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it('enables avif and webp formats for optimised marketing screenshots (AC-24)', () => {
+    expect(nextConfig.images?.formats).toEqual(['image/avif', 'image/webp']);
+  });
+
+  it('fails loudly on production builds when SITE_ORIGIN is missing or invalid or TURNSTILE_SITE_KEY is missing (AC-26)', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('API_ORIGIN', 'https://api.orderdesk.example.com');
+    vi.stubEnv('TURNSTILE_SITE_KEY', '0x4AAAAAA_live');
+    vi.stubEnv('SITE_ORIGIN', '');
+    vi.resetModules();
+    await expect(import('./next.config')).rejects.toThrow(/SITE_ORIGIN/);
+
+    vi.stubEnv('SITE_ORIGIN', 'not-a-url');
+    vi.resetModules();
+    await expect(import('./next.config')).rejects.toThrow(/absolute URL/i);
+
+    vi.stubEnv('SITE_ORIGIN', 'https://orderdesk.example.com/');
+    vi.stubEnv('TURNSTILE_SITE_KEY', '');
+    vi.resetModules();
+    await expect(import('./next.config')).rejects.toThrow(/TURNSTILE_SITE_KEY/);
   });
 });

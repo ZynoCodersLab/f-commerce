@@ -25,7 +25,7 @@ export function CtaBand({
   secondaryHref,
 }: CtaBandProps) {
   return (
-    <section className="py-14 sm:py-20">
+    <section className="marketing-deferred-section py-14 sm:py-20">
       <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="rounded-xl border border-border bg-surface px-6 py-10 shadow-card sm:px-10 sm:py-14">
           <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">

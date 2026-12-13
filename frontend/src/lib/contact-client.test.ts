@@ -84,4 +84,56 @@ describe('submitContactForm', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
     expect(await submitContactForm(SAMPLE_REQUEST)).toEqual({ status: 'unavailable' });
   });
+
+  it('forwards optional fields, treats mismatched error codes or 500 JSON as unavailable, and aborts past 15s timeout (AC-14, AC-17)', async () => {
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(400, { error: ContactErrorCode.CONTACT_UNAVAILABLE, message: 'wrong code' }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(403, { error: ContactErrorCode.VALIDATION_ERROR, message: 'wrong code' }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(429, { error: ContactErrorCode.VALIDATION_ERROR, message: 'wrong code' }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(500, { error: ContactErrorCode.CONTACT_UNAVAILABLE, message: 'server error' }),
+      );
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const payloadWithHoneypot: ContactRequest = {
+      ...SAMPLE_REQUEST,
+      website: 'https://bot.example',
+    };
+    expect(await submitContactForm(payloadWithHoneypot)).toEqual({ status: 'unavailable' });
+    expect(JSON.parse(String((fetchSpy.mock.calls[0]?.[1] as RequestInit).body))).toEqual(
+      payloadWithHoneypot,
+    );
+    expect(await submitContactForm(SAMPLE_REQUEST)).toEqual({ status: 'unavailable' });
+    expect(await submitContactForm(SAMPLE_REQUEST)).toEqual({ status: 'unavailable' });
+    expect(await submitContactForm(SAMPLE_REQUEST)).toEqual({ status: 'unavailable' });
+
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          (_url: string, init?: RequestInit) =>
+            new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener(
+                'abort',
+                () => reject(new DOMException('Aborted', 'AbortError')),
+                { once: true },
+              );
+            }),
+        ),
+      );
+      const pending = submitContactForm(SAMPLE_REQUEST);
+      await vi.advanceTimersByTimeAsync(15_001);
+      await expect(pending).resolves.toEqual({ status: 'unavailable' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

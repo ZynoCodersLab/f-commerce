@@ -37,15 +37,15 @@ export const SITE_CONTENT: SiteContent = {
   tagline: 'The calm order desk for social sellers.',
   footerSummary:
     'Track Facebook, WhatsApp, and Instagram orders, customer history, product variants, and payment balances in one structured workspace.',
-  // TODO(launch): replace placeholder support email with the live support inbox
-  supportEmail: 'support@fcommerce-orderdesk.example',
-  // TODO(launch): replace placeholder WhatsApp digits with the real support number
-  whatsappDigits: '8801700000000',
-  // TODO(launch): replace placeholder display number with the real support number
-  whatsappDisplay: '+880 1700 000000',
+
+  supportEmail: 'support@fcommerce.tech',
+
+  whatsappDigits: '8801845362007',
+
+  whatsappDisplay: '+880 1845 362 007',
   whatsappLabel: 'WhatsApp',
-  // TODO(launch): replace placeholder Facebook URL with the official page URL
-  facebookUrl: 'https://www.facebook.com/fcommerceorderdesk',
+
+  facebookUrl: 'https://www.facebook.com/ZynoCodersLab',
   facebookLabel: 'Facebook',
   primaryCtaLabel: 'Start free',
   signInLabel: 'Sign in',

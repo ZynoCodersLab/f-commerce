@@ -41,16 +41,57 @@ test.describe('public marketing site', () => {
     expect(apiRequests).toEqual([]);
   });
 
-  test('keeps narrow 320px viewports free of horizontal overflow on /, /pricing, and /contact (AC-2, AC-23)', async ({
+  test('keeps 320px, 375px, 768px, 1280px, and 1700px viewports free of horizontal overflow with 44px header and footer links (AC-2, AC-23)', async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 320, height: 700 });
-    for (const path of ['/', '/pricing', '/contact'] as const) {
+    for (const path of MARKETING_PATHS) {
       await page.goto(path, { waitUntil: 'load' });
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      );
-      expect(overflow, `no 320px horizontal overflow on ${path}`).toBe(false);
+      for (const width of [320, 375, 768, 1280, 1700] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        );
+        expect(overflow, `no ${width}px horizontal overflow on ${path}`).toBe(false);
+      }
+    }
+
+    await page.setViewportSize({ width: 768, height: 900 });
+    await page.goto('/', { waitUntil: 'load' });
+    const smallChromeLinks = await page.evaluate(() =>
+      [...document.querySelectorAll('header a, header button, footer a')]
+        .map((el) => {
+          const rect = el.getBoundingClientRect();
+          return {
+            text: (el.textContent ?? '').trim(),
+            w: Math.round(rect.width),
+            h: Math.round(rect.height),
+          };
+        })
+        .filter((item) => item.w > 0 && item.h > 0 && (item.w < 44 || item.h < 44)),
+    );
+    expect(smallChromeLinks).toEqual([]);
+
+    for (const legalPath of ['/privacy', '/terms'] as const) {
+      await page.goto(legalPath, { waitUntil: 'load' });
+      for (const width of [375, 768] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        const smallLegalLinks = await page.evaluate(() =>
+          [...document.querySelectorAll('main a')]
+            .map((el) => {
+              const rect = el.getBoundingClientRect();
+              return {
+                text: (el.textContent ?? '').trim(),
+                href: el.getAttribute('href'),
+                w: Math.round(rect.width),
+                h: Math.round(rect.height),
+              };
+            })
+            .filter((item) => item.w < 44 || item.h < 44),
+        );
+        expect(smallLegalLinks, `legal body links >= 44px on ${legalPath} at ${width}px`).toEqual(
+          [],
+        );
+      }
     }
   });
 
@@ -65,6 +106,12 @@ test.describe('public marketing site', () => {
     expect(ssrHtml).not.toContain('Go to dashboard');
 
     await page.goto('/');
+    // First Tab reaches the skip link jumping to #main (AC-2).
+    await page.keyboard.press('Tab');
+    const skipLink = page.getByRole('link', { name: /skip to main content/i });
+    await expect(skipLink).toBeFocused();
+    await expect(skipLink).toHaveAttribute('href', '#main');
+
     if (testInfo.project.name === 'mobile') {
       const menuBtn = page.getByRole('button', { name: /(open|close) menu/i });
       await expect(menuBtn).toHaveAttribute('aria-expanded', 'false');
@@ -73,6 +120,17 @@ test.describe('public marketing site', () => {
       await page.keyboard.press('Escape');
       await expect(menuBtn).toHaveAttribute('aria-expanded', 'false');
       await expect(menuBtn).toBeFocused();
+
+      // Reopen mobile menu and choose a link to navigate and close the panel (AC-2).
+      await menuBtn.click();
+      const panelId = await menuBtn.getAttribute('aria-controls');
+      await page.locator(`#${panelId} a[href="/features"]`).click();
+      await expect(page).toHaveURL(/\/features$/);
+      await expect(page.getByRole('button', { name: /(open|close) menu/i })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
+      await page.goto('/');
     }
 
     // Soft navigation to /pricing sets aria-current="page".
@@ -110,7 +168,17 @@ test.describe('public marketing site', () => {
     );
     expect(markerOnLogin).toBeUndefined();
 
-    // Signed-in visitor on / sees Go to dashboard and triggers zero /api/* calls.
+    // Signed-in visitor on / sees Go to dashboard with zero header nav shift and zero /api/* calls.
+    await page.goto('/');
+    const signedOutNavX =
+      testInfo.project.name === 'desktop'
+        ? await page.evaluate(() =>
+            [...document.querySelectorAll('header nav a')].map((a) =>
+              Math.round(a.getBoundingClientRect().x),
+            ),
+          )
+        : [];
+
     const apiRequests: string[] = [];
     page.on('request', (req) => {
       if (new URL(req.url()).pathname.startsWith('/api/')) {
@@ -126,7 +194,60 @@ test.describe('public marketing site', () => {
       await page.getByRole('button', { name: /open menu/i }).click();
     }
     await expect(page.getByRole('link', { name: /^go to dashboard$/i }).first()).toBeVisible();
+    if (testInfo.project.name === 'desktop') {
+      const signedInNavX = await page.evaluate(() =>
+        [...document.querySelectorAll('header nav a')].map((a) =>
+          Math.round(a.getBoundingClientRect().x),
+        ),
+      );
+      expect(signedInNavX).toEqual(signedOutNavX);
+    }
     expect(apiRequests).toEqual([]);
+
+    // /login with no query or unknown mode opens sign in mode (AC-5).
+    const freshContext = await page.context().browser()!.newContext();
+    const freshPage = await freshContext.newPage();
+    try {
+      await freshPage.goto('/login');
+      await expect(freshPage.getByRole('heading', { name: /welcome back/i })).toBeVisible();
+      await freshPage.goto('/login?mode=other');
+      await expect(freshPage.getByRole('heading', { name: /welcome back/i })).toBeVisible();
+    } finally {
+      await freshContext.close();
+    }
+  });
+
+  test('syncs header sign-in and sign-out across open tabs without reload (AC-3)', async ({
+    context,
+  }, testInfo) => {
+    const tab1 = await context.newPage();
+    const tab2 = await context.newPage();
+    await tab1.goto('/');
+    await tab1.evaluate(() => {
+      (window as unknown as { __tab1Marker?: boolean }).__tab1Marker = true;
+    });
+
+    if (testInfo.project.name === 'mobile') {
+      await tab1.getByRole('button', { name: /open menu/i }).click();
+    }
+    await expect(tab1.getByRole('link', { name: /^sign in$/i }).first()).toBeVisible();
+
+    await tab2.goto('/pricing');
+    await tab2.evaluate(() => {
+      window.localStorage.setItem('accessToken', 'tab-tok');
+      window.localStorage.setItem('businessId', 'tab-biz');
+    });
+    await expect(tab1.getByRole('link', { name: /^go to dashboard$/i }).first()).toBeVisible();
+
+    await tab2.evaluate(() => {
+      window.localStorage.removeItem('accessToken');
+      window.localStorage.removeItem('businessId');
+    });
+    await expect(tab1.getByRole('link', { name: /^sign in$/i }).first()).toBeVisible();
+    const survived = await tab1.evaluate(
+      () => (window as unknown as { __tab1Marker?: boolean }).__tab1Marker,
+    );
+    expect(survived).toBe(true);
   });
 
   test('switches Pricing display currency between USD and BDT without persisting (AC-8)', async ({
@@ -153,7 +274,7 @@ test.describe('public marketing site', () => {
   test('applies Turnstile CSP only on /contact and submits the contact form with test keys (AC-13, AC-14, AC-15, AC-19)', async ({
     page,
     request,
-  }) => {
+  }, testInfo) => {
     const homeHeaders = (await request.get('/')).headers();
     expect(homeHeaders['content-security-policy']).toContain("frame-src 'none'");
     expect(homeHeaders['content-security-policy']).not.toContain('challenges.cloudflare.com');
@@ -182,7 +303,9 @@ test.describe('public marketing site', () => {
 
     await page.goto('/contact');
     await page.getByLabel(/^name$/i).fill('Amina Rahman');
-    await page.getByLabel(/^email$/i).fill('amina@example.com');
+    await page
+      .getByLabel(/^email$/i)
+      .fill(`amina-${testInfo.project.name}-${Date.now()}@example.com`);
     await page.getByLabel(/^topic$/i).selectOption('SALES');
     await page
       .getByLabel(/^message$/i)
@@ -190,14 +313,133 @@ test.describe('public marketing site', () => {
 
     const submit = page.getByRole('button', { name: /send message/i });
     await expect(submit).toBeEnabled({ timeout: 10_000 });
-    await submit.click();
+    const [contactResponse] = await Promise.all([
+      page.waitForResponse(
+        (res) => res.url().endsWith('/api/contact') && res.request().method() === 'POST',
+      ),
+      submit.click(),
+    ]);
+    const failureHint =
+      contactResponse.status() === 403
+        ? 'POST /api/contact rejected Cloudflare test token; start the backend with TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA (or unset outside production) when running locally'
+        : contactResponse.status() === 429
+          ? 'POST /api/contact hit a rate limit; start the backend with RATE_LIMIT_DISABLED=true when running E2E locally'
+          : `POST /api/contact returned unexpected status ${contactResponse.status()}`;
+    expect(contactResponse.status(), failureHint).toBe(202);
 
     await expect(
       page.getByText('Thanks, we got your message. We usually reply within 1 to 2 business days.'),
     ).toBeVisible({ timeout: 15_000 });
   });
 
-  test('serves sitemap.xml, robots.txt, FAQ JSON-LD, and branded 404 with noindex (AC-11, AC-20, AC-22)', async ({
+  test('handles blocked Turnstile script, 403/429/503 API errors, and offline network on /contact (AC-13, AC-17)', async ({
+    context,
+    page,
+  }) => {
+    // 1. Blocked Turnstile script shows fallback load-error alert with direct links.
+    await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js*', (route) =>
+      route.abort(),
+    );
+    await page.goto('/contact');
+    const loadAlert = page.locator('main [role="alert"]');
+    await expect(loadAlert).toContainText(/verification check could not load/i);
+    await expect(loadAlert.locator('a[href^="mailto:"]')).toBeVisible();
+    await expect(loadAlert.locator('a[href^="https://wa.me/"]')).toBeVisible();
+
+    // 2. Stub Turnstile ready and exercise 403 -> 429 -> 503 -> offline on submit.
+    await page.unroute('https://challenges.cloudflare.com/turnstile/v0/api.js*');
+    await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/javascript',
+        body: `window.turnstile = {
+          render: function(_el, opts) {
+            window.__cfOpts = opts;
+            setTimeout(function() { opts.callback && opts.callback('XXXX.DUMMY.TOKEN.XXXX'); }, 30);
+            return 'e2e-err-widget';
+          },
+          reset: function() {
+            window.__cfResets = (window.__cfResets || 0) + 1;
+          },
+          remove: function() {}
+        };`,
+      });
+    });
+
+    let callCount = 0;
+    await page.route('**/api/contact', async (route) => {
+      callCount += 1;
+      if (callCount === 1) {
+        await route.fulfill({
+          status: 403,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'CONTACT_CHALLENGE_FAILED', message: 'Failed' }),
+        });
+        return;
+      }
+      if (callCount === 2) {
+        await route.fulfill({
+          status: 429,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'CONTACT_RATE_LIMITED', message: 'Too many' }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'CONTACT_UNAVAILABLE', message: 'Unavailable' }),
+      });
+    });
+
+    await page.goto('/contact');
+    await page.getByLabel(/^name$/i).fill('Nadia Karim');
+    await page.getByLabel(/^email$/i).fill('nadia@example.com');
+    await page.getByLabel(/^topic$/i).selectOption('SUPPORT');
+    await page.getByLabel(/^message$/i).fill('Testing all contact error fallback states cleanly.');
+
+    const submit = page.getByRole('button', { name: /send message/i });
+    const alert = page.locator('main [role="alert"]');
+
+    await expect(submit).toBeEnabled({ timeout: 10_000 });
+    await submit.click();
+    await expect(alert).toContainText('We could not verify you are human. Please try again.');
+    await expect(alert).toBeFocused();
+    await expect(submit).toBeDisabled();
+    await expect(page.getByLabel(/^name$/i)).toHaveValue('Nadia Karim');
+
+    // Simulate widget issuing a fresh token after the 403 reset -> enables submit for 429 test.
+    await page.evaluate(() => {
+      const w = window as unknown as { __cfOpts?: { callback?: (t: string) => void } };
+      w.__cfOpts?.callback?.('XXXX.DUMMY.TOKEN.2');
+    });
+    await expect(submit).toBeEnabled({ timeout: 10_000 });
+    await submit.click();
+    await expect(alert).toContainText(
+      'Too many messages. Please try again later or email us directly.',
+    );
+
+    await submit.click();
+    await expect(alert).toContainText('We could not send your message right now.');
+    await expect(alert.locator('a[href^="mailto:"]')).toBeVisible();
+    await expect(alert.locator('a[href^="https://wa.me/"]')).toBeVisible();
+
+    // 3. Offline browser submission also maps to unavailable alert with fallback links.
+    await page.unroute('**/api/contact');
+    await context.setOffline(true);
+    try {
+      await page.getByLabel(/^name$/i).fill('Nadia Offline');
+      await submit.click();
+      await expect(alert).toContainText('We could not send your message right now.');
+      await expect(alert).toBeFocused();
+      await expect(alert.locator('a[href^="https://wa.me/"]')).toBeVisible();
+      await expect(page.getByLabel(/^name$/i)).toHaveValue('Nadia Offline');
+    } finally {
+      await context.setOffline(false);
+    }
+  });
+
+  test('serves sitemap.xml, robots.txt, FAQ JSON-LD, Open Graph image, app noindex, and branded 404 with noindex (AC-11, AC-20, AC-21, AC-22)', async ({
     page,
     request,
   }) => {
@@ -225,6 +467,16 @@ test.describe('public marketing site', () => {
     expect(parsedFaq.mainEntity.map((entry) => entry.name)).toEqual(
       summaryTexts.map((text) => text.trim()),
     );
+
+    await page.goto('/');
+    const ogUrl = await page.locator('meta[property="og:image"]').getAttribute('content');
+    expect(ogUrl).toMatch(/\/opengraph-image/);
+    const ogRes = await request.get(ogUrl!);
+    expect(ogRes.status()).toBe(200);
+    expect(ogRes.headers()['content-type']).toContain('image/png');
+
+    const dashboardHtml = await (await request.get('/dashboard')).text();
+    expect(dashboardHtml).toMatch(/name="robots"[^>]*noindex/i);
 
     const notFoundRes = await page.goto('/this-marketing-route-does-not-exist');
     expect(notFoundRes?.status()).toBe(404);

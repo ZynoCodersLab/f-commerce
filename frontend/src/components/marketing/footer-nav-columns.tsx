@@ -11,7 +11,7 @@ import { SITE_CONTENT } from '@/content/marketing/site';
 import { MarketingLink } from './hard-nav-link';
 
 const footerLinkClassName =
-  'inline-flex min-h-11 items-center rounded-md text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky';
+  'inline-flex min-h-11 min-w-11 items-center rounded-md text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky';
 
 function FooterColumn({
   heading,

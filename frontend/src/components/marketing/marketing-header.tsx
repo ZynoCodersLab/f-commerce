@@ -13,9 +13,10 @@ import { PrimaryNav } from './primary-nav';
 export function MarketingHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-surface/95 backdrop-blur-sm">
-      <div className="mx-auto flex min-h-16 w-full max-w-6xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
+      <div className="mx-auto flex min-h-16 w-full max-w-6xl items-center justify-between gap-2 px-4 py-2.5 lg:gap-3 lg:px-8">
         <NextLink
           href="/"
+          prefetch={false}
           className="inline-flex min-h-11 shrink-0 items-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
         >
           <BrandMark compact />
@@ -23,7 +24,7 @@ export function MarketingHeader() {
 
         <PrimaryNav />
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
           <ThemeToggle />
           <div className="hidden md:block">
             <HeaderAuthActions />

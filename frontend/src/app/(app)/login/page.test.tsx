@@ -765,4 +765,38 @@ describe('LoginPage', () => {
     );
     expect(screen.getByRole('heading', { name: /welcome back/i })).toBeVisible();
   });
+
+  // Covers Spec 0015 AC-5: an authenticated visitor reaching /login?mode=register is still redirected.
+  it('redirects an already authenticated visitor even when mode=register is set (AC-5)', async () => {
+    currentSearchParams = new URLSearchParams('mode=register');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(200, {
+          success: true,
+          data: {
+            name: 'Maya Traders',
+            currency: 'BDT',
+            timezone: 'Asia/Dhaka',
+            logoUrl: null,
+            address: null,
+            onboardingComplete: true,
+            onboardingDraft: null,
+          },
+          message: 'Business profile retrieved',
+        }),
+      ),
+    );
+    setAuth({ accessToken: 'tok', businessId: 'biz' });
+
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/dashboard');
+    });
+  });
 });

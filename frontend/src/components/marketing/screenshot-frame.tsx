@@ -12,6 +12,7 @@ export interface ScreenshotAsset {
 interface ScreenshotFrameProps {
   asset: ScreenshotAsset;
   priority?: boolean;
+  loading?: 'lazy' | 'eager';
   sizes?: string;
 }
 
@@ -24,9 +25,11 @@ interface ScreenshotFrameProps {
 export function ScreenshotFrame({
   asset,
   priority = false,
+  loading = 'lazy',
   sizes = '(max-width: 768px) 100vw, 640px',
 }: ScreenshotFrameProps) {
   const hasRealImages = Boolean(asset.lightSrc && asset.darkSrc);
+  const imageLoading = priority ? undefined : loading;
 
   return (
     <figure className="m-0">
@@ -40,17 +43,20 @@ export function ScreenshotFrame({
             <span className="size-2.5 rounded-full border border-border bg-surface" />
             <span className="size-2.5 rounded-full border border-border bg-surface" />
           </span>
-          <span className="font-mono text-[0.6875rem] text-muted">{asset.placeholderLabel}</span>
+          <span className="font-mono text-[0.6875rem] font-medium text-muted">
+            {asset.placeholderLabel}
+          </span>
           <span className="w-10" />
         </div>
 
-        <div className="relative aspect-[16/10] w-full bg-canvas">
+        <div className="relative aspect-16/10 w-full bg-canvas">
           {hasRealImages && asset.lightSrc && asset.darkSrc ? (
             <>
               <Image
                 alt={asset.alt}
                 className="app-logo-light h-full w-full object-cover object-top"
                 fill
+                loading={imageLoading}
                 priority={priority}
                 sizes={sizes}
                 src={asset.lightSrc}
@@ -59,7 +65,7 @@ export function ScreenshotFrame({
                 alt={asset.alt}
                 className="app-logo-dark h-full w-full object-cover object-top"
                 fill
-                loading="lazy"
+                loading={loading}
                 sizes={sizes}
                 src={asset.darkSrc}
               />
@@ -86,7 +92,7 @@ export function ScreenshotFrame({
               </div>
 
               <div className="my-auto rounded-lg border border-border bg-surface p-4 text-center sm:p-6">
-                <p className="font-mono text-xs uppercase tracking-[0.14em] text-sky-strong">
+                <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-sky-strong">
                   {asset.placeholderLabel}
                 </p>
                 {asset.placeholderSummary && (

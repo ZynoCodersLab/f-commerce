@@ -11,12 +11,21 @@ import {
 } from '@/content/marketing/pricing';
 import { HardNavLink } from './hard-nav-link';
 
+export type PreformattedPlanPrices = Readonly<
+  Record<string, Readonly<Record<PricingCurrency, string>>>
+>;
+
+interface PricingPlansProps {
+  /** Preformatted server prices from `formatPlanPrice` to avoid browser ICU init on mount. */
+  formattedPrices?: PreformattedPlanPrices;
+}
+
 /**
  * Interactive Pricing tier grid with client-side USD / BDT switch (AC-8).
  * Currency selection lives in React state only (default USD, never persisted)
  * and formats stored amounts via `Intl.NumberFormat('en-US', { style: 'currency', currency })`.
  */
-export function PricingPlans() {
+export function PricingPlans({ formattedPrices }: PricingPlansProps = {}) {
   const [currency, setCurrency] = useState<PricingCurrency>('USD');
 
   return (
@@ -59,7 +68,9 @@ export function PricingPlans() {
 
       <div className="grid gap-6 lg:grid-cols-3">
         {PRICING_CONTENT.plans.map((plan) => {
-          const formattedAmount = formatPlanPrice(plan.prices[currency], currency);
+          const formattedAmount =
+            formattedPrices?.[plan.id]?.[currency] ??
+            formatPlanPrice(plan.prices[currency], currency);
           const isHighlighted = plan.id === 'free';
 
           return (

@@ -59,7 +59,7 @@ export function MarketingLink({ href, children, ...props }: MarketingLinkProps) 
   }
 
   return (
-    <NextLink href={href} {...props}>
+    <NextLink href={href} prefetch={false} {...props}>
       {children}
     </NextLink>
   );

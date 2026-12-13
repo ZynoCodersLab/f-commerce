@@ -6,16 +6,21 @@ vi.mock('next/link', () => ({
   default: ({
     href,
     children,
+    prefetch: _prefetch,
     ...props
   }: {
     href: string;
     children: React.ReactNode;
+    prefetch?: boolean;
     [key: string]: unknown;
-  }) => (
-    <a data-next-link="true" href={href} {...props}>
-      {children}
-    </a>
-  ),
+  }) => {
+    void _prefetch;
+    return (
+      <a data-next-link="true" href={href} {...props}>
+        {children}
+      </a>
+    );
+  },
 }));
 
 describe('MarketingHomePage', () => {

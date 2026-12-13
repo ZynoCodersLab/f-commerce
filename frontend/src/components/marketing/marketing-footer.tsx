@@ -13,12 +13,13 @@ const BUILD_YEAR = new Date().getFullYear();
  */
 export function MarketingFooter() {
   return (
-    <footer className="border-t border-border bg-surface">
+    <footer className="marketing-deferred-section border-t border-border bg-surface">
       <div className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8">
         <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-12">
           <div className="space-y-4 lg:col-span-5">
             <NextLink
               href="/"
+              prefetch={false}
               className="inline-flex min-h-11 items-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
             >
               <BrandMark />

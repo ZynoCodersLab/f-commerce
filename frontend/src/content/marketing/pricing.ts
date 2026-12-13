@@ -16,8 +16,8 @@ export const PRICING_CURRENCIES: readonly {
   readonly code: PricingCurrency;
   readonly label: string;
 }[] = [
-  { code: 'USD', label: 'USD ($)' },
-  { code: 'BDT', label: 'BDT (৳)' },
+  { code: 'USD', label: 'USD' },
+  { code: 'BDT', label: 'BDT' },
 ] as const;
 
 export const PRICING_CONTENT = {
@@ -100,13 +100,20 @@ export const PRICING_CONTENT = {
   },
 } as const;
 
+const priceFormatters = new Map<PricingCurrency, Intl.NumberFormat>();
+
 /**
  * Formats stored plan amounts with `Intl.NumberFormat('en-US', { style: 'currency', currency })`
  * using its default fraction digits (AC-8). Never performs runtime conversion.
  */
 export function formatPlanPrice(amount: number, currency: PricingCurrency): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency,
-  }).format(amount);
+  let formatter = priceFormatters.get(currency);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency,
+    });
+    priceFormatters.set(currency, formatter);
+  }
+  return formatter.format(amount);
 }

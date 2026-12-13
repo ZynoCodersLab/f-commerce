@@ -138,8 +138,8 @@ export default function MarketingHomePage() {
             <div className="lg:col-span-6">
               <ScreenshotFrame
                 asset={hero.screenshot}
-                priority
-                sizes="(max-width: 768px) 100vw, 560px"
+                loading="eager"
+                sizes="(max-width: 640px) 360px, (max-width: 1024px) 640px, 560px"
               />
             </div>
           </div>
@@ -172,7 +172,7 @@ export default function MarketingHomePage() {
       </section>
 
       {/* 3. Pain to solution */}
-      <Section tone="canvas">
+      <Section tone="canvas" deferRender>
         <div className="max-w-2xl space-y-3">
           <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-sky-strong">
             {painToSolution.eyebrow}
@@ -206,7 +206,7 @@ export default function MarketingHomePage() {
       </Section>
 
       {/* 4. Feature highlights */}
-      <Section tone="surface">
+      <Section tone="surface" deferRender>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="max-w-2xl space-y-3">
             <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-sky-strong">
@@ -254,7 +254,7 @@ export default function MarketingHomePage() {
       </Section>
 
       {/* 5. How it works */}
-      <Section tone="canvas">
+      <Section tone="canvas" deferRender>
         <div className="max-w-2xl space-y-3">
           <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-sky-strong">
             {howItWorks.eyebrow}
@@ -281,7 +281,7 @@ export default function MarketingHomePage() {
       </Section>
 
       {/* 6. Stories teaser */}
-      <Section tone="surface">
+      <Section tone="surface" deferRender>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="max-w-2xl space-y-3">
             <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-sky-strong">
@@ -331,7 +331,7 @@ export default function MarketingHomePage() {
       </Section>
 
       {/* 7. Pricing teaser */}
-      <Section tone="canvas">
+      <Section tone="canvas" deferRender>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="max-w-2xl space-y-3">
             <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-sky-strong">
@@ -388,7 +388,7 @@ export default function MarketingHomePage() {
       </Section>
 
       {/* 8. FAQ teaser */}
-      <Section tone="surface">
+      <Section tone="surface" deferRender>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="max-w-2xl space-y-3">
             <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-sky-strong">

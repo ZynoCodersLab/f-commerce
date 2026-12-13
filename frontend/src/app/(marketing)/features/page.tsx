@@ -110,7 +110,10 @@ export default function FeaturesPage() {
 
               {capability.screenshot ? (
                 <div className={reverse ? 'lg:order-1 lg:col-span-7' : 'lg:col-span-7'}>
-                  <ScreenshotFrame asset={capability.screenshot} />
+                  <ScreenshotFrame
+                    asset={capability.screenshot}
+                    loading={index === 0 ? 'eager' : 'lazy'}
+                  />
                 </div>
               ) : (
                 <div className="lg:col-span-5">

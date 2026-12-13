@@ -3,12 +3,12 @@ import { ArrowRight } from 'lucide-react';
 import { CONTACT_HREF } from '@/lib/marketing-routes';
 import { buildMarketingMetadata } from '@/lib/marketing/metadata';
 import { getSiteOrigin } from '@/lib/site-env';
-import { PRICING_CONTENT } from '@/content/marketing/pricing';
+import { PRICING_CONTENT, formatPlanPrice } from '@/content/marketing/pricing';
 import { SITE_CONTENT } from '@/content/marketing/site';
 import { CtaBand } from '@/components/marketing/cta-band';
 import { HardNavLink, MarketingLink } from '@/components/marketing/hard-nav-link';
 import { JsonLd } from '@/components/marketing/json-ld';
-import { PricingPlans } from '@/components/marketing/pricing-plans';
+import { PricingPlans, type PreformattedPlanPrices } from '@/components/marketing/pricing-plans';
 import { Section } from '@/components/marketing/section';
 
 export const metadata: Metadata = buildMarketingMetadata({
@@ -46,6 +46,16 @@ export default function PricingPage() {
     },
   };
 
+  const formattedPrices: PreformattedPlanPrices = Object.fromEntries(
+    PRICING_CONTENT.plans.map((plan) => [
+      plan.id,
+      {
+        USD: formatPlanPrice(plan.prices.USD, 'USD'),
+        BDT: formatPlanPrice(plan.prices.BDT, 'BDT'),
+      },
+    ]),
+  );
+
   return (
     <>
       <JsonLd data={softwareApplicationJsonLd} />
@@ -61,11 +71,11 @@ export default function PricingPage() {
         </div>
 
         <div className="mt-10">
-          <PricingPlans />
+          <PricingPlans formattedPrices={formattedPrices} />
         </div>
       </Section>
 
-      <Section tone="surface">
+      <Section tone="surface" deferRender>
         <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
           <div className="max-w-xl space-y-2">
             <h2 className="text-xl font-semibold text-ink">{questionsHeading}</h2>

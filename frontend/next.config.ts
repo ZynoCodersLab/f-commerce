@@ -140,6 +140,9 @@ export const nextConfig: NextConfig = {
   },
   // The framework version is not useful to a client.
   poweredByHeader: false,
+  images: {
+    formats: ['image/avif', 'image/webp'],
+  },
   async headers() {
     return [
       {

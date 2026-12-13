@@ -62,12 +62,12 @@ export function HeaderAuthActions({ layout = 'inline', onNavigate }: HeaderAuthA
 
   // Fixed minimum width prevents layout shift when swapping from two actions to one (AC-3).
   return (
-    <div className="flex min-w-45 items-center justify-end gap-2">
+    <div className="flex min-w-42 items-center justify-end gap-1.5 lg:min-w-47 lg:gap-2">
       {isSignedIn === true ? (
         <HardNavLink
           href={APP_DASHBOARD_HREF}
           onClick={onNavigate}
-          className="inline-flex min-h-11 items-center justify-center rounded-md bg-sky px-4 text-sm font-semibold whitespace-nowrap text-on-sky transition-colors hover:bg-sky-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+          className="inline-flex min-h-11 items-center justify-center rounded-md bg-sky px-3 text-sm font-semibold whitespace-nowrap text-on-sky transition-colors hover:bg-sky-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky lg:px-4"
         >
           {SITE_CONTENT.goToDashboardLabel}
         </HardNavLink>
@@ -76,14 +76,14 @@ export function HeaderAuthActions({ layout = 'inline', onNavigate }: HeaderAuthA
           <HardNavLink
             href={APP_LOGIN_HREF}
             onClick={onNavigate}
-            className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface px-3.5 text-sm font-semibold whitespace-nowrap text-ink transition-colors hover:border-sky focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+            className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-surface px-2.5 text-sm font-semibold whitespace-nowrap text-ink transition-colors hover:border-sky focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky lg:px-3.5"
           >
             {SITE_CONTENT.signInLabel}
           </HardNavLink>
           <HardNavLink
             href={APP_REGISTER_HREF}
             onClick={onNavigate}
-            className="inline-flex min-h-11 items-center justify-center rounded-md bg-sky px-4 text-sm font-semibold whitespace-nowrap text-on-sky transition-colors hover:bg-sky-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+            className="inline-flex min-h-11 items-center justify-center rounded-md bg-sky px-3 text-sm font-semibold whitespace-nowrap text-on-sky transition-colors hover:bg-sky-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky lg:px-4"
           >
             {SITE_CONTENT.primaryCtaLabel}
           </HardNavLink>

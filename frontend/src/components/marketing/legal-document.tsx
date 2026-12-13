@@ -79,14 +79,14 @@ export function LegalDocument({
             {SITE_CONTENT.legal.questionsPrefix}{' '}
             <a
               href={getSupportMailtoUrl()}
-              className="font-semibold text-sky underline underline-offset-4 hover:text-sky-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+              className="inline-flex min-h-11 min-w-11 items-center font-semibold text-sky underline underline-offset-4 hover:text-sky-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
             >
               {SITE_CONTENT.supportEmail}
             </a>{' '}
             {SITE_CONTENT.legal.questionsOrLabel}{' '}
             <HardNavLink
               href={CONTACT_HREF}
-              className="font-semibold text-sky underline underline-offset-4 hover:text-sky-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+              className="inline-flex min-h-11 min-w-11 items-center font-semibold text-sky underline underline-offset-4 hover:text-sky-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
             >
               {SITE_CONTENT.legal.contactPageLabel}
             </HardNavLink>
