@@ -11,9 +11,9 @@ describe('frontend ESLint configuration', () => {
     const eslint = new ESLint({ cwd: repoRoot });
 
     const results = await eslint.lintFiles([
-      'frontend/src/app/invite/[token]/page.tsx',
-      'frontend/src/app/onboarding/page.tsx',
-      'frontend/src/app/settings/team/page.tsx',
+      'frontend/src/app/(app)/invite/[token]/page.tsx',
+      'frontend/src/app/(app)/onboarding/page.tsx',
+      'frontend/src/app/(app)/settings/team/page.tsx',
     ]);
     expect(results).toHaveLength(3);
 

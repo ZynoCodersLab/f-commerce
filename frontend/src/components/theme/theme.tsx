@@ -60,7 +60,9 @@ export function ThemeBoundary({ children }: { children: React.ReactNode }) {
   const theme = useSyncExternalStore(subscribeToTheme, getStoredTheme, () => 'light' as Theme);
 
   useIsomorphicLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    if (document.documentElement.dataset.theme !== theme) {
+      document.documentElement.dataset.theme = theme;
+    }
   }, [theme]);
 
   const toggleTheme = () => {

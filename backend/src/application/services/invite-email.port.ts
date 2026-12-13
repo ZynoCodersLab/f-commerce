@@ -1,3 +1,5 @@
+import type { ContactTopic } from '@f-commerce/contracts';
+
 /**
  * The email port the invitation worker depends on.
  *
@@ -37,6 +39,18 @@ export interface PasswordChangedEmailContent {
   ipAddress: string;
   forgotPasswordUrl: string;
   replyTo?: string;
+}
+
+/** Everything a public contact form email needs (spec 0015 AC-16). */
+export interface ContactEmailContent {
+  to: string;
+  replyTo: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  topic: ContactTopic;
+  message: string;
+  receivedAt: string;
 }
 
 /** The outcome of one provider send attempt. */

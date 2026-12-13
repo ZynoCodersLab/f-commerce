@@ -54,6 +54,14 @@ beforeAll(async () => {
     response.status(200).json({ ok: true });
   });
 
+  app.post('/api/contact', (_request, response) => {
+    response.status(202).json({ status: 'accepted' });
+  });
+
+  app.post('/api/contact/', (_request, response) => {
+    response.status(202).json({ status: 'accepted' });
+  });
+
   app.get('/limited', (_request, response) => {
     response.status(200).json({ ok: true });
   });
@@ -282,5 +290,17 @@ describe('rate limiting', () => {
     // The platform probe must still pass after the IP has exhausted its API quota.
     const health = await request(server).get('/health').set('X-Forwarded-For', ip);
     expect(health.status).toBe(200);
+
+    // Spec 0015 AC-15: /api/contact has its own limiters and must be skipped by globalRateLimiter.
+    const contactPost = await request(server)
+      .post('/api/contact')
+      .set('X-Forwarded-For', ip)
+      .send({});
+    expect(contactPost.status).toBe(202);
+    const contactSlash = await request(server)
+      .post('/api/contact/')
+      .set('X-Forwarded-For', ip)
+      .send({});
+    expect(contactSlash.status).toBe(202);
   });
 });

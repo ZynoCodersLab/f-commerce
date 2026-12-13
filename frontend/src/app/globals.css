@@ -64,6 +64,11 @@
   display: block;
 }
 
+.marketing-deferred-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 30rem;
+}
+
 @theme inline {
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);

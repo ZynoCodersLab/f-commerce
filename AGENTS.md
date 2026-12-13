@@ -4,7 +4,7 @@
 
 - **Language and runtime**: TypeScript, Node.js 24 LTS
 - **Framework**: Next.js app router, Express
-- **Key dependencies**: PostgreSQL with Drizzle ORM, JWT authentication, BullMQ with Redis, Cloudinary
+- **Key dependencies**: PostgreSQL with Drizzle ORM, JWT authentication, BullMQ with Redis, Cloudinary, Cloudflare Turnstile and Resend on the public contact form
 - **Package manager**: npm 11 with npm workspaces
 
 ## Build approach
@@ -104,7 +104,7 @@ MCP servers: `@modelcontextprotocol/server-postgres` (recommended), `@modelconte
 <!-- Nested AGENTS.md files are listed here as they are created -->
 
 - [backend/AGENTS.md](backend/AGENTS.md) (Express API workspace conventions and commands)
-- [frontend/AGENTS.md](frontend/AGENTS.md) (Next.js generated guidance)
+- [frontend/AGENTS.md](frontend/AGENTS.md) (Next.js workspace: route groups, marketing site, auth lifecycle, styling, and gotchas)
 - [packages/contracts/AGENTS.md](packages/contracts/AGENTS.md) (shared DTO and schema boundary)
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

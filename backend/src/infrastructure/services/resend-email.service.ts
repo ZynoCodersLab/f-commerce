@@ -2,11 +2,18 @@ import { Resend } from 'resend';
 import { config } from '../config.js';
 import { EMAIL_NOT_CONFIGURED } from '../../domain/errors.js';
 import type {
+  ContactEmailContent,
   InviteEmailContent,
   PasswordChangedEmailContent,
   PasswordResetEmailContent,
   SendResult,
 } from '../../application/services/invite-email.port.js';
+import {
+  buildContactHtml,
+  buildContactSubject,
+  buildContactText,
+  sanitiseEmailHeaderValue,
+} from './contact-email.js';
 import { buildInviteHtml, buildInviteSubject, buildInviteText } from './invite-email.js';
 import {
   buildPasswordChangedHtml,
@@ -174,6 +181,23 @@ export async function sendPasswordChangedEmail(
       html: buildPasswordChangedHtml(content),
       text: buildPasswordChangedText(content),
       replyTo: content.replyTo,
+    },
+    idempotencyKey,
+  );
+}
+
+/** Send one public contact message to the support inbox with visitor Reply-To (AC-16). */
+export async function sendContactEmail(
+  content: ContactEmailContent,
+  idempotencyKey: string,
+): Promise<SendResult> {
+  return sendSingleEmail(
+    {
+      to: sanitiseEmailHeaderValue(content.to),
+      subject: buildContactSubject(content),
+      html: buildContactHtml(content),
+      text: buildContactText(content),
+      replyTo: sanitiseEmailHeaderValue(content.replyTo),
     },
     idempotencyKey,
   );

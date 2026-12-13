@@ -87,7 +87,7 @@ function LoginPageContent() {
   const [password, setPassword] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [name, setName] = useState('');
-  const [isRegistering, setIsRegistering] = useState(false);
+  const [isRegistering, setIsRegistering] = useState(() => searchParams.get('mode') === 'register');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrorMap>({});

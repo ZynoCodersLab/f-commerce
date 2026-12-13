@@ -10,34 +10,34 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 
 ## At a glance
 
-| #   | Feature                           | Phase            | Status  |
-| --- | --------------------------------- | ---------------- | ------- |
-| 1   | Stack & architecture              | Foundation       | done    |
-| 2   | Data model                        | Foundation       | done    |
-| 3   | Coding standards & tooling        | Foundation       | done    |
-| 4   | Design system & UI foundation     | Foundation       | done    |
-| 5   | Authentication & tenant isolation | Slice 1          | done    |
-| 6   | Business profile & onboarding     | Slice 1          | done    |
-| 7   | Customers                         | Slice 1          | done    |
-| 8   | Products & categories             | Slice 2          | done    |
-| 9   | Orders (CRUD + status workflow)   | Slice 2          | done    |
-| 10  | Payments                          | Slice 2          | done    |
-| 11  | Inventory management              | Slice 4          | planned |
-| 12  | Delivery & shipping               | Slice 4          | planned |
-| 13  | Expenses & profit calculation     | Slice 4          | planned |
-| 14  | Dashboard                         | Slice 3 (Launch) | done    |
-| 15  | Reports                           | Slice 5          | planned |
-| 16  | Search & filters                  | Slice 5          | planned |
-| 17  | Notifications                     | Slice 5          | planned |
-| 18  | Invoice generation                | Slice 4          | planned |
-| 19  | OAuth provider login              | Slice 5          | planned |
-| 20  | Marketing site                    | Slice 3 (Launch) | planned |
-| 21  | Product variant archiving         | Slice 2          | done    |
-| 22  | Business timezone                 | Slice 1          | done    |
-| 23  | Team & staff invites              | Slice 1          | done    |
-| 24  | Password reset                    | Slice 3 (Launch) | done    |
-| 25  | Owner name on registration        | Slice 3 (Launch) | done    |
-| 26  | Change password from settings     | Slice 5          | planned |
+| #   | Feature                           | Phase            | Status      |
+| --- | --------------------------------- | ---------------- | ----------- |
+| 1   | Stack & architecture              | Foundation       | done        |
+| 2   | Data model                        | Foundation       | done        |
+| 3   | Coding standards & tooling        | Foundation       | done        |
+| 4   | Design system & UI foundation     | Foundation       | done        |
+| 5   | Authentication & tenant isolation | Slice 1          | done        |
+| 6   | Business profile & onboarding     | Slice 1          | done        |
+| 7   | Customers                         | Slice 1          | done        |
+| 8   | Products & categories             | Slice 2          | done        |
+| 9   | Orders (CRUD + status workflow)   | Slice 2          | done        |
+| 10  | Payments                          | Slice 2          | done        |
+| 11  | Inventory management              | Slice 4          | planned     |
+| 12  | Delivery & shipping               | Slice 4          | planned     |
+| 13  | Expenses & profit calculation     | Slice 4          | planned     |
+| 14  | Dashboard                         | Slice 3 (Launch) | done        |
+| 15  | Reports                           | Slice 5          | planned     |
+| 16  | Search & filters                  | Slice 5          | planned     |
+| 17  | Notifications                     | Slice 5          | planned     |
+| 18  | Invoice generation                | Slice 4          | planned     |
+| 19  | OAuth provider login              | Slice 5          | planned     |
+| 20  | Marketing site                    | Slice 3 (Launch) | in-progress |
+| 21  | Product variant archiving         | Slice 2          | done        |
+| 22  | Business timezone                 | Slice 1          | done        |
+| 23  | Team & staff invites              | Slice 1          | done        |
+| 24  | Password reset                    | Slice 3 (Launch) | done        |
+| 25  | Owner name on registration        | Slice 3 (Launch) | done        |
+| 26  | Change password from settings     | Slice 5          | planned     |
 
 ## Foundations
 
@@ -317,13 +317,24 @@ Self serve forgot password flow from the sign in screen so an owner or staff mem
 - [x] Review it (fresh model): `/check review password reset` · See [2026-12-09 b](../reviews/2026-12-09-feat-password-reset-b.md), changes requested on Kimi K3.1 Pro over Gemini 4 Neon, no blockers, 2 majors (an old password login already in flight can outlive the reset revoke, and the timeout cancellation fence is best effort), no minors or nits. Latest pass [2026-12-10](../reviews/2026-12-10-feat-password-reset.md): changes requested on Kimi K3.1 Pro over Gemini 4 Neon, both earlier majors fixed and pinned, no blockers, 1 major (late approval cleanup can still send an email after a `503`) and 1 minor (the spec does not describe the final approval protocol), no nits.
 - [x] Document it: `/document password reset`
 
-### 20. Marketing site · needs a decision
+### 20. Marketing site · in-progress
 
 A public multipage site that explains the product, builds trust, and sends visitors into sign up. The first version covers Home, Features, Pricing, About, Contact, FAQ, Customer Stories, Privacy, and Terms. The pricing page presents the plans and a sign up path while subscription billing stays deferred.
 
 **Done when:** Home is the public root route and every listed page is reachable from shared public navigation, works on mobile and desktop, has a clear call to action, and routes interested visitors to register or sign in while signed in sellers can reach the dashboard.
 
-- [ ] Design it (spec): `/architect marketing site`
+- [x] Design it (spec): `/architect marketing site`
+      Spec [0015](../specs/0015-marketing-site/index.md)
+- [x] Build it: `/develop marketing site`
+  - [x] Route groups and thin public thread: seller routes into `(app)` with the business provider, marketing layout with header and footer, signed in header swap, thin Home at `/`, full page links into the app, and `/login?mode=register` (AC-1, AC-2, AC-3, AC-4, AC-5, AC-21)
+  - [x] Contact end to end: contracts, Turnstile check, rate limits, staged `contact-email` queue, worker and email, logging, the Contact page with fallbacks, and the `/contact` CSP (AC-13 to AC-19, AC-26)
+  - [x] Content and pages: typed content modules, full Home, Features, Pricing with the currency switch, Customer Stories, About, FAQ, Privacy, and Terms (AC-6 to AC-12, AC-25)
+  - [x] Discoverability and polish: metadata, Open Graph images, sitemap, robots, JSON-LD, the 404 page, the design.md marketing section, accessibility and responsive pass, screenshots, the marketing e2e suite, and Lighthouse (AC-11, AC-20, AC-22, AC-23, AC-24, AC-26, AC-27)
+        Code in `packages/contracts/src/contact.ts`, `backend/src/infrastructure/config.ts`, `backend/src/infrastructure/services/turnstile-verifier.ts`, `backend/src/infrastructure/services/contact-email.ts`, `backend/src/infrastructure/services/resend-email.service.ts`, `backend/src/infrastructure/queue/contact-queue.ts`, `backend/src/application/services/contact-job.ts`, `backend/src/application/services/contact-logger.ts`, `backend/src/application/services/contact-service.ts`, `backend/src/application/services/contact-worker.ts`, `backend/src/presentation/middlewares/contact-rate-limit.middleware.ts`, `backend/src/presentation/controllers/contact.controller.ts`, `backend/src/server.ts`, `backend/src/worker.ts`, `frontend/next.config.ts`, `frontend/design.md`, `frontend/src/lib/site-env.ts`, `frontend/src/lib/auth-session.ts`, `frontend/src/lib/marketing-routes.ts`, `frontend/src/lib/contact-client.ts`, `frontend/src/lib/marketing/`, `frontend/src/content/marketing/`, `frontend/src/components/marketing/`, `frontend/src/app/(app)/`, `frontend/src/app/(marketing)/`, `frontend/src/app/not-found.tsx`, `frontend/src/app/sitemap.ts`, `frontend/src/app/robots.ts`, `frontend/public/marketing/`, `frontend/e2e/marketing.spec.ts`
+- [x] Verify it: `/check verify marketing site`
+- [x] Test it: `/test marketing site` · 194 contracts tests (13 files), 599 frontend Vitest tests (58 files), 855 backend tests (73 files pass; 2 unrelated pre-existing failures in `payment.controller.route.test.ts` from empty `TEST_DATABASE_URL`, with all marketing, contact, server, and worker files green), 16 Playwright E2E runs (`e2e/marketing.spec.ts`) across desktop and mobile, plus lint, typecheck, and changed file Prettier checks clean. Covers all 16 uncommitted frontend debug files and Spec 0015 AC-1 through AC-27 (deferring visual contrast, mobile Lighthouse performance, and live Resend delivery to manual verification).
+- [x] Review it (fresh model): `/check review marketing site` · See [2026-12-13 b](../reviews/2026-12-13-feat-marketing-site-b.md), changes requested on Kimi K3.1 Pro over Gemini 4 Neon, no blockers, 1 major (a late successful approval can still send after the API answered `503` because cleanup is best effort) and 1 minor (the no script contact links are below the 44 pixel target height), no nits. Earlier pass the same day: [2026-12-13](../reviews/2026-12-13-feat-marketing-site.md), changes requested, 1 major and 1 minor; both are fixed and pinned by tests at this revision.
+- [x] Document it: `/document marketing site` — PR body written for branch `feat/marketing-site`; the PR itself is not open yet.
 
 ## Slice 4: Operations & Financials
 
@@ -432,4 +443,5 @@ Out of scope for the current build pass, kept so the plan stays honest.
 - **Superuser dependency in a backend test** (resolved): `backend/src/presentation/controllers/product.controller.route.test.ts` used to manufacture a failed audit write by deleting a `users` row, first behind `ALTER TABLE ... DISABLE TRIGGER ALL` and then behind `SET session_replication_role = replica`. The first leaves foreign-key (RI) triggers firing, so the delete was refused; the second works only for a superuser. The test now installs a `reject_broken_audit` trigger on `audit_logs` that raises for the test actor only, keeps the membership row real so auth passes, and drops the trigger and function in a `finally` block. No foreign key is bypassed and no elevated role is needed. Recorded next to spec 0001 for the two dead ends, not because work remains. None blocks the invite slice.
 - **Password reset follow-ups (from spec 0014)**: a cleanup sweep for expired `password_reset_tokens` rows to bound stored IP and user agent data; a project wide decision on bcrypt's 72 byte input limit versus the 128 character password maximum; hashing `refresh_tokens.token` at rest; a deterministic `ORDER BY` in `findUserBusinesses` so sign in always lands in the same business; and an immediate access token cutoff (`users.password_changed_at`) if the 15 minute tail after a reset becomes unacceptable. None blocks the reset slice.
 - **Dashboard query index tuning (from spec 0012)**: measure live queue and money due scan latency on a large tenant and add a partial index for open orders with a due balance if scans exceed 1000 ms
+- **Marketing site follow-ups (from spec 0015)**: a privacy friendly, cookieless analytics decision (left out of version one on purpose); Bangla localisation of the marketing content modules with routing, a language switch, and `hreflang`; updating the pricing buttons, badges, and `SoftwareApplication` offers once subscription billing ships. Launch blockers (real plan numbers, stories, About copy, support contacts, screenshots, legal review, Turnstile and inbox setup, a verified Resend domain) live in the spec's Follow-up and must be cleared before launch, not deferred.
 - **User profile settings**: let any signed in owner or staff member view and update their personal display name from a dedicated profile page after launch · needs a decision

@@ -1,54 +1,27 @@
+import {
+  BUSINESS_ID_KEY,
+  TOKEN_KEY,
+  bumpAuthSessionGeneration,
+  getAuth,
+  getAuthSessionGeneration,
+  notifyAuthChange,
+  subscribeToAuth,
+  type AuthUser,
+} from './auth-session';
 import { removeBusinessSettingsCache } from './business-settings-cache';
 
-const TOKEN_KEY = 'accessToken';
-const BUSINESS_ID_KEY = 'businessId';
-
-type AuthListener = () => void;
-const authListeners = new Set<AuthListener>();
-let authSessionGeneration = 0;
-
-/**
- * Monotonically increasing counter bumped on sign in, sign out, and business
- * switches (`setAuth` / `clearAuth`), but not on silent token refreshes.
- * Consumers with non-JWT tokens use it to detect session changes across awaits.
- */
-export function getAuthSessionGeneration(): number {
-  return authSessionGeneration;
-}
-
-/** Notify the shared business settings provider when the active auth changes. */
-export function subscribeToAuth(listener: AuthListener): () => void {
-  authListeners.add(listener);
-  return () => {
-    authListeners.delete(listener);
-  };
-}
-
-function notifyAuthChange(): void {
-  authListeners.forEach((listener) => listener());
-}
-
-export interface AuthUser {
-  accessToken: string;
-  businessId: string;
-}
+export { getAuth, getAuthSessionGeneration, subscribeToAuth };
+export type { AuthUser };
 
 export function setAuth(user: AuthUser): void {
-  authSessionGeneration += 1;
+  bumpAuthSessionGeneration();
   localStorage.setItem(TOKEN_KEY, user.accessToken);
   localStorage.setItem(BUSINESS_ID_KEY, user.businessId);
   notifyAuthChange();
 }
 
-export function getAuth(): AuthUser | null {
-  const accessToken = localStorage.getItem(TOKEN_KEY);
-  const businessId = localStorage.getItem(BUSINESS_ID_KEY);
-  if (!accessToken || !businessId) return null;
-  return { accessToken, businessId };
-}
-
 export function clearAuth(): void {
-  authSessionGeneration += 1;
+  bumpAuthSessionGeneration();
   const businessId = localStorage.getItem(BUSINESS_ID_KEY);
   if (businessId) removeBusinessSettingsCache(businessId);
 

@@ -737,4 +737,66 @@ describe('LoginPage', () => {
     await user.click(screen.getByRole('button', { name: /^sign in$/i }));
     expect(screen.getByText('Password updated. Sign in with your new password.')).toBeVisible();
   });
+
+  // Covers Spec 0015 AC-5: /login?mode=register opens in register mode and toggles cleanly.
+  it('opens in register mode when mode=register and keeps sign in mode for other values (AC-5)', async () => {
+    const user = userEvent.setup();
+    currentSearchParams = new URLSearchParams('mode=register');
+
+    const { unmount } = render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    expect(screen.getByRole('heading', { name: /create your account/i })).toBeVisible();
+    expect(screen.getByRole('button', { name: /^create account$/i })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }));
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeVisible();
+
+    unmount();
+
+    currentSearchParams = new URLSearchParams('mode=signin');
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeVisible();
+  });
+
+  // Covers Spec 0015 AC-5: an authenticated visitor reaching /login?mode=register is still redirected.
+  it('redirects an already authenticated visitor even when mode=register is set (AC-5)', async () => {
+    currentSearchParams = new URLSearchParams('mode=register');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(200, {
+          success: true,
+          data: {
+            name: 'Maya Traders',
+            currency: 'BDT',
+            timezone: 'Asia/Dhaka',
+            logoUrl: null,
+            address: null,
+            onboardingComplete: true,
+            onboardingDraft: null,
+          },
+          message: 'Business profile retrieved',
+        }),
+      ),
+    );
+    setAuth({ accessToken: 'tok', businessId: 'biz' });
+
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/dashboard');
+    });
+  });
 });

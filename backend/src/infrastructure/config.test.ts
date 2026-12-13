@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { envSchema, productionAppOriginProblems, productionEmailProblems } from './config.js';
+import {
+  CLOUDFLARE_TEST_SECRET_KEY,
+  envSchema,
+  productionAppOriginProblems,
+  productionContactInboxProblems,
+  productionEmailProblems,
+  productionTurnstileProblems,
+  resolveTurnstileSecretKey,
+} from './config.js';
 
 // The tests parse the real schema exported by config.ts, so a new variable
 // can never be added to the runtime schema while this contract test keeps
@@ -317,5 +325,77 @@ describe('production app origin requirements', () => {
         'APP_ORIGIN must not point at localhost in production.',
       ]);
     }
+  });
+});
+
+describe('contact and Turnstile requirements (AC-26)', () => {
+  it('treats empty or whitespace TURNSTILE_SECRET_KEY and CONTACT_INBOX_EMAIL as unset, trims valid values, and rejects invalid inbox emails', () => {
+    const blank = envSchema.safeParse({
+      TURNSTILE_SECRET_KEY: '   ',
+      CONTACT_INBOX_EMAIL: '   ',
+    });
+    expect(blank.success).toBe(true);
+    if (blank.success) {
+      expect(blank.data.TURNSTILE_SECRET_KEY).toBeUndefined();
+      expect(blank.data.CONTACT_INBOX_EMAIL).toBeUndefined();
+    }
+
+    const valid = envSchema.safeParse({
+      TURNSTILE_SECRET_KEY: '  secret-live-key  ',
+      CONTACT_INBOX_EMAIL: '  support@orderdesk.example.com  ',
+    });
+    expect(valid.success).toBe(true);
+    if (valid.success) {
+      expect(valid.data.TURNSTILE_SECRET_KEY).toBe('secret-live-key');
+      expect(valid.data.CONTACT_INBOX_EMAIL).toBe('support@orderdesk.example.com');
+    }
+
+    const invalidEmail = envSchema.safeParse({
+      CONTACT_INBOX_EMAIL: 'not-an-email',
+    });
+    expect(invalidEmail.success).toBe(false);
+  });
+
+  it('resolves Turnstile secret key with always-pass fallback outside production only', () => {
+    expect(
+      resolveTurnstileSecretKey({ NODE_ENV: 'development', TURNSTILE_SECRET_KEY: undefined }),
+    ).toBe(CLOUDFLARE_TEST_SECRET_KEY);
+    expect(resolveTurnstileSecretKey({ NODE_ENV: 'test', TURNSTILE_SECRET_KEY: '   ' })).toBe(
+      CLOUDFLARE_TEST_SECRET_KEY,
+    );
+    expect(
+      resolveTurnstileSecretKey({ NODE_ENV: 'development', TURNSTILE_SECRET_KEY: '  custom  ' }),
+    ).toBe('custom');
+    expect(
+      resolveTurnstileSecretKey({ NODE_ENV: 'production', TURNSTILE_SECRET_KEY: undefined }),
+    ).toBe('');
+    expect(
+      resolveTurnstileSecretKey({ NODE_ENV: 'production', TURNSTILE_SECRET_KEY: '  live-secret ' }),
+    ).toBe('live-secret');
+  });
+
+  it('requires CONTACT_INBOX_EMAIL and TURNSTILE_SECRET_KEY in production only', () => {
+    expect(
+      productionContactInboxProblems({ NODE_ENV: 'production', CONTACT_INBOX_EMAIL: '   ' }),
+    ).toEqual(['CONTACT_INBOX_EMAIL is required in production.']);
+    expect(
+      productionContactInboxProblems({
+        NODE_ENV: 'production',
+        CONTACT_INBOX_EMAIL: 'support@example.com',
+      }),
+    ).toEqual([]);
+    expect(
+      productionContactInboxProblems({ NODE_ENV: 'development', CONTACT_INBOX_EMAIL: undefined }),
+    ).toEqual([]);
+
+    expect(
+      productionTurnstileProblems({ NODE_ENV: 'production', TURNSTILE_SECRET_KEY: '  ' }),
+    ).toEqual(['TURNSTILE_SECRET_KEY is required in production.']);
+    expect(
+      productionTurnstileProblems({ NODE_ENV: 'production', TURNSTILE_SECRET_KEY: 'live' }),
+    ).toEqual([]);
+    expect(
+      productionTurnstileProblems({ NODE_ENV: 'test', TURNSTILE_SECRET_KEY: undefined }),
+    ).toEqual([]);
   });
 });

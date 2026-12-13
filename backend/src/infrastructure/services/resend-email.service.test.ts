@@ -328,3 +328,51 @@ describe('resend email service (password reset)', () => {
     }
   });
 });
+
+describe('resend email service (contact form, AC-16)', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    mocks.config.RESEND_API_KEY = 're_test_12345';
+    mocks.config.EMAIL_FROM = 'F Commerce <hello@example.com>';
+    mocks.config.EMAIL_REPLY_TO = 'default-reply@example.com';
+    mocks.send.mockResolvedValue({ data: { id: 'msg-contact-1' }, error: null });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('sends to CONTACT_INBOX_EMAIL with visitor replyTo, strips CR/LF headers, and forwards idempotency key (AC-16)', async () => {
+    const { sendContactEmail } = await import('./resend-email.service.js');
+
+    const result = await sendContactEmail(
+      {
+        to: 'support@example.com\r\nBcc: evil@example.com',
+        replyTo: 'visitor@example.com\nCc: steal@example.com',
+        name: 'Amina\r\nRahman',
+        email: 'visitor@example.com',
+        phone: '+8801711000111',
+        topic: 'SALES',
+        message: 'Interested in the Growth tier.',
+        receivedAt: '2026-12-12T00:00:00.000Z',
+      },
+      'contact-message/job-42',
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    const [payload, options] = mocks.send.mock.calls[0];
+    expect(payload.from).toBe('F Commerce <hello@example.com>');
+    expect(payload.to).toBe('support@example.com Bcc: evil@example.com');
+    expect(payload.replyTo).toBe('visitor@example.com Cc: steal@example.com');
+    expect(payload.replyTo).not.toBe('default-reply@example.com');
+    expect(payload.subject).toBe('[Contact · Sales] Amina Rahman');
+    expect(payload.text).toContain('Interested in the Growth tier.');
+    expect(payload.html).toContain('Interested in the Growth tier.');
+    expect(options).toEqual({
+      idempotencyKey: 'contact-message/job-42',
+      signal: expect.any(AbortSignal),
+    });
+  });
+});
