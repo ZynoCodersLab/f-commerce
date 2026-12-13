@@ -117,4 +117,62 @@ describe('ContactService', () => {
     );
     expect(reasons).toEqual(['challenge_failed', 'challenge_unavailable', 'enqueue_timeout']);
   });
+
+  it('treats empty-string honeypot as normal, forwards token/remoteIp, normalises null phone and email, and skips enqueue on challenge errors (AC-15, AC-18)', async () => {
+    const verify = vi.fn().mockResolvedValue({ status: 'passed' });
+    const enqueue = vi.fn().mockResolvedValue({ ok: true, jobId: 'contact-job-77' });
+    const service = new ContactService({
+      verifier: { verify },
+      queue: { enqueue },
+      now: () => new Date('2026-12-12T06:00:00.000Z'),
+    });
+
+    const result = await service.submit(
+      {
+        ...BASE_INPUT,
+        email: '  Rafi@EXAMPLE.com ',
+        phone: undefined,
+        website: '',
+      },
+      '198.51.100.4',
+    );
+
+    expect(result).toEqual({ status: 'accepted' });
+    expect(verify).toHaveBeenCalledWith({ token: 'cf-token-123', remoteIp: '198.51.100.4' });
+    expect(enqueue).toHaveBeenCalledWith({
+      name: BASE_INPUT.name,
+      email: 'rafi@example.com',
+      phone: null,
+      topic: BASE_INPUT.topic,
+      message: BASE_INPUT.message,
+      receivedAt: '2026-12-12T06:00:00.000Z',
+    });
+
+    const failQueueEnqueue = vi.fn();
+    const failService = new ContactService({
+      verifier: { verify: vi.fn().mockResolvedValue({ status: 'failed' }) },
+      queue: { enqueue: failQueueEnqueue },
+      now: () => new Date('2026-12-12T06:00:00.000Z'),
+    });
+    expect(await failService.submit(BASE_INPUT, '198.51.100.4')).toEqual({
+      status: 'challenge_failed',
+    });
+    expect(failQueueEnqueue).not.toHaveBeenCalled();
+
+    const unavailQueueEnqueue = vi.fn();
+    const unavailService = new ContactService({
+      verifier: { verify: vi.fn().mockResolvedValue({ status: 'unavailable' }) },
+      queue: { enqueue: unavailQueueEnqueue },
+      now: () => new Date('2026-12-12T06:00:00.000Z'),
+    });
+    expect(await unavailService.submit(BASE_INPUT, '198.51.100.4')).toEqual({
+      status: 'unavailable',
+    });
+    expect(unavailQueueEnqueue).not.toHaveBeenCalled();
+
+    const allLogs = infoSpy.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+    expect(allLogs).not.toContain('Rafi');
+    expect(allLogs).not.toContain('198.51.100.4');
+    expect(allLogs).not.toContain('cf-token-123');
+  });
 });

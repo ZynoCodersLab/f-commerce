@@ -130,4 +130,61 @@ describe('processContactEmailJob', () => {
     expect(caught).not.toBeInstanceOf(UnrecoverableError);
     expect((caught as Error).message).toBe('PROVIDER_RATE_LIMITED');
   });
+
+  it('rejects whitespace inbox email, trims valid inbox email, falls back on missing jobId/errorCode, and logs warn without PII (AC-16, AC-18)', async () => {
+    const blankInboxDeps: ContactWorkerDeps = {
+      contactInboxEmail: '   ',
+      sendContactEmail: vi.fn(),
+      isJobApproved: vi.fn().mockResolvedValue(true),
+      now: () => new Date('2026-12-12T07:00:00.000Z'),
+    };
+    await expect(processContactEmailJob(blankInboxDeps, JOB_DATA, 1, 'job-blank')).rejects.toThrow(
+      UnrecoverableError,
+    );
+
+    const sendOk = vi.fn().mockResolvedValue({ ok: true });
+    await expect(
+      processContactEmailJob(
+        {
+          contactInboxEmail: '  support@example.com  ',
+          sendContactEmail: sendOk,
+          isJobApproved: vi.fn().mockResolvedValue(true),
+          now: () => new Date('2026-12-12T07:00:00.000Z'),
+        },
+        JOB_DATA,
+        1,
+        undefined,
+      ),
+    ).resolves.toBe('SENT');
+    expect(sendOk).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'support@example.com', replyTo: 'tariq@example.com' }),
+      'contact-message/unknown',
+    );
+
+    await expect(
+      processContactEmailJob(
+        {
+          contactInboxEmail: 'support@example.com',
+          sendContactEmail: vi.fn().mockResolvedValue({ ok: false }),
+          isJobApproved: vi.fn().mockResolvedValue(true),
+          now: () => new Date('2026-12-12T07:00:00.000Z'),
+        },
+        JOB_DATA,
+        3,
+        'job-default-code',
+      ),
+    ).rejects.toThrow('EMAIL_SEND_FAILED');
+
+    const warnLines = warnSpy.mock.calls.map((c: unknown[]) => String(c[0]));
+    const lastWarn = JSON.parse(warnLines[warnLines.length - 1] ?? '{}') as Record<string, unknown>;
+    expect(lastWarn).toEqual({
+      event: 'contact.send_failed',
+      at: '2026-12-12T07:00:00.000Z',
+      jobId: 'job-default-code',
+      attempt: 3,
+      errorCode: 'EMAIL_SEND_FAILED',
+    });
+    expect(warnLines.join(' ')).not.toContain('Tariq');
+    expect(warnLines.join(' ')).not.toContain('tariq@example.com');
+  });
 });

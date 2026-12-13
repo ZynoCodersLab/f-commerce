@@ -205,4 +205,66 @@ describe('POST /api/contact', () => {
       }),
     ).toEqual([]);
   });
+
+  it('normalises ::ffff: IPv4-mapped remote IP, keeps first Zod issue per field, and preserves no-store without PII logs on 413/503 (AC-15, AC-18)', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const submitSpy = vi.fn().mockResolvedValue({ status: 'accepted' });
+    const customService = { submit: submitSpy } as unknown as ContactService;
+
+    const app = express();
+    app.use('/api/contact', setContactSecurityHeaders);
+    app.use(express.json({ limit: '100b' }));
+    app.use('/api/contact', createContactRouter({ contactService: customService }));
+    app.use(handleUnhandledError);
+
+    // Express socket remoteAddress on dual-stack hosts often carries ::ffff: prefix.
+    await request(app)
+      .post('/api/contact')
+      .set('X-Forwarded-For', '::ffff:203.0.113.5')
+      .send(VALID_BODY);
+    const ipv4MappedApp = express();
+    ipv4MappedApp.use((req, _res, next) => {
+      Object.defineProperty(req, 'ip', { value: '::ffff:203.0.113.5' });
+      next();
+    });
+    ipv4MappedApp.use(express.json());
+    ipv4MappedApp.use('/api/contact', createContactRouter({ contactService: customService }));
+    await request(ipv4MappedApp).post('/api/contact').send(VALID_BODY);
+    expect(submitSpy).toHaveBeenCalledWith(expect.any(Object), '203.0.113.5');
+
+    // Oversized JSON body returns 413 VALIDATION_ERROR with Cache-Control: no-store.
+    const oversized = await request(app)
+      .post('/api/contact')
+      .send({ ...VALID_BODY, message: 'X'.repeat(300) });
+    expect(oversized.status).toBe(413);
+    expect(oversized.headers['cache-control']).toBe('no-store');
+    expect(oversized.body).toMatchObject({ error: ContactErrorCode.VALIDATION_ERROR });
+
+    // Malformed JSON logs no raw body PII.
+    await request(app)
+      .post('/api/contact')
+      .set('Content-Type', 'application/json')
+      .send('{"email":"secret-pii@example.com","name":');
+
+    // Multiple issues on phone keep only the first message per field.
+    const multiIssue = await request(ipv4MappedApp)
+      .post('/api/contact')
+      .send({ ...VALID_BODY, phone: `${'a'.repeat(40)}!` });
+    expect(multiIssue.status).toBe(400);
+    expect(multiIssue.body.fields.phone).toBe('Phone or WhatsApp must be 32 characters or fewer');
+
+    // Unexpected throw from service returns 503 CONTACT_UNAVAILABLE with no-store and logs error name only.
+    submitSpy.mockRejectedValueOnce(new TypeError('Unexpected failure for sadia@example.com'));
+    const crashed = await request(ipv4MappedApp).post('/api/contact').send(VALID_BODY);
+    expect(crashed.status).toBe(503);
+    expect(crashed.headers['cache-control']).toBe('no-store');
+    expect(crashed.body).toMatchObject({ error: ContactErrorCode.CONTACT_UNAVAILABLE });
+
+    const loggedText = [...errorSpy.mock.calls, ...warnSpy.mock.calls].flat().map(String).join(' ');
+    expect(loggedText).toContain('TypeError');
+    expect(loggedText).not.toContain('sadia@example.com');
+    expect(loggedText).not.toContain('secret-pii@example.com');
+  });
 });

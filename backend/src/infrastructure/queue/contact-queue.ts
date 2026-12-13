@@ -29,9 +29,18 @@ export const CONTACT_FAILED_JOB_AGE_SECONDS = 7 * 24 * 60 * 60;
  * atomically writes the approval key while Redis `TIME` is still before the
  * request deadline minus a reply buffer. A request that answers `503` after the
  * 2 second wait can therefore never send an email late.
+ *
+ * Approval stays durable across long worker outages or backlogs and is cleared on
+ * completion or given a TTL covering the 7 day failed-job retention window on
+ * final failure.
  */
 export const APPROVED_CONTACT_JOB_PREFIX = 'contact-email:approved:';
-export const APPROVED_CONTACT_JOB_TTL_SECONDS = 24 * 60 * 60;
+/**
+ * Retain a permanently failed job's approval key for 1 day longer than
+ * BullMQ's 7 day failed-job retention (`CONTACT_FAILED_JOB_AGE_SECONDS`) so
+ * manual retries succeed for the full window while unretried jobs never leak keys.
+ */
+export const APPROVED_CONTACT_FAILED_TTL_SECONDS = CONTACT_FAILED_JOB_AGE_SECONDS + 24 * 60 * 60;
 export const CONTACT_STAGING_DELAY_MS = 10_000;
 export const CONTACT_APPROVAL_REPLY_BUFFER_MS = 250;
 export const CONTACT_ENQUEUE_TIMEOUT_MS = 2_000;
@@ -43,7 +52,7 @@ end
 local t = redis.call('TIME')
 local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 if nowMs <= tonumber(ARGV[1]) then
-  redis.call('SET', KEYS[1], '1', 'EX', tonumber(ARGV[2]))
+  redis.call('SET', KEYS[1], '1')
   return 1
 end
 return 0
@@ -114,6 +123,11 @@ export interface ContactRedisApprovalReader {
   exists(key: string): Promise<number>;
 }
 
+export interface ContactRedisApprovalManager extends ContactRedisApprovalReader {
+  del(key: string): Promise<number>;
+  expire(key: string, seconds: number): Promise<number>;
+}
+
 /** Check whether the API durably approved this contact job before returning `202`. */
 export async function isContactJobApproved(
   redis: ContactRedisApprovalReader,
@@ -121,6 +135,28 @@ export async function isContactJobApproved(
 ): Promise<boolean> {
   if (!jobId) return false;
   return (await redis.exists(approvedContactJobKey(jobId))) === 1;
+}
+
+/** Remove a contact job's approval key once the job reaches completion. */
+export async function clearContactJobApproval(
+  redis: Pick<ContactRedisApprovalManager, 'del'>,
+  jobId: string | undefined,
+): Promise<void> {
+  if (!jobId) return;
+  await redis.del(approvedContactJobKey(jobId));
+}
+
+/**
+ * Set an expiry covering BullMQ's 7 day failed-job retention window when a
+ * contact job reaches final failure so manual retries remain approved without
+ * leaking Redis keys forever.
+ */
+export async function expireFailedContactJobApproval(
+  redis: Pick<ContactRedisApprovalManager, 'expire'>,
+  jobId: string | undefined,
+): Promise<void> {
+  if (!jobId) return;
+  await redis.expire(approvedContactJobKey(jobId), APPROVED_CONTACT_FAILED_TTL_SECONDS);
 }
 
 /**
@@ -173,7 +209,6 @@ export async function enqueueContactEmail(
       1,
       approvalKey,
       String(redisApprovalDeadlineMs),
-      String(APPROVED_CONTACT_JOB_TTL_SECONDS),
     );
     const approvalResult = await Promise.race([approvalAttempt, timeout]);
     if (Number(approvalResult) !== 1) {

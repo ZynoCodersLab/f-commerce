@@ -50,4 +50,37 @@ describe('contact email builders', () => {
     expect(html).toContain('not given');
     expect(html).toContain('Line 1<br>&lt;b&gt;Bold &amp; &quot;quoted&quot;&lt;/b&gt;');
   });
+
+  it('renders populated phone, turns whitespace-only phone into not given, escapes single quotes and CRLF newlines, and covers remaining topics (AC-16)', () => {
+    const content = {
+      to: 'support@example.com',
+      replyTo: 'visitor+tag@example.com',
+      name: "O'Connor",
+      email: 'visitor+tag@example.com',
+      phone: '+880 1711-000111',
+      topic: 'PARTNERSHIP' as const,
+      message: "Line 1\r\nIt's urgent & <critical>",
+      receivedAt: '2026-12-11T04:00:00.000Z',
+    };
+
+    const text = buildContactText(content);
+    expect(text).toContain("Name: O'Connor");
+    expect(text).toContain('Email: visitor+tag@example.com');
+    expect(text).toContain('Phone / WhatsApp: +880 1711-000111');
+    expect(text).toContain('Topic: Partnership');
+    expect(text).toContain("It's urgent & <critical>");
+
+    const html = buildContactHtml(content);
+    expect(html).toContain('O&#39;Connor');
+    expect(html).toContain('+880 1711-000111');
+    expect(html).toContain('Line 1<br>It&#39;s urgent &amp; &lt;critical&gt;');
+
+    const blankPhoneText = buildContactText({
+      ...content,
+      phone: '   ',
+      topic: 'OTHER',
+    });
+    expect(blankPhoneText).toContain('Phone / WhatsApp: not given');
+    expect(blankPhoneText).toContain('Topic: Other');
+  });
 });

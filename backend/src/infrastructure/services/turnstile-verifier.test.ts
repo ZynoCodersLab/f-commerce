@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CLOUDFLARE_TEST_SECRET_KEY } from '../config.js';
-import { CloudflareTurnstileVerifier, extractHostname } from './turnstile-verifier.js';
+import {
+  CloudflareTurnstileVerifier,
+  TURNSTILE_SITEVERIFY_URL,
+  extractHostname,
+} from './turnstile-verifier.js';
 
 function jsonReply(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -29,7 +33,11 @@ describe('CloudflareTurnstileVerifier', () => {
     const result = await verifier.verify({ token: 'tok-ok', remoteIp: '203.0.113.9' });
     expect(result).toEqual({ status: 'passed' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [, init] = fetchMock.mock.calls[0];
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(TURNSTILE_SITEVERIFY_URL);
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toEqual({ 'Content-Type': 'application/x-www-form-urlencoded' });
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
     const sent = new URLSearchParams(String(init?.body));
     expect(sent.get('secret')).toBe('0x4AAAAAA_live_secret');
     expect(sent.get('response')).toBe('tok-ok');
@@ -131,5 +139,117 @@ describe('CloudflareTurnstileVerifier', () => {
     expect(await networkErrorVerifier.verify({ token: 'tok', remoteIp: null })).toEqual({
       status: 'unavailable',
     });
+  });
+
+  it('returns unavailable without calling fetch when secretKey is blank and fails closed on timeout (AC-15)', async () => {
+    const unusedFetch = vi.fn<typeof fetch>();
+    const emptySecretVerifier = new CloudflareTurnstileVerifier({
+      secretKey: '   ',
+      expectedHostname: 'orderdesk.example.com',
+      enforceHostname: true,
+      fetchImpl: unusedFetch,
+    });
+    expect(await emptySecretVerifier.verify({ token: 'tok', remoteIp: null })).toEqual({
+      status: 'unavailable',
+    });
+    expect(unusedFetch).not.toHaveBeenCalled();
+
+    const hangingFetch = vi.fn<typeof fetch>(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () =>
+              reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError')),
+            { once: true },
+          );
+        }),
+    );
+    const timeoutVerifier = new CloudflareTurnstileVerifier({
+      secretKey: '0x4AAAAAA_live_secret',
+      expectedHostname: 'orderdesk.example.com',
+      enforceHostname: true,
+      fetchImpl: hangingFetch,
+      timeoutMs: 10,
+    });
+    expect(await timeoutVerifier.verify({ token: 'tok', remoteIp: null })).toEqual({
+      status: 'unavailable',
+    });
+  });
+
+  it('omits remoteip when null, respects enforceHostname and case-insensitive hostnames, and rejects missing action/hostname (AC-15)', async () => {
+    const devFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonReply({
+        success: true,
+        action: 'contact',
+        hostname: 'ANY.HOSTNAME.TEST',
+      }),
+    );
+    const devVerifier = new CloudflareTurnstileVerifier({
+      secretKey: '0x4AAAAAA_live_secret',
+      expectedHostname: 'orderdesk.example.com',
+      enforceHostname: false,
+      fetchImpl: devFetch,
+    });
+    expect(await devVerifier.verify({ token: 'tok', remoteIp: null })).toEqual({
+      status: 'passed',
+    });
+    const devBody = new URLSearchParams(String(devFetch.mock.calls[0][1]?.body));
+    expect(devBody.has('remoteip')).toBe(false);
+
+    const caseMatchVerifier = new CloudflareTurnstileVerifier({
+      secretKey: '0x4AAAAAA_live_secret',
+      expectedHostname: 'orderdesk.example.com',
+      enforceHostname: true,
+      fetchImpl: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          jsonReply({ success: true, action: 'contact', hostname: 'ORDERDESK.EXAMPLE.COM' }),
+        ),
+    });
+    expect(await caseMatchVerifier.verify({ token: 'tok', remoteIp: null })).toEqual({
+      status: 'passed',
+    });
+
+    const missingAction = new CloudflareTurnstileVerifier({
+      secretKey: '0x4AAAAAA_live_secret',
+      expectedHostname: 'orderdesk.example.com',
+      enforceHostname: true,
+      fetchImpl: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonReply({ success: true, hostname: 'orderdesk.example.com' })),
+    });
+    expect(await missingAction.verify({ token: 'tok', remoteIp: null })).toEqual({
+      status: 'failed',
+    });
+
+    const missingHostname = new CloudflareTurnstileVerifier({
+      secretKey: '0x4AAAAAA_live_secret',
+      expectedHostname: 'orderdesk.example.com',
+      enforceHostname: true,
+      fetchImpl: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonReply({ success: true, action: 'contact' })),
+    });
+    expect(await missingHostname.verify({ token: 'tok', remoteIp: null })).toEqual({
+      status: 'failed',
+    });
+
+    const nullExpectedHost = new CloudflareTurnstileVerifier({
+      secretKey: '0x4AAAAAA_live_secret',
+      expectedHostname: null,
+      enforceHostname: true,
+      fetchImpl: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          jsonReply({ success: true, action: 'contact', hostname: 'orderdesk.example.com' }),
+        ),
+    });
+    expect(await nullExpectedHost.verify({ token: 'tok', remoteIp: null })).toEqual({
+      status: 'failed',
+    });
+
+    expect(extractHostname('not-a-url')).toBeNull();
+    expect(extractHostname('HTTPS://ORDERDESK.EXAMPLE.COM/contact')).toBe('orderdesk.example.com');
   });
 });

@@ -1,14 +1,22 @@
-import { Worker } from 'bullmq';
+import { UnrecoverableError, Worker } from 'bullmq';
 import type { Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { createRedisConnection } from './infrastructure/queue/redis-connection.js';
-import { CONTACT_QUEUE_NAME, isContactJobApproved } from './infrastructure/queue/contact-queue.js';
+import {
+  CONTACT_QUEUE_NAME,
+  clearContactJobApproval,
+  expireFailedContactJobApproval,
+  isContactJobApproved,
+} from './infrastructure/queue/contact-queue.js';
 import { INVITE_QUEUE_NAME } from './infrastructure/queue/invite-queue.js';
 import {
   PASSWORD_RESET_QUEUE_NAME,
   isPasswordResetJobApproved,
 } from './infrastructure/queue/password-reset-queue.js';
-import type { ContactEmailJobData } from './application/services/contact-job.js';
+import {
+  CONTACT_JOB_ATTEMPTS,
+  type ContactEmailJobData,
+} from './application/services/contact-job.js';
 import type { InviteEmailJobData } from './application/services/invite-job.js';
 import type { PasswordResetJobData } from './application/services/password-reset-job.js';
 import { processContactEmailJob } from './application/services/contact-worker.js';
@@ -145,9 +153,26 @@ function createContactWorker(connection: Redis): Worker<ContactEmailJobData> {
     { connection, concurrency: 4 },
   );
 
+  worker.on('completed', (job) => {
+    void clearContactJobApproval(connection, job.id).catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(`Contact approval cleanup warning (${job.id ?? 'unknown'}):`, message);
+    });
+  });
+
   worker.on('failed', (job, error) => {
     // Never log job.data: it holds visitor name, email, phone, and message (AC-18).
     console.error(`Contact email job ${job?.id ?? 'unknown'} failed:`, error.message);
+
+    const maxAttempts = job?.opts?.attempts ?? CONTACT_JOB_ATTEMPTS;
+    const isFinalFailure =
+      error instanceof UnrecoverableError || (job !== undefined && job.attemptsMade >= maxAttempts);
+    if (isFinalFailure) {
+      void expireFailedContactJobApproval(connection, job?.id).catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn(`Contact approval expiry warning (${job?.id ?? 'unknown'}):`, message);
+      });
+    }
   });
 
   worker.on('stalled', (jobId) => {
