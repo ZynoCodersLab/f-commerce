@@ -260,6 +260,16 @@ describe('Marketing pages', () => {
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect(screen.getByText(CONTACT_CONTENT.heading)).toBeVisible();
     expect(contact.container.querySelector('noscript')).not.toBeNull();
+    const ssrContactDoc = new DOMParser().parseFromString(
+      renderToStaticMarkup(<ContactPage />),
+      'text/html',
+    );
+    const noScriptLinks = [...ssrContactDoc.querySelectorAll('noscript a')];
+    expect(noScriptLinks).toHaveLength(3);
+    for (const anchor of noScriptLinks) {
+      expect(anchor.className).toContain('min-h-11');
+      expect(anchor.className).toContain('min-w-11');
+    }
     expect(
       screen.getByRole('complementary', { name: CONTACT_CONTENT.directHeading }),
     ).toBeVisible();

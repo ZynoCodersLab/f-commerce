@@ -93,6 +93,38 @@ test.describe('public marketing site', () => {
         );
       }
     }
+
+    const noScriptContext = await page
+      .context()
+      .browser()!
+      .newContext({ javaScriptEnabled: false });
+    const noScriptPage = await noScriptContext.newPage();
+    try {
+      await noScriptPage.goto('/contact', { waitUntil: 'load' });
+      for (const width of [320, 375, 768] as const) {
+        await noScriptPage.setViewportSize({ width, height: 900 });
+        const noScriptOverflow = await noScriptPage.evaluate(
+          () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        );
+        expect(noScriptOverflow, `no-JavaScript horizontal overflow at ${width}px`).toBe(false);
+        const smallNoScriptLinks = await noScriptPage.evaluate(() =>
+          [...document.querySelectorAll('main a')]
+            .map((el) => {
+              const rect = el.getBoundingClientRect();
+              return {
+                text: (el.textContent ?? '').trim(),
+                href: el.getAttribute('href'),
+                w: Math.round(rect.width),
+                h: Math.round(rect.height),
+              };
+            })
+            .filter((item) => item.w > 0 && item.h > 0 && (item.w < 44 || item.h < 44)),
+        );
+        expect(smallNoScriptLinks, `no-JavaScript contact links >= 44px at ${width}px`).toEqual([]);
+      }
+    } finally {
+      await noScriptContext.close();
+    }
   });
 
   test('navigates between marketing pages, enforces full-document loads into /contact and /login?mode=register, and swaps header when signed in (AC-2, AC-3, AC-4, AC-5, AC-21)', async ({

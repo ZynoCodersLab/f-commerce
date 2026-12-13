@@ -32,15 +32,18 @@ export default function ContactPage() {
         <noscript>
           <div className="mt-8 rounded-lg border border-warning/40 bg-warning-soft p-5 text-sm text-warning">
             <p className="font-semibold">{CONTACT_CONTENT.noScriptNotice}</p>
-            <ul className="mt-3 space-y-2 text-ink">
+            <ul className="mt-3 space-y-1 text-ink">
               <li>
-                <a className="underline underline-offset-4" href={getSupportMailtoUrl()}>
+                <a
+                  className="inline-flex min-h-11 min-w-11 max-w-full flex-wrap items-center underline underline-offset-4"
+                  href={getSupportMailtoUrl()}
+                >
                   {SITE_CONTENT.supportEmail}
                 </a>
               </li>
               <li>
                 <a
-                  className="underline underline-offset-4"
+                  className="inline-flex min-h-11 min-w-11 max-w-full flex-wrap items-center underline underline-offset-4"
                   href={getWhatsAppUrl()}
                   rel="noopener noreferrer"
                   target="_blank"
@@ -50,7 +53,7 @@ export default function ContactPage() {
               </li>
               <li>
                 <a
-                  className="underline underline-offset-4"
+                  className="inline-flex min-h-11 min-w-11 max-w-full flex-wrap items-center underline underline-offset-4"
                   href={SITE_CONTENT.facebookUrl}
                   rel="noopener noreferrer"
                   target="_blank"

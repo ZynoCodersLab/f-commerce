@@ -44,6 +44,10 @@ export const APPROVED_CONTACT_FAILED_TTL_SECONDS = CONTACT_FAILED_JOB_AGE_SECOND
 export const CONTACT_STAGING_DELAY_MS = 10_000;
 export const CONTACT_APPROVAL_REPLY_BUFFER_MS = 250;
 export const CONTACT_ENQUEUE_TIMEOUT_MS = 2_000;
+export const CONTACT_LATE_APPROVAL_WAIT_MS = 1_000;
+export const CONTACT_CLEANUP_TIMEOUT_MS = 2_000;
+const CONTACT_CLEANUP_RETRY_DELAY_MS = 50;
+const CONTACT_CLEANUP_MAX_ATTEMPTS = 2;
 
 export const APPROVE_CONTACT_JOB_LUA = `
 if redis.replicate_commands then
@@ -77,6 +81,131 @@ function parseRedisTimeMs(raw: unknown): number {
 function logCleanupFailure(action: string, jobId: string, error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
   console.warn(`Contact queue ${action} cleanup warning (${jobId}):`, message);
+}
+
+type SettledWithinDeadline<T> =
+  | { status: 'resolved'; value: T }
+  | { status: 'rejected'; error: unknown }
+  | { status: 'timed_out' };
+
+async function settleWithinDeadline<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<SettledWithinDeadline<T>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const settled = promise.then(
+    (value): SettledWithinDeadline<T> => ({ status: 'resolved', value }),
+    (error: unknown): SettledWithinDeadline<T> => ({ status: 'rejected', error }),
+  );
+  try {
+    const timeout = new Promise<SettledWithinDeadline<T>>((resolve) => {
+      timer = setTimeout(() => resolve({ status: 'timed_out' }), Math.max(0, timeoutMs));
+    });
+    return await Promise.race([settled, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runCleanupOperation(
+  action: string,
+  jobId: string,
+  deadlineMs: number,
+  operation: () => Promise<unknown>,
+): Promise<boolean> {
+  for (let attempt = 1; attempt <= CONTACT_CLEANUP_MAX_ATTEMPTS; attempt += 1) {
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs <= 0) return false;
+
+    const settled = await settleWithinDeadline(operation(), remainingMs);
+    if (settled.status === 'resolved') {
+      return true;
+    }
+    if (settled.status === 'timed_out') {
+      logCleanupFailure(action, jobId, new Error('Cleanup operation timed out'));
+      return false;
+    }
+    logCleanupFailure(action, jobId, settled.error);
+
+    if (attempt < CONTACT_CLEANUP_MAX_ATTEMPTS) {
+      const waitMs = Math.min(CONTACT_CLEANUP_RETRY_DELAY_MS, deadlineMs - Date.now());
+      if (waitMs <= 0) return false;
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, waitMs);
+      });
+    }
+  }
+  return false;
+}
+
+interface CancelApprovalArgs {
+  redis: Pick<ContactRedisApprovalManager, 'del'>;
+  approvalKey: string;
+  jobId: string;
+  approvalAttempt: Promise<unknown>;
+  stagedJob: { promote(): Promise<void>; remove(): Promise<void> } | undefined;
+}
+
+/**
+ * Wait boundedly for an in-flight approval write and confirm key deletion or
+ * staged-job removal before answering `503`.
+ */
+async function cancelUnacknowledgedApproval({
+  redis,
+  approvalKey,
+  jobId,
+  approvalAttempt,
+  stagedJob,
+}: CancelApprovalArgs): Promise<'cancelled' | 'accepted_unrevoked'> {
+  const cleanupDeadlineAt = Date.now() + CONTACT_CLEANUP_TIMEOUT_MS;
+  const lateWaitMs = Math.min(
+    CONTACT_LATE_APPROVAL_WAIT_MS,
+    Math.max(0, cleanupDeadlineAt - Date.now()),
+  );
+  const approvalSettled = await settleWithinDeadline(approvalAttempt, lateWaitMs);
+
+  if (approvalSettled.status === 'resolved' && Number(approvalSettled.value) !== 1) {
+    if (stagedJob) {
+      await runCleanupOperation('remove-staged-job', jobId, cleanupDeadlineAt, () =>
+        stagedJob.remove(),
+      );
+    }
+    return 'cancelled';
+  }
+
+  const lateApprovalConfirmed =
+    approvalSettled.status === 'resolved' && Number(approvalSettled.value) === 1;
+
+  if (approvalSettled.status === 'timed_out') {
+    void approvalAttempt
+      .then((result) =>
+        Number(result) === 1
+          ? redis
+              .del(approvalKey)
+              .catch((err: unknown) => logCleanupFailure('del-late-approval', jobId, err))
+          : undefined,
+      )
+      .catch(() => undefined);
+  }
+
+  const [keyDeleted, jobRemoved] = await Promise.all([
+    runCleanupOperation('del-approval', jobId, cleanupDeadlineAt, () => redis.del(approvalKey)),
+    stagedJob
+      ? runCleanupOperation('remove-staged-job', jobId, cleanupDeadlineAt, () => stagedJob.remove())
+      : Promise.resolve(false),
+  ]);
+
+  if (keyDeleted || jobRemoved) {
+    return 'cancelled';
+  }
+
+  if (lateApprovalConfirmed) {
+    console.warn(`Contact queue could not revoke late approval (${jobId}); acknowledging job`);
+    return 'accepted_unrevoked';
+  }
+
+  console.warn(`Contact queue non-delivery cleanup unconfirmed (${jobId})`);
+  return 'cancelled';
 }
 
 /**
@@ -223,25 +352,37 @@ export async function enqueueContactEmail(
     const message = error instanceof Error ? error.message : 'Unknown queue error';
     console.error('Could not queue a contact email:', message);
     if (!approvedInTime) {
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
       void redisTimeSnapshot.catch(() => undefined);
       if (approvalAttempt && !approvalRejectedByRedis) {
-        void redis
-          .del(approvalKey)
-          .catch((err: unknown) => logCleanupFailure('del-approval', jobId, err));
-        void approvalAttempt
-          .then((result) =>
-            Number(result) === 1
-              ? redis
-                  .del(approvalKey)
-                  .catch((err: unknown) => logCleanupFailure('del-late-approval', jobId, err))
-              : undefined,
-          )
-          .catch(() => undefined);
+        const outcome = await cancelUnacknowledgedApproval({
+          redis,
+          approvalKey,
+          jobId,
+          approvalAttempt,
+          stagedJob,
+        });
+        if (outcome === 'accepted_unrevoked') {
+          if (stagedJob) {
+            void stagedJob
+              .promote()
+              .catch((err: unknown) => logCleanupFailure('promote', jobId, err));
+          }
+          return { ok: true, jobId };
+        }
+        return { ok: false };
       }
       if (stagedJob) {
-        void stagedJob
-          .remove()
-          .catch((err: unknown) => logCleanupFailure('remove-staged-job', jobId, err));
+        const unapprovedJob = stagedJob;
+        await runCleanupOperation(
+          'remove-staged-job',
+          jobId,
+          Date.now() + CONTACT_CLEANUP_TIMEOUT_MS,
+          () => unapprovedJob.remove(),
+        );
       } else {
         void added
           .then((job) =>

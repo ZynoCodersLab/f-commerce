@@ -65,6 +65,7 @@ describe('contact queue', () => {
       return [String(Math.floor(now / 1_000)), String((now % 1_000) * 1_000)];
     });
     mocks.evalScript.mockResolvedValue(1);
+    mocks.del.mockResolvedValue(1);
   });
 
   afterEach(async () => {
@@ -384,5 +385,162 @@ describe('contact queue', () => {
       ),
     ).resolves.toBe('IGNORED');
     expect(sendBlocked).not.toHaveBeenCalled();
+  });
+
+  it('waits for late approval cleanup or transient del retry before answering 503, and never leaves an unrevoked 503 sendable (AC-15)', async () => {
+    const { processContactEmailJob } = await import('../../application/services/contact-worker.js');
+    const store = new Map<string, number | null>();
+    const redisManager = {
+      exists: async (key: string) => (store.has(key) ? 1 : 0),
+    };
+
+    // Scenario A: approval Lua succeeds before its Redis deadline, reply arrives late (> 2000ms),
+    // del cleanup is delayed by 400ms, and remove() fails. API must not return { ok: false } until
+    // DEL completes, so running the worker afterward sees IGNORED and sends nothing.
+    let capturedKey = '';
+    mocks.evalScript.mockImplementationOnce(
+      (_lua: string, _numKeys: number, key: string) =>
+        new Promise((resolve) => {
+          capturedKey = key;
+          setTimeout(() => {
+            store.set(key, null);
+            resolve(1);
+          }, 2_100);
+        }),
+    );
+    mocks.del.mockImplementationOnce(
+      (key: string) =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            store.delete(key);
+            resolve(1);
+          }, 400);
+        }),
+    );
+    const failedRemove = vi.fn(() => Promise.reject(new Error('staged remove failed')));
+    mocks.add.mockResolvedValueOnce({ promote: vi.fn(), remove: failedRemove });
+
+    let resolvedA: Awaited<ReturnType<typeof enqueueContactEmail>> | undefined;
+    const promiseA = enqueueContactEmail(SAMPLE_JOB).then((res) => {
+      resolvedA = res;
+      return res;
+    });
+
+    await vi.advanceTimersByTimeAsync(2_150);
+    // Cleanup is still in flight at 2150ms, so 503 has not been returned yet.
+    expect(resolvedA).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(400);
+    expect(await promiseA).toEqual({ ok: false });
+
+    const jobIdA = capturedKey.replace('contact-email:approved:', '');
+    const sendA = vi.fn();
+    await expect(
+      processContactEmailJob(
+        {
+          contactInboxEmail: 'support@example.com',
+          sendContactEmail: sendA,
+          isJobApproved: (id) => isContactJobApproved(redisManager, id),
+          now: () => new Date(),
+        },
+        SAMPLE_JOB,
+        1,
+        jobIdA,
+      ),
+    ).resolves.toBe('IGNORED');
+    expect(sendA).not.toHaveBeenCalled();
+
+    // Scenario B: late approval returns 1, first del fails transiently, retry succeeds -> 503 safe.
+    mocks.evalScript.mockImplementationOnce(
+      (_lua: string, _numKeys: number, key: string) =>
+        new Promise((resolve) => {
+          capturedKey = key;
+          setTimeout(() => {
+            store.set(key, null);
+            resolve(1);
+          }, 2_100);
+        }),
+    );
+    mocks.del
+      .mockRejectedValueOnce(new Error('transient ECONNRESET'))
+      .mockImplementationOnce(async (key: string) => (store.delete(key) ? 1 : 0));
+    mocks.add.mockResolvedValueOnce({
+      promote: vi.fn(),
+      remove: vi.fn(() => Promise.reject(new Error('remove failed'))),
+    });
+
+    const promiseB = enqueueContactEmail(SAMPLE_JOB);
+    await vi.advanceTimersByTimeAsync(2_250);
+    expect(await promiseB).toEqual({ ok: false });
+
+    const jobIdB = capturedKey.replace('contact-email:approved:', '');
+    const sendB = vi.fn();
+    await expect(
+      processContactEmailJob(
+        {
+          contactInboxEmail: 'support@example.com',
+          sendContactEmail: sendB,
+          isJobApproved: (id) => isContactJobApproved(redisManager, id),
+          now: () => new Date(),
+        },
+        SAMPLE_JOB,
+        1,
+        jobIdB,
+      ),
+    ).resolves.toBe('IGNORED');
+    expect(sendB).not.toHaveBeenCalled();
+
+    // Scenario C: late approval returns 1 and EVERY cancellation path (del and remove) permanently fails ->
+    // API promotes and returns { ok: true, jobId } so it never returns 503 for an email that will still send.
+    const promoteUnrevoked = vi.fn(() => Promise.resolve());
+    mocks.evalScript.mockImplementationOnce(
+      (_lua: string, _numKeys: number, key: string) =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            store.set(key, null);
+            resolve(1);
+          }, 2_100);
+        }),
+    );
+    mocks.del.mockRejectedValue(new Error('Redis down for del'));
+    mocks.add.mockResolvedValueOnce({
+      promote: promoteUnrevoked,
+      remove: vi.fn(() => Promise.reject(new Error('Redis down for remove'))),
+    });
+
+    const promiseC = enqueueContactEmail(SAMPLE_JOB);
+    await vi.advanceTimersByTimeAsync(2_250);
+    const resultC = await promiseC;
+    expect(resultC.ok).toBe(true);
+    expect(promoteUnrevoked).toHaveBeenCalledTimes(1);
+
+    // Scenario D: late eval returns 0 (deadline passed in Redis) -> confirms non-delivery without calling del().
+    mocks.del.mockClear();
+    mocks.del.mockResolvedValue(1);
+    const removeOnLateReject = vi.fn(() => Promise.resolve());
+    mocks.evalScript.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve(0), 2_100);
+        }),
+    );
+    mocks.add.mockResolvedValueOnce({ promote: vi.fn(), remove: removeOnLateReject });
+
+    const promiseD = enqueueContactEmail(SAMPLE_JOB);
+    await vi.advanceTimersByTimeAsync(2_200);
+    expect(await promiseD).toEqual({ ok: false });
+    expect(mocks.del).not.toHaveBeenCalled();
+    expect(removeOnLateReject).toHaveBeenCalledTimes(1);
+
+    // Scenario E: eval hangs indefinitely -> wait times out at late-wait budget, del & remove run, returns 503 safely.
+    const removeOnHungEval = vi.fn(() => Promise.resolve());
+    mocks.evalScript.mockImplementationOnce(() => new Promise(() => undefined));
+    mocks.add.mockResolvedValueOnce({ promote: vi.fn(), remove: removeOnHungEval });
+
+    const promiseE = enqueueContactEmail(SAMPLE_JOB);
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(await promiseE).toEqual({ ok: false });
+    expect(mocks.del).toHaveBeenCalledTimes(1);
+    expect(removeOnHungEval).toHaveBeenCalledTimes(1);
   });
 });
