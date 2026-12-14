@@ -31,7 +31,7 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 | 17  | Notifications                     | Slice 5          | planned     |
 | 18  | Invoice generation                | Slice 4          | planned     |
 | 19  | OAuth provider login              | Slice 5          | planned     |
-| 20  | Marketing site                    | Slice 3 (Launch) | in-progress |
+| 20  | Marketing site                    | Slice 3 (Launch) | done        |
 | 21  | Product variant archiving         | Slice 2          | done        |
 | 22  | Business timezone                 | Slice 1          | done        |
 | 23  | Team & staff invites              | Slice 1          | done        |
@@ -317,7 +317,7 @@ Self serve forgot password flow from the sign in screen so an owner or staff mem
 - [x] Review it (fresh model): `/check review password reset` · See [2026-12-09 b](../reviews/2026-12-09-feat-password-reset-b.md), changes requested on Kimi K3.1 Pro over Gemini 4 Neon, no blockers, 2 majors (an old password login already in flight can outlive the reset revoke, and the timeout cancellation fence is best effort), no minors or nits. Latest pass [2026-12-10](../reviews/2026-12-10-feat-password-reset.md): changes requested on Kimi K3.1 Pro over Gemini 4 Neon, both earlier majors fixed and pinned, no blockers, 1 major (late approval cleanup can still send an email after a `503`) and 1 minor (the spec does not describe the final approval protocol), no nits.
 - [x] Document it: `/document password reset`
 
-### 20. Marketing site · in-progress
+### 20. Marketing site · done
 
 A public multipage site that explains the product, builds trust, and sends visitors into sign up. The first version covers Home, Features, Pricing, About, Contact, FAQ, Customer Stories, Privacy, and Terms. The pricing page presents the plans and a sign up path while subscription billing stays deferred.
 
