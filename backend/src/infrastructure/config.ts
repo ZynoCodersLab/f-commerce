@@ -17,28 +17,54 @@ const optionalNonEmptyString = z.preprocess(
   z.string().trim().optional(),
 );
 
+const trustProxyHops = z.preprocess(
+  (value) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed === '' ? undefined : trimmed;
+  },
+  z
+    .union([z.number(), z.string().regex(/^\d+$/)])
+    .transform((value) => Number(value))
+    .pipe(z.number().int().min(0).max(10))
+    .default(1),
+);
+
+const DEFAULT_DEV_JWT_SECRET = 'super-secret-jwt-key-replace-in-production';
+const DEFAULT_DEV_JWT_REFRESH_SECRET = 'super-secret-jwt-refresh-key-replace-in-production';
+const EXAMPLE_DEV_JWT_SECRET = 'replace-with-a-long-development-secret';
+
+const INSECURE_DEV_JWT_SECRETS = new Set([
+  DEFAULT_DEV_JWT_SECRET,
+  DEFAULT_DEV_JWT_REFRESH_SECRET,
+  EXAMPLE_DEV_JWT_SECRET,
+]);
+
 /** Cloudflare Turnstile always-pass secret key used outside production when unset. */
 export const CLOUDFLARE_TEST_SECRET_KEY = '1x0000000000000000000000000000000AA';
 
 export const envSchema = z.object({
   NODE_ENV: z.string().default('development'),
   PORT: z.string().default('4000'),
+  // Number of trusted reverse proxy hops in front of Express. Use 1 for a
+  // single host proxy and 2 when a frontend proxy (such as Vercel rewrites)
+  // forwards to a second host router (such as Heroku).
+  TRUST_PROXY_HOPS: trustProxyHops,
   DATABASE_URL: z
     .string()
     .url()
     .default('postgresql://fcommerce:fcommerce@localhost:5432/fcommerce'),
   REDIS_URL: z.string().url().default('redis://localhost:6379'),
   TEST_DATABASE_URL: optionalUrl,
-  JWT_SECRET: z.string().min(32).default('super-secret-jwt-key-replace-in-production'),
-  JWT_REFRESH_SECRET: z
-    .string()
-    .min(32)
-    .default('super-secret-jwt-refresh-key-replace-in-production'),
+  JWT_SECRET: z.string().min(32).default(DEFAULT_DEV_JWT_SECRET),
+  JWT_REFRESH_SECRET: z.string().min(32).default(DEFAULT_DEV_JWT_REFRESH_SECRET),
   OAUTH_GOOGLE_CLIENT_ID: z.string().optional(),
   OAUTH_FACEBOOK_CLIENT_ID: z.string().optional(),
-  CLOUDINARY_CLOUD_NAME: z.string().default(''),
-  CLOUDINARY_API_KEY: z.string().default(''),
-  CLOUDINARY_API_SECRET: z.string().default(''),
+  R2_ENDPOINT: optionalUrl,
+  R2_ACCESS_KEY_ID: optionalNonEmptyString,
+  R2_SECRET_ACCESS_KEY: optionalNonEmptyString,
+  R2_BUCKET_NAME: optionalNonEmptyString,
+  R2_PUBLIC_BASE_URL: optionalUrl,
   CORS_ORIGINS: z.string().default('http://localhost:3000'),
   // Public origin of the web app. Invite links are built from it, so a wrong
   // value sends every invitation to the wrong place.
@@ -94,6 +120,15 @@ export function productionEmailProblems(env: {
   return problems;
 }
 
+function isLocalHostname(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  );
+}
+
 /**
  * Invite links are built from APP_ORIGIN, so a deployment that forgot it would
  * email a link nobody can open while every request still looks healthy. Require
@@ -111,15 +146,64 @@ export function productionAppOriginProblems(env: {
   } catch {
     return ['APP_ORIGIN must be a valid URL in production.'];
   }
-  if (
-    hostname === 'localhost' ||
-    hostname === '127.0.0.1' ||
-    hostname === '::1' ||
-    hostname === '[::1]'
-  ) {
+  if (isLocalHostname(hostname)) {
     return ['APP_ORIGIN must not point at localhost in production.'];
   }
   return [];
+}
+
+/**
+ * Image uploads run in the HTTP API only, so server.ts calls this check while
+ * standalone workers do not require Cloudflare R2 credentials.
+ */
+export function productionStorageProblems(env: {
+  NODE_ENV: string;
+  R2_ENDPOINT?: string;
+  R2_ACCESS_KEY_ID?: string;
+  R2_SECRET_ACCESS_KEY?: string;
+  R2_BUCKET_NAME?: string;
+  R2_PUBLIC_BASE_URL?: string;
+}): string[] {
+  if (env.NODE_ENV !== 'production') return [];
+  const problems: string[] = [];
+
+  if (!env.R2_ENDPOINT?.trim()) {
+    problems.push('R2_ENDPOINT is required in production.');
+  } else {
+    try {
+      const endpoint = new URL(env.R2_ENDPOINT);
+      if (endpoint.protocol !== 'https:' || isLocalHostname(endpoint.hostname)) {
+        problems.push('R2_ENDPOINT must be a non-localhost HTTPS URL in production.');
+      }
+    } catch {
+      problems.push('R2_ENDPOINT must be a valid URL in production.');
+    }
+  }
+
+  if (!env.R2_ACCESS_KEY_ID?.trim()) {
+    problems.push('R2_ACCESS_KEY_ID is required in production.');
+  }
+  if (!env.R2_SECRET_ACCESS_KEY?.trim()) {
+    problems.push('R2_SECRET_ACCESS_KEY is required in production.');
+  }
+  if (!env.R2_BUCKET_NAME?.trim()) {
+    problems.push('R2_BUCKET_NAME is required in production.');
+  }
+
+  if (!env.R2_PUBLIC_BASE_URL?.trim()) {
+    problems.push('R2_PUBLIC_BASE_URL is required in production.');
+  } else {
+    try {
+      const publicBase = new URL(env.R2_PUBLIC_BASE_URL);
+      if (publicBase.protocol !== 'https:' || isLocalHostname(publicBase.hostname)) {
+        problems.push('R2_PUBLIC_BASE_URL must be a non-localhost HTTPS URL in production.');
+      }
+    } catch {
+      problems.push('R2_PUBLIC_BASE_URL must be a valid URL in production.');
+    }
+  }
+
+  return problems;
 }
 
 /**
@@ -165,7 +249,40 @@ export function resolveTurnstileSecretKey(
   return CLOUDFLARE_TEST_SECRET_KEY;
 }
 
+/**
+ * Development and test environments keep built in JWT secret defaults so local
+ * setups work without manual secrets. Production must never start with those
+ * public defaults, the tracked .env.example placeholder, or identical access
+ * and refresh secrets.
+ */
+export function productionJwtSecretProblems(env: {
+  NODE_ENV: string;
+  JWT_SECRET?: string;
+  JWT_REFRESH_SECRET?: string;
+}): string[] {
+  if (env.NODE_ENV !== 'production') return [];
+  const problems: string[] = [];
+  const jwtSecret = env.JWT_SECRET?.trim() ?? '';
+  const jwtRefreshSecret = env.JWT_REFRESH_SECRET?.trim() ?? '';
+
+  if (jwtSecret.length < 32 || INSECURE_DEV_JWT_SECRETS.has(jwtSecret)) {
+    problems.push(
+      'JWT_SECRET must be set to a unique random secret (at least 32 characters) in production.',
+    );
+  }
+  if (jwtRefreshSecret.length < 32 || INSECURE_DEV_JWT_SECRETS.has(jwtRefreshSecret)) {
+    problems.push(
+      'JWT_REFRESH_SECRET must be set to a unique random secret (at least 32 characters) in production.',
+    );
+  }
+  if (jwtSecret.length >= 32 && jwtRefreshSecret.length >= 32 && jwtSecret === jwtRefreshSecret) {
+    problems.push('JWT_SECRET and JWT_REFRESH_SECRET must be different values in production.');
+  }
+  return problems;
+}
+
 const problems = [
+  ...productionJwtSecretProblems(parsed.data),
   ...productionEmailProblems(parsed.data),
   ...productionAppOriginProblems(parsed.data),
   ...productionContactInboxProblems(parsed.data),

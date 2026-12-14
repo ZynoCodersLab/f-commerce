@@ -3,6 +3,13 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 
 function startServer(port: number, env: NodeJS.ProcessEnv = {}, needsEmail = false): ChildProcess {
+  const productionDefaults: NodeJS.ProcessEnv = needsEmail
+    ? {
+        JWT_SECRET: 'prod-test-access-secret-at-least-32-chars',
+        JWT_REFRESH_SECRET: 'prod-test-refresh-secret-at-least-32-chars',
+      }
+    : {};
+
   return spawn(process.execPath, ['--import', 'tsx/esm', 'src/server.ts'], {
     env: {
       ...process.env,
@@ -12,6 +19,7 @@ function startServer(port: number, env: NodeJS.ProcessEnv = {}, needsEmail = fal
       NODE_ENV: needsEmail ? 'production' : 'test',
       RESEND_API_KEY: 're_test_key',
       EMAIL_FROM: 'F Commerce <team@example.com>',
+      ...productionDefaults,
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -167,6 +175,99 @@ describe('backend scaffold', () => {
       await expect(waitForExit(server)).resolves.toBe(1);
       expect(output).toContain('CONTACT_INBOX_EMAIL is required in production');
       expect(output).not.toContain('port 4128');
+    } finally {
+      server.kill();
+    }
+  }, 75_000);
+
+  // covers Spec 0015 AC-26 and the deployment readiness work: a production
+  // process refuses to start when the R2 media bucket is not configured, so
+  // product and logo uploads can never fail silently in production.
+  it('exits before listening when production R2 storage settings are missing', async () => {
+    const port = 4129;
+    const server = startServer(
+      port,
+      {
+        APP_ORIGIN: 'https://orderdesk.example.com',
+        CONTACT_INBOX_EMAIL: 'support@example.com',
+        TURNSTILE_SECRET_KEY: '0x4AAAAAA_live_secret',
+        R2_ENDPOINT: '',
+        R2_ACCESS_KEY_ID: '',
+        R2_SECRET_ACCESS_KEY: '',
+        R2_BUCKET_NAME: '',
+        R2_PUBLIC_BASE_URL: '',
+      },
+      true,
+    );
+
+    let output = '';
+    server.stdout?.on('data', (chunk: Buffer) => (output += chunk.toString()));
+    server.stderr?.on('data', (chunk: Buffer) => (output += chunk.toString()));
+
+    try {
+      await expect(waitForExit(server)).resolves.toBe(1);
+      expect(output).toContain('R2_ENDPOINT is required in production');
+      expect(output).toContain('R2_BUCKET_NAME is required in production');
+      expect(output).toContain('R2_PUBLIC_BASE_URL is required in production');
+      expect(output).not.toContain(`port ${port}`);
+    } finally {
+      server.kill();
+    }
+  }, 75_000);
+
+  // A localhost media origin works in development but must never ship, so a
+  // production start rejects it even when every R2 value is present.
+  it('exits before listening when the production media origin is localhost', async () => {
+    const port = 4130;
+    const server = startServer(
+      port,
+      {
+        APP_ORIGIN: 'https://orderdesk.example.com',
+        CONTACT_INBOX_EMAIL: 'support@example.com',
+        TURNSTILE_SECRET_KEY: '0x4AAAAAA_live_secret',
+        R2_PUBLIC_BASE_URL: 'http://localhost:9000/media',
+      },
+      true,
+    );
+
+    let output = '';
+    server.stdout?.on('data', (chunk: Buffer) => (output += chunk.toString()));
+    server.stderr?.on('data', (chunk: Buffer) => (output += chunk.toString()));
+
+    try {
+      await expect(waitForExit(server)).resolves.toBe(1);
+      expect(output).toContain(
+        'R2_PUBLIC_BASE_URL must be a non-localhost HTTPS URL in production',
+      );
+      expect(output).not.toContain(`port ${port}`);
+    } finally {
+      server.kill();
+    }
+  }, 75_000);
+
+  it('exits before listening when production uses default or example JWT secrets', async () => {
+    const port = 4131;
+    const server = startServer(
+      port,
+      {
+        APP_ORIGIN: 'https://orderdesk.example.com',
+        CONTACT_INBOX_EMAIL: 'support@example.com',
+        TURNSTILE_SECRET_KEY: '0x4AAAAAA_live_secret',
+        JWT_SECRET: 'super-secret-jwt-key-replace-in-production',
+        JWT_REFRESH_SECRET: 'replace-with-a-long-development-secret',
+      },
+      true,
+    );
+
+    let output = '';
+    server.stdout?.on('data', (chunk: Buffer) => (output += chunk.toString()));
+    server.stderr?.on('data', (chunk: Buffer) => (output += chunk.toString()));
+
+    try {
+      await expect(waitForExit(server)).resolves.toBe(1);
+      expect(output).toContain('JWT_SECRET must be set to a unique random secret');
+      expect(output).toContain('JWT_REFRESH_SECRET must be set to a unique random secret');
+      expect(output).not.toContain(`port ${port}`);
     } finally {
       server.kill();
     }

@@ -6,8 +6,8 @@ export interface UploadedProductImage {
 
 export interface ProductImageStorage {
   /**
-   * Upload one validated image. Product images and variant images live in
-   * separate Cloudinary folders, so the caller says which kind this is.
+   * Upload one validated image. Product images and variant images live under
+   * separate key prefixes, so the caller says which kind this is.
    */
   uploadProductImage(
     buffer: Buffer,

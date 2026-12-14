@@ -3,6 +3,7 @@ import { Redis } from 'ioredis';
 import type { Options, Store } from 'express-rate-limit';
 
 import { config } from '../../infrastructure/config.js';
+import { getRedisTlsOptions, normalizeRedisUrl } from '../../infrastructure/redis-options.js';
 import { MemoryFallbackStore } from './memory-fallback-store.js';
 
 /**
@@ -153,7 +154,9 @@ const RATE_LIMIT_COMMAND_TIMEOUT_MS = 500;
  * and prove the store falls back without waiting for a reconnect.
  */
 export function createRateLimitRedisClient(redisUrl: string): Redis {
-  return new Redis(redisUrl, {
+  const normalizedUrl = normalizeRedisUrl(redisUrl);
+  return new Redis(normalizedUrl, {
+    tls: getRedisTlsOptions(normalizedUrl),
     maxRetriesPerRequest: 1,
     enableReadyCheck: false,
     // Never queue a command while disconnected. A queued command waits for the

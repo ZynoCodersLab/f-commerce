@@ -1,10 +1,12 @@
 import type { NextConfig } from 'next';
-import { getSiteOrigin, getTurnstileSiteKey } from './src/lib/site-env';
+import { getMediaOrigin, getSiteOrigin, getTurnstileSiteKey } from './src/lib/site-env';
 
-// Validate marketing build-time origins and Turnstile site key beside API_ORIGIN
-// so production builds fail loudly when either is missing or invalid (AC-26).
+// Validate marketing build-time origins, media origin, and Turnstile site key
+// beside API_ORIGIN so production builds fail loudly when any is missing or
+// invalid (AC-26).
 getSiteOrigin();
 getTurnstileSiteKey();
+const configuredMediaOrigin = getMediaOrigin();
 
 /**
  * The API origin the browser's /api/* calls are proxied to. Read when Next
@@ -41,9 +43,6 @@ const apiOrigin = parseApiOrigin(configuredApiOrigin ?? 'http://localhost:4000')
 const isDevelopment = process.env.NODE_ENV === 'development';
 const isProduction = process.env.NODE_ENV === 'production';
 
-/** Cloudinary serves business logos and product images. */
-const CLOUDINARY_IMAGE_ORIGIN = 'https://res.cloudinary.com';
-
 /** Cloudflare Turnstile is allowed on `/contact` only (spec 0015 AC-19). */
 const CLOUDFLARE_TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
 
@@ -53,6 +52,7 @@ interface SecurityHeaderOptions {
   development: boolean;
   production: boolean;
   allowTurnstile?: boolean;
+  mediaOrigin?: string | null;
 }
 
 /**
@@ -71,6 +71,7 @@ export function buildContentSecurityPolicy({
   development,
   production,
   allowTurnstile = false,
+  mediaOrigin = configuredMediaOrigin,
 }: SecurityHeaderOptions): string {
   const scriptSrc = [
     "'self'",
@@ -78,14 +79,15 @@ export function buildContentSecurityPolicy({
     ...(development ? ["'unsafe-eval'"] : []),
     ...(allowTurnstile ? [CLOUDFLARE_TURNSTILE_ORIGIN] : []),
   ].join(' ');
+  const imgSrc = ["'self'", 'blob:', 'data:', ...(mediaOrigin ? [mediaOrigin] : [])].join(' ');
   const frameSrc = allowTurnstile ? CLOUDFLARE_TURNSTILE_ORIGIN : "'none'";
 
   const directives = [
     "default-src 'self'",
     `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline'",
-    // Blob URLs back the local onboarding logo preview.
-    `img-src 'self' blob: data: ${CLOUDINARY_IMAGE_ORIGIN}`,
+    // Blob URLs back the local onboarding logo preview; mediaOrigin serves uploaded assets.
+    `img-src ${imgSrc}`,
     "font-src 'self' data:",
     // Browser code calls this origin only; the Next server proxies /api/*.
     `connect-src 'self'${development ? ' ws: wss:' : ''}`,

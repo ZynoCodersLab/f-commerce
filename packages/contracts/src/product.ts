@@ -118,20 +118,33 @@ function editSku() {
     });
 }
 
-const CLOUDINARY_IMAGE_HOST = 'res.cloudinary.com';
+function isLocalLoopbackHost(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  );
+}
 
 /**
- * Product and variant images are Cloudinary secure URLs. A plain URL check is
- * not enough: it also accepts javascript:, data:, ftp:, and arbitrary hosts.
+ * Product and variant images must be HTTPS URLs without embedded credentials
+ * (HTTP is allowed only for local loopback hosts such as a local MinIO media
+ * origin in development). A plain URL check is not enough: it also accepts
+ * javascript:, data:, ftp:, and non-local http: URLs. When R2_PUBLIC_BASE_URL
+ * is configured, the backend also checks that the URL belongs to the configured
+ * media origin, which production requires to be a non-localhost HTTPS URL.
  */
 export const imageUrlSchema = z.string().refine((value) => {
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' && url.hostname === CLOUDINARY_IMAGE_HOST;
+    const allowedProtocol =
+      url.protocol === 'https:' || (url.protocol === 'http:' && isLocalLoopbackHost(url.hostname));
+    return allowedProtocol && url.hostname.length > 0 && url.username === '' && url.password === '';
   } catch {
     return false;
   }
-}, 'Image URL must be a Cloudinary secure URL');
+}, 'Image URL must be an HTTPS URL');
 const priceSchema = z
   .number()
   .int('Price must be a whole number')

@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   CLOUDFLARE_TEST_SITE_KEY,
   DEFAULT_SITE_ORIGIN,
+  getMediaOrigin,
   getSiteOrigin,
   getTurnstileSiteKey,
+  parseMediaOrigin,
   parseSiteOrigin,
 } from './site-env';
 
@@ -46,5 +48,36 @@ describe('site-env (AC-26)', () => {
     expect(
       getTurnstileSiteKey({ NODE_ENV: 'production', TURNSTILE_SITE_KEY: '  0x4AAAAAA_prod  ' }),
     ).toBe('0x4AAAAAA_prod');
+  });
+
+  it('normalizes MEDIA_ORIGIN to a bare origin, returns null outside production, and enforces https in production', () => {
+    expect(parseMediaOrigin('https://media.orderdesk.example.com/bucket/')).toBe(
+      'https://media.orderdesk.example.com',
+    );
+    expect(parseMediaOrigin('http://localhost:9000/media')).toBe('http://localhost:9000');
+    expect(() => parseMediaOrigin('not-a-url')).toThrow(/absolute URL/i);
+    expect(() => parseMediaOrigin('ftp://media.example.com')).toThrow(/http or https/i);
+    expect(() => parseMediaOrigin('https://user:pass@media.example.com')).toThrow(/credentials/i);
+
+    expect(getMediaOrigin({ NODE_ENV: 'development' })).toBeNull();
+    expect(getMediaOrigin({ NODE_ENV: 'test' })).toBeNull();
+    expect(
+      getMediaOrigin({ NODE_ENV: 'development', MEDIA_ORIGIN: 'https://pub-abc.r2.dev/' }),
+    ).toBe('https://pub-abc.r2.dev');
+    expect(() => getMediaOrigin({ NODE_ENV: 'production' })).toThrow(/MEDIA_ORIGIN/);
+    expect(() =>
+      getMediaOrigin({ NODE_ENV: 'production', MEDIA_ORIGIN: 'http://media.example.com' }),
+    ).toThrow(/https/i);
+    expect(
+      getMediaOrigin({ NODE_ENV: 'production', MEDIA_ORIGIN: 'https://media.example.com/' }),
+    ).toBe('https://media.example.com');
+  });
+
+  // A local object storage server speaks plain http, so development must keep
+  // the http escape hatch that production closes.
+  it('accepts an http media origin in development', () => {
+    expect(
+      getMediaOrigin({ NODE_ENV: 'development', MEDIA_ORIGIN: 'http://localhost:9000/media' }),
+    ).toBe('http://localhost:9000');
   });
 });

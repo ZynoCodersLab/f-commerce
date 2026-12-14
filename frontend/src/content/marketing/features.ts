@@ -80,7 +80,7 @@ export const FEATURES_CONTENT = {
       eyebrow: 'Products, variants & images',
       heading: 'Organise sizes, colours, and photos once so every order line stays accurate.',
       summary:
-        'Build a catalog with categories, variant matrices, and Cloudinary-hosted product photos, and pick exact variants directly inside the order form.',
+        'Build a catalog with categories, variant matrices, and cloud-hosted product photos, and pick exact variants directly inside the order form.',
       bullets: [
         'Simple items and multi-option variant matrices (size, colour, pack) with individual pricing',
         'Product image uploads stored cleanly and visible while selecting order items',

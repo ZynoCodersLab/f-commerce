@@ -49,7 +49,7 @@ import {
   VariantNotArchivedError,
   VariantNotInMatrixError,
 } from '../../domain/errors.js';
-import { detectImageType } from '../../domain/image-type.js';
+import { detectImageType, isAllowedMediaUrl } from '../../domain/image-type.js';
 import { isProductImageType, MAX_PRODUCT_IMAGE_BYTES } from '../../domain/product-image.js';
 import { isUniqueViolation } from './database-errors.js';
 
@@ -177,9 +177,12 @@ export class ProductService {
     private readonly repository: IProductRepository,
     private readonly categoryRepository: ICategoryRepository,
     private readonly imageStorage: ProductImageStorage,
+    private readonly allowedImageBaseUrl?: string,
   ) {}
 
   async create(input: ProductCreateRequest, actor: ProductActor): Promise<ProductDto> {
+    this.assertAllowedImageUrls(input.images, input.variants);
+
     const category = await this.categoryRepository.findById(input.categoryId);
     if (!category) {
       throw new ValidationError(['categoryId'], 'Category not found in this business');
@@ -298,6 +301,8 @@ export class ProductService {
     if (input.version !== product.version) {
       throw new ProductChangedError();
     }
+
+    this.assertAllowedImageUrls(input.images, input.variants);
 
     let categoryName = record.categoryName;
     if (input.categoryId !== undefined && input.categoryId !== product.categoryId) {
@@ -756,6 +761,38 @@ export class ProductService {
     } catch (error) {
       if (!uploadsHandled) await this.discardUploads([uploaded]);
       throw error;
+    }
+  }
+
+  private assertAllowedImageUrls(
+    images?: string[],
+    variants?: { imageUrl?: string | null }[],
+  ): void {
+    const baseUrl = this.allowedImageBaseUrl;
+    if (!baseUrl) {
+      return;
+    }
+
+    if (images) {
+      for (const imageUrl of images) {
+        if (!isAllowedMediaUrl(imageUrl, baseUrl)) {
+          throw new ValidationError(
+            ['images'],
+            'Image URL must belong to the configured media origin',
+          );
+        }
+      }
+    }
+
+    if (variants) {
+      for (const variant of variants) {
+        if (variant.imageUrl && !isAllowedMediaUrl(variant.imageUrl, baseUrl)) {
+          throw new ValidationError(
+            ['variants'],
+            'Variant image URL must belong to the configured media origin',
+          );
+        }
+      }
     }
   }
 

@@ -1,7 +1,7 @@
 import { IAuthRepository } from '../../domain/repositories/auth.repository.js';
 import { IBusinessRepository } from '../../domain/repositories/business.repository.js';
 import { Business, Currency } from '../../domain/entities/business.entity.js';
-import { CloudinaryService } from '../../infrastructure/services/cloudinary.service.js';
+import type { BusinessLogoStorage } from '../ports/business-logo-storage.js';
 import { BadRequestError } from '../../domain/errors.js';
 
 export interface AddressData {
@@ -23,7 +23,7 @@ export interface BusinessUpdateData {
 export class BusinessService {
   constructor(
     private readonly businessRepository: IBusinessRepository,
-    private readonly cloudinaryService: CloudinaryService,
+    private readonly logoStorage: BusinessLogoStorage,
     private readonly authRepository?: Pick<IAuthRepository, 'findUserById'>,
   ) {}
 
@@ -88,7 +88,7 @@ export class BusinessService {
   }
 
   async uploadLogo(businessId: string, imageBuffer: Buffer): Promise<{ logoUrl: string }> {
-    const result = await this.cloudinaryService.uploadImage(imageBuffer, businessId);
-    return { logoUrl: result.secure_url };
+    const result = await this.logoStorage.uploadBusinessLogo(imageBuffer, businessId);
+    return { logoUrl: result.url };
   }
 }

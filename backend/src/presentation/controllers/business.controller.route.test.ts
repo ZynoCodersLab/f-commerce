@@ -39,8 +39,8 @@ vi.mock('../../application/services/business.service.js', () => ({
   }),
 }));
 
-// Mock Cloudinary service
-vi.mock('../../infrastructure/services/cloudinary.service.js');
+// Mock object storage service
+vi.mock('../../infrastructure/services/r2-storage.service.js');
 
 // Mock the Drizzle repositories
 vi.mock('../../infrastructure/database/drizzle/repositories/auth.repository.js');
@@ -203,7 +203,7 @@ describe('Business Controller - Onboarding Gate', () => {
 
     // Gate should not have run for /logo
     expect(getBusinessMock).not.toHaveBeenCalled();
-    // The upload should have been attempted (may fail at Cloudinary mock, but gate passed)
+    // The upload should have been attempted (may fail at storage mock, but gate passed)
     expect(uploadLogoMock).toHaveBeenCalled();
   });
 });
@@ -1215,9 +1215,9 @@ describe('Business Controller - POST /logo', () => {
     expect(uploadLogoMock).toHaveBeenCalled();
   });
 
-  // covers AC-3: Cloudinary failure returns 502
-  it('returns 502 when Cloudinary upload fails', async () => {
-    uploadLogoMock.mockRejectedValueOnce(new Error('Cloudinary quota exceeded'));
+  // covers AC-3: object storage failure returns 502
+  it('returns 502 when image storage upload fails', async () => {
+    uploadLogoMock.mockRejectedValueOnce(new Error('R2 bucket unavailable'));
 
     const pngBuffer = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
 
@@ -1227,10 +1227,10 @@ describe('Business Controller - POST /logo', () => {
       .attach('image', pngBuffer, 'logo.png');
 
     expect(res.status).toBe(502);
-    expect(res.body.error).toBe('Cloudinary upload failed');
+    expect(res.body.error).toBe('Image upload failed');
   });
 
-  // A persistence or audit failure is not a Cloudinary outage, so it must not
+  // A persistence or audit failure is not a storage outage, so it must not
   // borrow the upload error response.
   it('returns 500 when persisting the uploaded logo fails', async () => {
     uploadLogoMock.mockResolvedValueOnce({ logoUrl: 'https://cdn.example.com/logo.png' });

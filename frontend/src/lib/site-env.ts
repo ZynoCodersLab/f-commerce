@@ -60,3 +60,53 @@ export function getTurnstileSiteKey(env: NodeJS.ProcessEnv = process.env): strin
 
   return configured;
 }
+
+/**
+ * Validates that MEDIA_ORIGIN is an absolute http or https URL without
+ * embedded credentials and returns its bare origin for Content-Security-Policy
+ * `img-src`.
+ */
+export function parseMediaOrigin(value: string): string {
+  const trimmed = value.trim();
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new Error(`MEDIA_ORIGIN must be an absolute URL. Received: "${value}"`);
+  }
+
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`MEDIA_ORIGIN must use http or https. Received: "${value}"`);
+  }
+
+  if (url.username || url.password) {
+    throw new Error('MEDIA_ORIGIN must not include embedded credentials.');
+  }
+
+  return url.origin;
+}
+
+/**
+ * Reads and validates MEDIA_ORIGIN from the environment. Fails loudly in
+ * production builds when missing, non-HTTPS, or invalid; returns null outside
+ * production when unset so local development without remote uploads still runs.
+ */
+export function getMediaOrigin(env: NodeJS.ProcessEnv = process.env): string | null {
+  const configured = env.MEDIA_ORIGIN?.trim();
+
+  if (!configured) {
+    if (env.NODE_ENV === 'production') {
+      throw new Error(
+        'MEDIA_ORIGIN must be set to the public media origin for a production build.',
+      );
+    }
+    return null;
+  }
+
+  const origin = parseMediaOrigin(configured);
+  if (env.NODE_ENV === 'production' && !origin.startsWith('https://')) {
+    throw new Error(`MEDIA_ORIGIN must use https in production. Received: "${configured}"`);
+  }
+
+  return origin;
+}

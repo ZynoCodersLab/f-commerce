@@ -3,7 +3,11 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import helmet from 'helmet';
-import { config, productionTurnstileProblems } from './infrastructure/config.js';
+import {
+  config,
+  productionStorageProblems,
+  productionTurnstileProblems,
+} from './infrastructure/config.js';
 import {
   closeDatabase,
   verifyDatabaseConnection,
@@ -46,10 +50,10 @@ const app = express();
 const port = Number(config.PORT);
 const shutdownTimeoutMs = 10_000;
 
-// TLS terminates at the host's proxy on every supported platform, so trust a
-// single hop to keep req.ip and req.protocol honest. Raise it if a CDN also
-// fronts the host.
-app.set('trust proxy', 1);
+// Trust the configured number of reverse proxy hops so req.ip and req.protocol
+// reflect the real client instead of an upstream router or frontend rewrite
+// proxy (use TRUST_PROXY_HOPS=2 for Vercel -> Heroku).
+app.set('trust proxy', config.TRUST_PROXY_HOPS);
 app.use(helmet());
 // Set AC-15 headers ahead of JSON parsing and global rate limiting so every
 // password reset and contact response carries them, including 400/413/429 early exits.
@@ -147,9 +151,12 @@ function installShutdownHandlers(server: Server): void {
 }
 
 async function startServer(): Promise<void> {
-  const turnstileProblems = productionTurnstileProblems(config);
-  if (turnstileProblems.length > 0) {
-    console.error('Invalid environment variables:', turnstileProblems.join(' '));
+  const startupProblems = [
+    ...productionTurnstileProblems(config),
+    ...productionStorageProblems(config),
+  ];
+  if (startupProblems.length > 0) {
+    console.error('Invalid environment variables:', startupProblems.join(' '));
     process.exit(1);
   }
 

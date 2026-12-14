@@ -34,7 +34,8 @@ The app is host agnostic and must build and run on any Node.js 24 platform: a ma
 - Install from the repository root with `npm ci`.
 - Build and start this workspace: `npm run build --workspace @f-commerce/frontend`, then `npm run start --workspace @f-commerce/frontend` (`next start`). The workspace `prebuild` script builds `packages/contracts` first, so no separate contracts step is needed.
 - Set `API_ORIGIN` to the deployed API origin. The Next.js server proxies `/api/*` to it, so the browser only ever calls this app's own origin and no CORS or public API URL is involved. A production build fails when it is unset or is not an absolute `http` or `https` URL.
+- Set `SITE_ORIGIN` to the public frontend origin for metadata, canonical URLs, sitemap entries, and robots output. Set `TURNSTILE_SITE_KEY` to the public key paired with the API's Turnstile secret. Set `MEDIA_ORIGIN` to the public HTTPS media origin (for example your Cloudflare R2 custom domain `https://media.example.com`) so Content-Security-Policy `img-src` allows uploaded logos and product photos. All three are required for production builds.
 - There is no dedicated health route; point the platform probe at `/`.
-- No provider-specific config file belongs in the repository. If your host asks for a project root or install directory, point it at `frontend` and install from the repository root.
+- No Vercel config file is needed. Import the repository, set Vercel's Root Directory to `frontend`, keep the default Next.js commands, and include source files outside that directory for the shared contracts workspace.
 
-See the [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for host specific details.
+For the complete Vercel, Heroku, Aiven for Valkey, and Cloudflare R2 procedure, see [`docs/deployment.md`](../docs/deployment.md). See the [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for general framework details.

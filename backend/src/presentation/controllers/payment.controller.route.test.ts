@@ -272,8 +272,8 @@ async function removeFailingAuditTrigger(): Promise<void> {
 
 function migrationScratchUrl(name: string): { adminUrl: string; targetUrl: string } {
   const base =
-    process.env.TEST_DATABASE_URL ??
-    process.env.DATABASE_URL ??
+    process.env.TEST_DATABASE_URL ||
+    process.env.DATABASE_URL ||
     'postgresql://postgres:local@localhost:5432/f-commerce-test';
   const target = new URL(base);
   target.pathname = `/${name}`;

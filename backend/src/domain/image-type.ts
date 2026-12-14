@@ -1,3 +1,12 @@
+export type SupportedImageMimeType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
+
+const IMAGE_EXTENSIONS: Record<SupportedImageMimeType, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+};
+
 /**
  * Detect image type by inspecting magic bytes at the start of the buffer.
  * This is more reliable than trusting the Content-Type header, which is
@@ -6,7 +15,7 @@
  * Returns the detected MIME type or null if the buffer does not match a
  * supported image format.
  */
-export function detectImageType(buffer: Buffer): string | null {
+export function detectImageType(buffer: Buffer): SupportedImageMimeType | null {
   // JPEG: starts with FF D8 FF (3 bytes minimum)
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
     return 'image/jpeg';
@@ -45,4 +54,45 @@ export function detectImageType(buffer: Buffer): string | null {
   }
 
   return null;
+}
+
+export function imageExtensionForMimeType(mimeType: SupportedImageMimeType): string {
+  return IMAGE_EXTENSIONS[mimeType];
+}
+
+function isLocalHostname(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  );
+}
+
+/**
+ * Verify that an image URL belongs to the configured media base URL (same
+ * origin, and matching path prefix when the base URL includes a path). Non
+ * local origins require HTTPS; local loopback origins also allow HTTP for
+ * local object storage emulators in development.
+ */
+export function isAllowedMediaUrl(value: string, publicBaseUrl: string): boolean {
+  try {
+    const url = new URL(value);
+    const base = new URL(publicBaseUrl);
+    const allowedProtocol =
+      base.protocol === 'https:' || (base.protocol === 'http:' && isLocalHostname(base.hostname));
+    if (!allowedProtocol || url.origin !== base.origin) {
+      return false;
+    }
+    if (url.username !== '' || url.password !== '') {
+      return false;
+    }
+    const basePath = base.pathname.replace(/\/+$/, '');
+    if (basePath === '') {
+      return url.pathname.length > 1;
+    }
+    return url.pathname.startsWith(`${basePath}/`) && url.pathname.length > basePath.length + 1;
+  } catch {
+    return false;
+  }
 }

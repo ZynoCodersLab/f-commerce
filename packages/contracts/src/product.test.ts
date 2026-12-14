@@ -64,23 +64,52 @@ describe('product contracts', () => {
         ...baseProduct,
         images: Array.from(
           { length: 6 },
-          (_, index) => `https://res.cloudinary.com/demo/image/upload/${index}.png`,
+          (_, index) => `https://media.example.com/products/biz-1/${index}.png`,
         ),
       }).success,
     ).toBe(false);
   });
 
-  it('accepts only Cloudinary secure image URLs', () => {
+  it('accepts HTTPS image URLs and local loopback HTTP URLs without embedded credentials', () => {
     expect(
-      imageUrlSchema.safeParse('https://res.cloudinary.com/demo/image/upload/tee.png').success,
+      imageUrlSchema.safeParse('https://media.example.com/products/biz-1/tee.png').success,
+    ).toBe(true);
+    expect(
+      imageUrlSchema.safeParse('https://pub-1234567890abcdef.r2.dev/products/biz-1/tee.png')
+        .success,
+    ).toBe(true);
+    expect(
+      imageUrlSchema.safeParse('http://localhost:9000/media/products/biz-1/tee.png').success,
+    ).toBe(true);
+    expect(
+      imageUrlSchema.safeParse('http://127.0.0.1:9000/media/products/biz-1/tee.png').success,
     ).toBe(true);
     expect(imageUrlSchema.safeParse('javascript:alert(1)').success).toBe(false);
     expect(imageUrlSchema.safeParse('data:text/html,<script>alert(1)</script>').success).toBe(
       false,
     );
     expect(imageUrlSchema.safeParse('ftp://example.com/tee.png').success).toBe(false);
-    expect(imageUrlSchema.safeParse('https://evil.example/tee.png').success).toBe(false);
-    expect(imageUrlSchema.safeParse('http://res.cloudinary.com/demo/tee.png').success).toBe(false);
+    expect(imageUrlSchema.safeParse('http://media.example.com/products/tee.png').success).toBe(
+      false,
+    );
+    expect(
+      imageUrlSchema.safeParse('https://user:pass@media.example.com/products/tee.png').success,
+    ).toBe(false);
+    expect(imageUrlSchema.safeParse('http://user:pass@localhost:9000/media/tee.png').success).toBe(
+      false,
+    );
+    expect(imageUrlSchema.safeParse('').success).toBe(false);
+    expect(imageUrlSchema.safeParse('https://').success).toBe(false);
+  });
+
+  // The contract only proves the URL is safe to render as an image source. It
+  // accepts any HTTPS host on purpose, and the product service narrows the URL
+  // to the configured media origin.
+  it('does not restrict the image host, leaving the media origin check to the service', () => {
+    expect(imageUrlSchema.safeParse('https://evil.example/products/tee.png').success).toBe(true);
+    expect(
+      imageUrlSchema.safeParse('https://evil.example/media.example.com/products/tee.png').success,
+    ).toBe(true);
   });
 
   it('measures text limits after trimming', () => {

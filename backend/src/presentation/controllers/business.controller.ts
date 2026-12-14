@@ -5,7 +5,7 @@ import { requireAuth, requireBusinessRole } from '../middlewares/auth.middleware
 import { uploadRateLimiter } from '../middlewares/rate-limit.middleware.js';
 import { DrizzleAuthRepository } from '../../infrastructure/database/drizzle/repositories/auth.repository.js';
 import { DrizzleBusinessRepository } from '../../infrastructure/database/drizzle/repositories/business.repository.js';
-import { CloudinaryService } from '../../infrastructure/services/cloudinary.service.js';
+import { R2StorageService } from '../../infrastructure/services/r2-storage.service.js';
 import { detectImageType } from '../../domain/image-type.js';
 import {
   BusinessProfileSchema,
@@ -43,8 +43,8 @@ export const businessRouter = Router();
 
 const businessRepository = new DrizzleBusinessRepository();
 const authRepository = new DrizzleAuthRepository();
-const cloudinaryService = new CloudinaryService();
-const businessService = new BusinessService(businessRepository, cloudinaryService, authRepository);
+const storageService = new R2StorageService();
+const businessService = new BusinessService(businessRepository, storageService, authRepository);
 
 businessRouter.use(requireAuth);
 
@@ -289,7 +289,7 @@ businessRouter.post(
       return;
     }
 
-    // Only the Cloudinary call maps to a 502. A persistence or audit failure is
+    // Only the object storage call maps to a 502. A persistence or audit failure is
     // a server error, so it goes to the global handler instead of claiming the
     // upload failed.
     let logoUrl: string;
@@ -298,7 +298,7 @@ businessRouter.post(
       logoUrl = result.logoUrl;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';
-      res.status(502).json({ error: 'Cloudinary upload failed', message });
+      res.status(502).json({ error: 'Image upload failed', message });
       return;
     }
 

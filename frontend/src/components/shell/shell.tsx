@@ -174,7 +174,7 @@ function AppLogo({
 function BusinessLogo({ logoUrl, name }: { logoUrl: string | null; name: string }) {
   if (logoUrl) {
     return (
-      // Cloudinary already serves the stored asset from its CDN; keep the
+      // Object storage already serves the stored asset over HTTPS; keep the
       // URL as-is instead of proxying it through the image optimizer.
       <Image
         alt=""

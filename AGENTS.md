@@ -4,7 +4,7 @@
 
 - **Language and runtime**: TypeScript, Node.js 24 LTS
 - **Framework**: Next.js app router, Express
-- **Key dependencies**: PostgreSQL with Drizzle ORM, JWT authentication, BullMQ with Redis, Cloudinary, Cloudflare Turnstile and Resend on the public contact form
+- **Key dependencies**: PostgreSQL with Drizzle ORM, JWT authentication, BullMQ with Redis, Cloudflare R2 (S3-compatible object storage), Cloudflare Turnstile and Resend on the public contact form
 - **Package manager**: npm 11 with npm workspaces
 
 ## Build approach
@@ -40,7 +40,7 @@ Stored in `docs/specs/`. Newer specs use a folder per feature: `docs/specs/NNNN-
 
 Host agnostic. The frontend and the API deploy as two independent services to any Node.js 24 platform: a managed PaaS, a container host, or a plain VM, with no code change between them.
 
-- Use no host-specific APIs, config files, build hooks, or SDKs.
+- Keep application code free of host-specific APIs, build hooks, and SDKs. The root `Procfile` is the approved minimal host-specific config exception for Heroku's web, worker, and release processes; provider values still live in host settings. See [`docs/deployment.md`](docs/deployment.md).
 - Read every host value (port, public origin, database URL, secrets, service URLs) from a validated environment variable. Never hardcode a host name.
 - The browser calls the frontend origin only. The Next.js server proxies `/api/*` to `API_ORIGIN`, so no CORS and no `NEXT_PUBLIC_` variable is needed in production. The refresh cookie is host only and `SameSite=Strict` on that origin, so browser code must never call the API host directly; that path would need `SameSite=None`, a secure cookie, and CSRF protection.
 - A host builds only the application workspace, then runs that workspace's `start` script. Each application's `prebuild` builds `packages/contracts` first, so no host runs a separate contracts build step.

@@ -303,4 +303,45 @@ describe('rate limiting', () => {
       .send({});
     expect(contactSlash.status).toBe(202);
   });
+
+  it('isolates distinct visitors behind a two-hop proxy chain when trust proxy is 2', async () => {
+    const twoHopApp = express();
+    twoHopApp.set('trust proxy', 2);
+    twoHopApp.use(express.json());
+    twoHopApp.post('/register', registerRateLimiter, (_request, response) => {
+      response.status(201).json({ ok: true });
+    });
+
+    const twoHopServer = twoHopApp.listen(0);
+    const sharedVercelEgressIp = uniqueIp();
+    const firstVisitorIp = uniqueIp();
+    const secondVisitorIp = uniqueIp();
+
+    try {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const response = await request(twoHopServer)
+          .post('/register')
+          .set('X-Forwarded-For', `${firstVisitorIp}, ${sharedVercelEgressIp}`)
+          .send({});
+        expect(response.status).toBe(201);
+      }
+
+      const firstVisitorBlocked = await request(twoHopServer)
+        .post('/register')
+        .set('X-Forwarded-For', `${firstVisitorIp}, ${sharedVercelEgressIp}`)
+        .send({});
+      expect(firstVisitorBlocked.status).toBe(429);
+
+      // A different visitor sharing the same Vercel egress IP keeps their own bucket.
+      const secondVisitor = await request(twoHopServer)
+        .post('/register')
+        .set('X-Forwarded-For', `${secondVisitorIp}, ${sharedVercelEgressIp}`)
+        .send({});
+      expect(secondVisitor.status).toBe(201);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        twoHopServer.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
 });

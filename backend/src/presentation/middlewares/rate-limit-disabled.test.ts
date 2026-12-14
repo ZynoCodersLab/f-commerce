@@ -99,6 +99,8 @@ describe('rate limiter escape hatch', () => {
     // invite origin, and a contact inbox, and the limiter is loaded through the
     // same config module.
     vi.stubEnv('APP_ORIGIN', 'https://shop.example.com');
+    vi.stubEnv('JWT_SECRET', 'prod-test-access-secret-at-least-32-chars');
+    vi.stubEnv('JWT_REFRESH_SECRET', 'prod-test-refresh-secret-at-least-32-chars');
     vi.stubEnv('RESEND_API_KEY', 're_test_key');
     vi.stubEnv('EMAIL_FROM', 'F Commerce <team@example.com>');
     vi.stubEnv('CONTACT_INBOX_EMAIL', 'support@example.com');
