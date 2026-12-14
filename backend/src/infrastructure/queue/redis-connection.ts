@@ -1,5 +1,6 @@
 import { Redis } from 'ioredis';
 import { config } from '../config.js';
+import { getRedisTlsOptions, normalizeRedisUrl } from '../redis-options.js';
 
 /**
  * A connection for BullMQ. Background work may block for as long as a job
@@ -12,7 +13,9 @@ import { config } from '../config.js';
  *   clients).
  */
 export function createRedisConnection(role: 'producer' | 'events' | 'worker'): Redis {
-  const connection = new Redis(config.REDIS_URL, {
+  const redisUrl = normalizeRedisUrl(config.REDIS_URL);
+  const connection = new Redis(redisUrl, {
+    tls: getRedisTlsOptions(redisUrl),
     maxRetriesPerRequest: null,
     enableReadyCheck: false,
     connectionName: `f-commerce-invites-${role}`,

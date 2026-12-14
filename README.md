@@ -103,15 +103,15 @@ f-commerce/
 
 All supported environment variables are documented in [`backend/.env.example`](backend/.env.example) and [`frontend/.env.example`](frontend/.env.example).
 
-| Workspace  | Key Variable(s)                                                        | Notes                                                                               |
-| ---------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `frontend` | `API_ORIGIN`                                                           | Express API base URL proxied by Next.js for `/api/*` requests.                      |
-| `backend`  | `PORT`, `NODE_ENV`, `DATABASE_URL`, `REDIS_URL`                        | Core runtime, Postgres connection (keep TLS params like `?sslmode=require`), Redis. |
-| `backend`  | `JWT_SECRET`, `JWT_REFRESH_SECRET`                                     | Signing secrets for 15-minute access tokens and 7-day refresh tokens.               |
-| `backend`  | `APP_ORIGIN`, `CORS_ORIGINS`                                           | Public app origin used to build invite links; CORS origins when needed.             |
-| `backend`  | `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO`                       | Required in `NODE_ENV=production` on both API and worker (`EMAIL_FROM` verified).   |
-| `backend`  | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Cloudinary credentials for product images and business logos.                       |
-| `backend`  | `TEST_DATABASE_URL`, `RATE_LIMIT_DISABLED`                             | Optional test DB override and non-production E2E rate-limit escape hatch.           |
+| Workspace  | Key Variable(s)                                                        | Notes                                                                                                             |
+| ---------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `frontend` | `API_ORIGIN`                                                           | Express API base URL proxied by Next.js for `/api/*` requests.                                                    |
+| `backend`  | `PORT`, `NODE_ENV`, `DATABASE_URL`, `REDIS_URL`                        | Core runtime, managed Postgres and Redis. On Heroku, keep `DATABASE_URL` unchanged and set `PGSSLMODE=no-verify`. |
+| `backend`  | `JWT_SECRET`, `JWT_REFRESH_SECRET`                                     | Signing secrets for 15-minute access tokens and 7-day refresh tokens.                                             |
+| `backend`  | `APP_ORIGIN`, `CORS_ORIGINS`                                           | Public app origin used to build invite links; CORS origins when needed.                                           |
+| `backend`  | `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO`                       | Required in `NODE_ENV=production` on both API and worker (`EMAIL_FROM` verified).                                 |
+| `backend`  | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Cloudinary credentials for product images and business logos.                                                     |
+| `backend`  | `TEST_DATABASE_URL`, `RATE_LIMIT_DISABLED`                             | Optional test DB override and non-production E2E rate-limit escape hatch.                                         |
 
 ## Common Scripts & Testing
 
@@ -140,13 +140,15 @@ All supported environment variables are documented in [`backend/.env.example`](b
 
 ## Deployment
 
-The system is host-agnostic and deploys as **three independent Node.js 24 processes** to any PaaS, container host, or VM with no platform-specific configuration:
+The application code is host-agnostic and deploys as **three independent Node.js 24 processes** to a PaaS, container host, or VM:
 
 1. **Frontend** (`@f-commerce/frontend`): `npm run build` then `npm run start`
 2. **Backend API** (`@f-commerce/backend`): `npm run build` then `npm run start` (exposes an unauthenticated, dependency-free `GET /health` probe)
 3. **Invite Worker** (`@f-commerce/backend`): `npm run build` then `npm run start:worker`
 
-Each application's `prebuild` script builds `@f-commerce/contracts` automatically. For detailed deployment notes, see [`frontend/README.md`](frontend/README.md), [`backend/README.md`](backend/README.md), and [`docs/specs/0009-team-staff-invites/deployment.md`](docs/specs/0009-team-staff-invites/deployment.md).
+Each application's `prebuild` script builds `@f-commerce/contracts` automatically. The root `Procfile` is the approved minimal provider-specific exception for Heroku's web, worker, and release processes.
+
+For the complete Vercel, Heroku, and Aiven for Valkey setup, environment, release, and smoke-test procedure, see [`docs/deployment.md`](docs/deployment.md). Workspace notes are in [`frontend/README.md`](frontend/README.md) and [`backend/README.md`](backend/README.md); invite-specific operating notes are in [`docs/specs/0009-team-staff-invites/deployment.md`](docs/specs/0009-team-staff-invites/deployment.md).
 
 ## Documentation
 
