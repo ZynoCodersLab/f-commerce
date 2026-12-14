@@ -82,7 +82,7 @@ Set all config vars before the first deployment. Uppercase placeholders below mu
 | `TEST_DATABASE_URL`    | Leave unset in production                                                   |
 | `PORT`                 | Leave unset; Heroku supplies it                                             |
 
-`NODE_BUILD_FLAGS` is essential in this monorepo. Heroku appends it to the root build command, so only the backend workspace and its shared contracts dependency build. Without it, Heroku also tries to build the frontend and needs frontend build variables.
+`NODE_BUILD_FLAGS` is essential in this monorepo. The root `build` script passes it to `npm run build`, so with `--workspace @f-commerce/backend` only the backend workspace and its shared contracts dependency build. Without it, Heroku also tries to build the frontend and needs frontend build variables.
 
 The nonsecret settings can be applied together:
 
@@ -188,7 +188,7 @@ A Heroku rollback does not roll back database migrations or data. Keep the pre-r
 From the repository root, install with `npm ci`. Build the backend exactly as Heroku does:
 
 ```bash
-npm run build --workspaces --if-present --workspace @f-commerce/backend
+NODE_BUILD_FLAGS="--workspace @f-commerce/backend" npm run build
 ```
 
 Build the frontend with nonsecret public placeholders for its required origins and site key:

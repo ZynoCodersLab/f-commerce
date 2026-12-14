@@ -14,7 +14,7 @@
   },
   "scripts": {
     "dev": "concurrently -k -n frontend,backend,worker -c blue,green,magenta \"npm run dev --workspace @f-commerce/frontend\" \"npm run dev --workspace @f-commerce/backend\" \"npm run dev:worker --workspace @f-commerce/backend\"",
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present $NODE_BUILD_FLAGS",
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
