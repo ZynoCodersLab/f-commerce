@@ -5,6 +5,7 @@ import {
   productionAppOriginProblems,
   productionContactInboxProblems,
   productionEmailProblems,
+  productionJwtSecretProblems,
   productionStorageProblems,
   productionTurnstileProblems,
   resolveTurnstileSecretKey,
@@ -445,5 +446,78 @@ describe('production R2 storage requirements', () => {
     expect(productionStorageProblems(validStorage)).toEqual([]);
     expect(productionStorageProblems({ NODE_ENV: 'development' })).toEqual([]);
     expect(productionStorageProblems({ NODE_ENV: 'test' })).toEqual([]);
+  });
+});
+
+describe('production JWT secret requirements', () => {
+  const validSecret = 'x'.repeat(32);
+  const validRefreshSecret = 'y'.repeat(32);
+
+  it('rejects built-in development defaults and .env.example placeholders in production', () => {
+    const parsedDefaults = envSchema.parse({ NODE_ENV: 'production' });
+    expect(productionJwtSecretProblems(parsedDefaults)).toEqual([
+      'JWT_SECRET must be set to a unique random secret (at least 32 characters) in production.',
+      'JWT_REFRESH_SECRET must be set to a unique random secret (at least 32 characters) in production.',
+    ]);
+
+    expect(
+      productionJwtSecretProblems({
+        NODE_ENV: 'production',
+        JWT_SECRET: 'replace-with-a-long-development-secret',
+        JWT_REFRESH_SECRET: validRefreshSecret,
+      }),
+    ).toEqual([
+      'JWT_SECRET must be set to a unique random secret (at least 32 characters) in production.',
+    ]);
+  });
+
+  it('rejects identical access and refresh secrets or short whitespace-padded values in production', () => {
+    expect(
+      productionJwtSecretProblems({
+        NODE_ENV: 'production',
+        JWT_SECRET: validSecret,
+        JWT_REFRESH_SECRET: validSecret,
+      }),
+    ).toEqual(['JWT_SECRET and JWT_REFRESH_SECRET must be different values in production.']);
+
+    expect(
+      productionJwtSecretProblems({
+        NODE_ENV: 'production',
+        JWT_SECRET: '   '.repeat(12),
+        JWT_REFRESH_SECRET: validRefreshSecret,
+      }),
+    ).toEqual([
+      'JWT_SECRET must be set to a unique random secret (at least 32 characters) in production.',
+    ]);
+  });
+
+  it('accepts distinct 32+ character secrets in production and skips outside production', () => {
+    expect(
+      productionJwtSecretProblems({
+        NODE_ENV: 'production',
+        JWT_SECRET: validSecret,
+        JWT_REFRESH_SECRET: validRefreshSecret,
+      }),
+    ).toEqual([]);
+    expect(productionJwtSecretProblems(envSchema.parse({ NODE_ENV: 'development' }))).toEqual([]);
+    expect(productionJwtSecretProblems(envSchema.parse({ NODE_ENV: 'test' }))).toEqual([]);
+  });
+});
+
+describe('TRUST_PROXY_HOPS parsing', () => {
+  it('defaults to 1 when omitted or blank and accepts non-negative integer hop counts', () => {
+    expect(envSchema.parse({}).TRUST_PROXY_HOPS).toBe(1);
+    expect(envSchema.parse({ TRUST_PROXY_HOPS: '' }).TRUST_PROXY_HOPS).toBe(1);
+    expect(envSchema.parse({ TRUST_PROXY_HOPS: '   ' }).TRUST_PROXY_HOPS).toBe(1);
+    expect(envSchema.parse({ TRUST_PROXY_HOPS: '0' }).TRUST_PROXY_HOPS).toBe(0);
+    expect(envSchema.parse({ TRUST_PROXY_HOPS: '2' }).TRUST_PROXY_HOPS).toBe(2);
+    expect(envSchema.parse({ TRUST_PROXY_HOPS: ' 2 ' }).TRUST_PROXY_HOPS).toBe(2);
+  });
+
+  it('rejects negative, fractional, non-numeric, or out-of-range hop counts', () => {
+    expect(envSchema.safeParse({ TRUST_PROXY_HOPS: '-1' }).success).toBe(false);
+    expect(envSchema.safeParse({ TRUST_PROXY_HOPS: '1.5' }).success).toBe(false);
+    expect(envSchema.safeParse({ TRUST_PROXY_HOPS: 'abc' }).success).toBe(false);
+    expect(envSchema.safeParse({ TRUST_PROXY_HOPS: '11' }).success).toBe(false);
   });
 });

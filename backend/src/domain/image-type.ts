@@ -60,15 +60,28 @@ export function imageExtensionForMimeType(mimeType: SupportedImageMimeType): str
   return IMAGE_EXTENSIONS[mimeType];
 }
 
+function isLocalHostname(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  );
+}
+
 /**
  * Verify that an image URL belongs to the configured media base URL (same
- * origin, and matching path prefix when the base URL includes a path).
+ * origin, and matching path prefix when the base URL includes a path). Non
+ * local origins require HTTPS; local loopback origins also allow HTTP for
+ * local object storage emulators in development.
  */
 export function isAllowedMediaUrl(value: string, publicBaseUrl: string): boolean {
   try {
     const url = new URL(value);
     const base = new URL(publicBaseUrl);
-    if (url.protocol !== 'https:' || url.origin !== base.origin) {
+    const allowedProtocol =
+      base.protocol === 'https:' || (base.protocol === 'http:' && isLocalHostname(base.hostname));
+    if (!allowedProtocol || url.origin !== base.origin) {
       return false;
     }
     if (url.username !== '' || url.password !== '') {

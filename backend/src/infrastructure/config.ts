@@ -17,23 +17,47 @@ const optionalNonEmptyString = z.preprocess(
   z.string().trim().optional(),
 );
 
+const trustProxyHops = z.preprocess(
+  (value) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed === '' ? undefined : trimmed;
+  },
+  z
+    .union([z.number(), z.string().regex(/^\d+$/)])
+    .transform((value) => Number(value))
+    .pipe(z.number().int().min(0).max(10))
+    .default(1),
+);
+
+const DEFAULT_DEV_JWT_SECRET = 'super-secret-jwt-key-replace-in-production';
+const DEFAULT_DEV_JWT_REFRESH_SECRET = 'super-secret-jwt-refresh-key-replace-in-production';
+const EXAMPLE_DEV_JWT_SECRET = 'replace-with-a-long-development-secret';
+
+const INSECURE_DEV_JWT_SECRETS = new Set([
+  DEFAULT_DEV_JWT_SECRET,
+  DEFAULT_DEV_JWT_REFRESH_SECRET,
+  EXAMPLE_DEV_JWT_SECRET,
+]);
+
 /** Cloudflare Turnstile always-pass secret key used outside production when unset. */
 export const CLOUDFLARE_TEST_SECRET_KEY = '1x0000000000000000000000000000000AA';
 
 export const envSchema = z.object({
   NODE_ENV: z.string().default('development'),
   PORT: z.string().default('4000'),
+  // Number of trusted reverse proxy hops in front of Express. Use 1 for a
+  // single host proxy and 2 when a frontend proxy (such as Vercel rewrites)
+  // forwards to a second host router (such as Heroku).
+  TRUST_PROXY_HOPS: trustProxyHops,
   DATABASE_URL: z
     .string()
     .url()
     .default('postgresql://fcommerce:fcommerce@localhost:5432/fcommerce'),
   REDIS_URL: z.string().url().default('redis://localhost:6379'),
   TEST_DATABASE_URL: optionalUrl,
-  JWT_SECRET: z.string().min(32).default('super-secret-jwt-key-replace-in-production'),
-  JWT_REFRESH_SECRET: z
-    .string()
-    .min(32)
-    .default('super-secret-jwt-refresh-key-replace-in-production'),
+  JWT_SECRET: z.string().min(32).default(DEFAULT_DEV_JWT_SECRET),
+  JWT_REFRESH_SECRET: z.string().min(32).default(DEFAULT_DEV_JWT_REFRESH_SECRET),
   OAUTH_GOOGLE_CLIENT_ID: z.string().optional(),
   OAUTH_FACEBOOK_CLIENT_ID: z.string().optional(),
   R2_ENDPOINT: optionalUrl,
@@ -225,7 +249,40 @@ export function resolveTurnstileSecretKey(
   return CLOUDFLARE_TEST_SECRET_KEY;
 }
 
+/**
+ * Development and test environments keep built in JWT secret defaults so local
+ * setups work without manual secrets. Production must never start with those
+ * public defaults, the tracked .env.example placeholder, or identical access
+ * and refresh secrets.
+ */
+export function productionJwtSecretProblems(env: {
+  NODE_ENV: string;
+  JWT_SECRET?: string;
+  JWT_REFRESH_SECRET?: string;
+}): string[] {
+  if (env.NODE_ENV !== 'production') return [];
+  const problems: string[] = [];
+  const jwtSecret = env.JWT_SECRET?.trim() ?? '';
+  const jwtRefreshSecret = env.JWT_REFRESH_SECRET?.trim() ?? '';
+
+  if (jwtSecret.length < 32 || INSECURE_DEV_JWT_SECRETS.has(jwtSecret)) {
+    problems.push(
+      'JWT_SECRET must be set to a unique random secret (at least 32 characters) in production.',
+    );
+  }
+  if (jwtRefreshSecret.length < 32 || INSECURE_DEV_JWT_SECRETS.has(jwtRefreshSecret)) {
+    problems.push(
+      'JWT_REFRESH_SECRET must be set to a unique random secret (at least 32 characters) in production.',
+    );
+  }
+  if (jwtSecret.length >= 32 && jwtRefreshSecret.length >= 32 && jwtSecret === jwtRefreshSecret) {
+    problems.push('JWT_SECRET and JWT_REFRESH_SECRET must be different values in production.');
+  }
+  return problems;
+}
+
 const problems = [
+  ...productionJwtSecretProblems(parsed.data),
   ...productionEmailProblems(parsed.data),
   ...productionAppOriginProblems(parsed.data),
   ...productionContactInboxProblems(parsed.data),

@@ -828,4 +828,163 @@ describe('ProductService variant archiving rules (spec 0011)', () => {
     expect(repository.insert).not.toHaveBeenCalled();
     expect(repository.update).not.toHaveBeenCalled();
   });
+
+  it('reports the field that holds the off-origin product image URL', async () => {
+    const { repository, categoryRepository, imageStorage } = createMocks(makeProduct());
+    const service = new ProductService(
+      repository,
+      categoryRepository,
+      imageStorage,
+      'https://media.example.com',
+    );
+
+    const error = await service
+      .create(
+        {
+          name: 'Blocked Image Tee',
+          description: undefined,
+          categoryId: CATEGORY_ID,
+          sku: undefined,
+          price: 500,
+          stockCount: 5,
+          lowStockThreshold: 2,
+          images: ['https://evil.example/products/biz-1/tee.png'],
+          options: [],
+          variants: [],
+        },
+        actor,
+      )
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error).toMatchObject({
+      fields: ['images'],
+      message: 'Image URL must belong to the configured media origin',
+    });
+  });
+
+  it('reports the variants field when only a variant image is off-origin', async () => {
+    const { repository, categoryRepository, imageStorage } = createMocks(makeProduct());
+    const service = new ProductService(
+      repository,
+      categoryRepository,
+      imageStorage,
+      'https://media.example.com',
+    );
+
+    const error = await service
+      .update(
+        PRODUCT_ID,
+        {
+          version: 3,
+          description: undefined,
+          sku: undefined,
+          variants: [
+            {
+              combination: { Color: 'Red', Size: 'S' },
+              sku: 'TEE-RS',
+              stockCount: 3,
+              imageUrl: 'https://evil.example/products/biz-1/var.png',
+            },
+          ],
+        },
+        actor,
+      )
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error).toMatchObject({
+      fields: ['variants'],
+      message: 'Variant image URL must belong to the configured media origin',
+    });
+    expect(repository.update).not.toHaveBeenCalled();
+  });
+
+  it('accepts media origin URLs as products and variants', async () => {
+    const product = makeProduct();
+    const { repository, categoryRepository, imageStorage } = createMocks(product);
+    const service = new ProductService(
+      repository,
+      categoryRepository,
+      imageStorage,
+      'https://media.example.com',
+    );
+    vi.mocked(repository.insert).mockResolvedValueOnce(product);
+
+    await expect(
+      service.create(
+        {
+          name: 'Media Origin Tee',
+          description: undefined,
+          categoryId: CATEGORY_ID,
+          sku: undefined,
+          price: 500,
+          stockCount: 5,
+          lowStockThreshold: 2,
+          images: ['https://media.example.com/products/biz-1/tee.png'],
+          options: [],
+          variants: [],
+        },
+        actor,
+      ),
+    ).resolves.toBeDefined();
+    expect(repository.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows any HTTPS image URL when no media origin is configured for local development', async () => {
+    const product = makeProduct();
+    const { repository, categoryRepository, imageStorage } = createMocks(product);
+    const service = new ProductService(repository, categoryRepository, imageStorage);
+    vi.mocked(repository.insert).mockResolvedValueOnce(product);
+
+    await expect(
+      service.create(
+        {
+          name: 'Local Development Tee',
+          description: undefined,
+          categoryId: CATEGORY_ID,
+          sku: undefined,
+          price: 500,
+          stockCount: 5,
+          lowStockThreshold: 2,
+          images: ['https://pub-abc.r2.dev/products/biz-1/tee.png'],
+          options: [],
+          variants: [],
+        },
+        actor,
+      ),
+    ).resolves.toBeDefined();
+    expect(repository.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts local loopback HTTP media URLs when allowedImageBaseUrl points to local object storage', async () => {
+    const product = makeProduct();
+    const { repository, categoryRepository, imageStorage } = createMocks(product);
+    const service = new ProductService(
+      repository,
+      categoryRepository,
+      imageStorage,
+      'http://localhost:9000/media',
+    );
+    vi.mocked(repository.insert).mockResolvedValueOnce(product);
+
+    await expect(
+      service.create(
+        {
+          name: 'Local MinIO Tee',
+          description: undefined,
+          categoryId: CATEGORY_ID,
+          sku: undefined,
+          price: 500,
+          stockCount: 5,
+          lowStockThreshold: 2,
+          images: ['http://localhost:9000/media/products/biz-1/tee.png'],
+          options: [],
+          variants: [],
+        },
+        actor,
+      ),
+    ).resolves.toBeDefined();
+    expect(repository.insert).toHaveBeenCalledTimes(1);
+  });
 });

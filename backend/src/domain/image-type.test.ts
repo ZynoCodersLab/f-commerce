@@ -42,4 +42,34 @@ describe('image-type helpers', () => {
     expect(isAllowedMediaUrl('https://media.example.com/', base)).toBe(false);
     expect(isAllowedMediaUrl('not-a-url', base)).toBe(false);
   });
+
+  it('allows local loopback HTTP URLs only when the configured base URL is the same loopback HTTP origin', () => {
+    const localBase = 'http://localhost:9000/media';
+    expect(
+      isAllowedMediaUrl('http://localhost:9000/media/products/biz-1/item.png', localBase),
+    ).toBe(true);
+    expect(isAllowedMediaUrl('http://localhost:9000/other/item.png', localBase)).toBe(false);
+    expect(
+      isAllowedMediaUrl('https://localhost:9000/media/products/biz-1/item.png', localBase),
+    ).toBe(false);
+    expect(
+      isAllowedMediaUrl(
+        'http://127.0.0.1:9000/media/products/biz-1/item.png',
+        'http://127.0.0.1:9000/media',
+      ),
+    ).toBe(true);
+    // A production HTTPS base never allows localhost HTTP, and non-local HTTP is always rejected.
+    expect(
+      isAllowedMediaUrl(
+        'http://localhost:9000/media/products/biz-1/item.png',
+        'https://media.example.com',
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedMediaUrl(
+        'http://media.example.com/products/biz-1/item.png',
+        'http://media.example.com',
+      ),
+    ).toBe(false);
+  });
 });

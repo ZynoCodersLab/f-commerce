@@ -92,9 +92,9 @@ function isContactPath(path: string): boolean {
  * Per-IP backstop for the whole API. `/health` is skipped before touching the
  * store so platform probes never open or depend on Redis, and `/api/contact`
  * is skipped because it enforces its own dedicated IP and email limiters
- * (spec 0015 AC-15). The limit is per client IP, so the host's proxy must set
- * or normalize `X-Forwarded-For`: the backend trusts exactly one proxy hop
- * (`trust proxy = 1`).
+ * (spec 0015 AC-15). The limit is per client IP, so the host's proxy chain must
+ * forward `X-Forwarded-For` and `TRUST_PROXY_HOPS` must match the hop count
+ * (default `1`, or `2` for Vercel rewrites in front of Heroku).
  */
 export const globalRateLimiter = createGeneralLimiter(
   'global',

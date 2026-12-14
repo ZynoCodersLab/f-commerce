@@ -50,10 +50,10 @@ const app = express();
 const port = Number(config.PORT);
 const shutdownTimeoutMs = 10_000;
 
-// TLS terminates at the host's proxy on every supported platform, so trust a
-// single hop to keep req.ip and req.protocol honest. Raise it if a CDN also
-// fronts the host.
-app.set('trust proxy', 1);
+// Trust the configured number of reverse proxy hops so req.ip and req.protocol
+// reflect the real client instead of an upstream router or frontend rewrite
+// proxy (use TRUST_PROXY_HOPS=2 for Vercel -> Heroku).
+app.set('trust proxy', config.TRUST_PROXY_HOPS);
 app.use(helmet());
 // Set AC-15 headers ahead of JSON parsing and global rate limiting so every
 // password reset and contact response carries them, including 400/413/429 early exits.

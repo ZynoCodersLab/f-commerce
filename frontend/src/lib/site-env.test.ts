@@ -72,4 +72,12 @@ describe('site-env (AC-26)', () => {
       getMediaOrigin({ NODE_ENV: 'production', MEDIA_ORIGIN: 'https://media.example.com/' }),
     ).toBe('https://media.example.com');
   });
+
+  // A local object storage server speaks plain http, so development must keep
+  // the http escape hatch that production closes.
+  it('accepts an http media origin in development', () => {
+    expect(
+      getMediaOrigin({ NODE_ENV: 'development', MEDIA_ORIGIN: 'http://localhost:9000/media' }),
+    ).toBe('http://localhost:9000');
+  });
 });

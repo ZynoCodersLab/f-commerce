@@ -51,6 +51,8 @@ describe('worker startup and contact queue worker (AC-18, AC-26)', () => {
       env: {
         ...process.env,
         NODE_ENV: 'production',
+        JWT_SECRET: 'prod-worker-access-secret-at-least-32-chars',
+        JWT_REFRESH_SECRET: 'prod-worker-refresh-secret-at-least-32-chars',
         RESEND_API_KEY: 're_test_key',
         EMAIL_FROM: 'F Commerce <team@example.com>',
         APP_ORIGIN: 'https://orderdesk.example.com',

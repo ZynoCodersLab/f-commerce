@@ -70,13 +70,19 @@ describe('product contracts', () => {
     ).toBe(false);
   });
 
-  it('accepts only HTTPS image URLs without embedded credentials', () => {
+  it('accepts HTTPS image URLs and local loopback HTTP URLs without embedded credentials', () => {
     expect(
       imageUrlSchema.safeParse('https://media.example.com/products/biz-1/tee.png').success,
     ).toBe(true);
     expect(
       imageUrlSchema.safeParse('https://pub-1234567890abcdef.r2.dev/products/biz-1/tee.png')
         .success,
+    ).toBe(true);
+    expect(
+      imageUrlSchema.safeParse('http://localhost:9000/media/products/biz-1/tee.png').success,
+    ).toBe(true);
+    expect(
+      imageUrlSchema.safeParse('http://127.0.0.1:9000/media/products/biz-1/tee.png').success,
     ).toBe(true);
     expect(imageUrlSchema.safeParse('javascript:alert(1)').success).toBe(false);
     expect(imageUrlSchema.safeParse('data:text/html,<script>alert(1)</script>').success).toBe(
@@ -89,6 +95,21 @@ describe('product contracts', () => {
     expect(
       imageUrlSchema.safeParse('https://user:pass@media.example.com/products/tee.png').success,
     ).toBe(false);
+    expect(imageUrlSchema.safeParse('http://user:pass@localhost:9000/media/tee.png').success).toBe(
+      false,
+    );
+    expect(imageUrlSchema.safeParse('').success).toBe(false);
+    expect(imageUrlSchema.safeParse('https://').success).toBe(false);
+  });
+
+  // The contract only proves the URL is safe to render as an image source. It
+  // accepts any HTTPS host on purpose, and the product service narrows the URL
+  // to the configured media origin.
+  it('does not restrict the image host, leaving the media origin check to the service', () => {
+    expect(imageUrlSchema.safeParse('https://evil.example/products/tee.png').success).toBe(true);
+    expect(
+      imageUrlSchema.safeParse('https://evil.example/media.example.com/products/tee.png').success,
+    ).toBe(true);
   });
 
   it('measures text limits after trimming', () => {

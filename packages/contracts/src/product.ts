@@ -118,21 +118,29 @@ function editSku() {
     });
 }
 
+function isLocalLoopbackHost(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  );
+}
+
 /**
- * Product and variant images must be HTTPS URLs without embedded credentials.
- * A plain URL check is not enough: it also accepts javascript:, data:, ftp:,
- * and http: URLs. When R2_PUBLIC_BASE_URL is configured, the backend also
- * checks that the URL belongs to the configured media origin.
+ * Product and variant images must be HTTPS URLs without embedded credentials
+ * (HTTP is allowed only for local loopback hosts such as a local MinIO media
+ * origin in development). A plain URL check is not enough: it also accepts
+ * javascript:, data:, ftp:, and non-local http: URLs. When R2_PUBLIC_BASE_URL
+ * is configured, the backend also checks that the URL belongs to the configured
+ * media origin, which production requires to be a non-localhost HTTPS URL.
  */
 export const imageUrlSchema = z.string().refine((value) => {
   try {
     const url = new URL(value);
-    return (
-      url.protocol === 'https:' &&
-      url.hostname.length > 0 &&
-      url.username === '' &&
-      url.password === ''
-    );
+    const allowedProtocol =
+      url.protocol === 'https:' || (url.protocol === 'http:' && isLocalLoopbackHost(url.hostname));
+    return allowedProtocol && url.hostname.length > 0 && url.username === '' && url.password === '';
   } catch {
     return false;
   }

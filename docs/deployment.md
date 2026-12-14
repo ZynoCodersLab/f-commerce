@@ -60,6 +60,7 @@ Set all config vars before the first deployment. Uppercase placeholders below mu
 | ---------------------- | --------------------------------------------------------------------------- |
 | `NODE_ENV`             | `production`                                                                |
 | `NODE_BUILD_FLAGS`     | `--workspace @f-commerce/backend`                                           |
+| `TRUST_PROXY_HOPS`     | `2` (Vercel `/api/*` rewrite proxy plus Heroku router; defaults to `1`)     |
 | `DATABASE_URL`         | Supplied by Heroku PostgreSQL; leave unchanged                              |
 | `PGSSLMODE`            | `no-verify` for Heroku's managed Postgres certificate setup                 |
 | `REDIS_URL`            | Aiven for Valkey Service URI (`valkeys://` or `rediss://`)                  |
@@ -89,12 +90,15 @@ The nonsecret settings can be applied together:
 heroku config:set \
   NODE_ENV=production \
   NODE_BUILD_FLAGS="--workspace @f-commerce/backend" \
+  TRUST_PROXY_HOPS=2 \
   PGSSLMODE=no-verify \
   APP_ORIGIN="https://app.example.com" \
   CORS_ORIGINS="https://app.example.com" \
   RATE_LIMIT_DISABLED=false \
   --app YOUR_HEROKU_APP
 ```
+
+Setting `TRUST_PROXY_HOPS=2` accounts for both hops in the Vercel → Heroku proxy chain so per-IP rate limits and Turnstile `remoteip` see the real visitor IP instead of Vercel's egress IP. Note that when the Heroku API URL is publicly reachable directly, trusting two hops lets a direct caller supply the leftmost `X-Forwarded-For` entry; restrict direct API access at the network or edge layer (for example Heroku Private Spaces or an authenticated proxy header) if you need strict spoofing resistance against direct-to-Heroku traffic.
 
 Use Heroku's encrypted config var interface for URLs and secrets. The root `Procfile` supplies:
 
