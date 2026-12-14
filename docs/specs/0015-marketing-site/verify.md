@@ -13,7 +13,7 @@ _Steps derived from spec 0015 acceptance criteria and Value sourcing table. `/ch
 - [x] Walk Home top to bottom → sections appear in the AC-6 order and each feature highlight lands on its `/features#<anchor>` → AC-6, AC-7
 - [x] On `/pricing`, switch USD and BDT → every price changes without a reload, matches `pricing.ts` exactly, Growth and Pro show `Coming soon`, every button reads `Start free` and links to `/login?mode=register`; reload returns to USD → AC-8
 - [x] Open `/customer-stories`, `/about`, `/faq` → three stories with `Sample story` labels, About sections with a link to `/contact`, about ten FAQ `details` grouped by topic; flip one story to `isSample: false` locally and the label disappears → AC-9, AC-10, AC-11
-- [x] Open `/privacy` and `/terms` in `next dev` and in `next build` plus `next start` → `Last updated` shows in both; the draft notice shows only in dev → AC-12
+- [x] Open `/privacy` and `/terms` in `next dev` and in `next build` plus `next start` → `Last updated` shows in both; the draft notice shows only in dev and never in production/preview builds → AC-12
 - [x] On `/contact` with test keys, submit empty, then invalid, then valid → field errors under each field with focus on the first invalid one; submit disabled until the widget token arrives; valid submit shows the thanks message with focus on it → AC-13, AC-14
 - [x] Force `403`, `429`, `503`, and an offline network on submit → the matching `role="alert"` message, values kept, focus on the alert; `403` resets the widget; `503` and offline show email and WhatsApp links → AC-17
 - [x] Disable JavaScript and open `/contact` → the `noscript` block shows the direct contact links → AC-13
@@ -50,7 +50,7 @@ _Steps derived from spec 0015 acceptance criteria and Value sourcing table. `/ch
 - [x] Build with two different `SITE_ORIGIN` values (including one with a trailing slash) → `/sitemap.xml`, canonical links, and Open Graph URLs match `SITE_ORIGIN` with no double slash → AC-20, AC-26
 - [x] Switch between `USD` and `BDT` on `/pricing`, then reload → prices format via `Intl.NumberFormat('en-US', { style: 'currency', currency })` from `pricing.ts` and reload returns to `USD` → AC-8
 - [x] Toggle `isSample` on one entry in `stories.ts` → the Sample story badge tracks only that flag → AC-9
-- [x] Open `/privacy` and `/terms` in `next dev` and in `next build` plus `next start` → `Last updated` matches `updatedAt` and the draft banner appears only when `NODE_ENV !== 'production'` → AC-12
+- [x] Open `/privacy` and `/terms` in `next dev` and in `next build` plus `next start` → `Last updated` matches `updatedAt` and the draft banner appears only when `NODE_ENV === 'development'` → AC-12
 - [x] Send `POST /api/contact` with `X-Forwarded-For` and mixed case or padded emails → `req.ip` drives both the IP bucket and Turnstile `remoteip`, `normaliseEmail` drives the SHA 256 email bucket, and blank emails fall through to `400 VALIDATION_ERROR` → AC-15
 - [x] With a real `TURNSTILE_SECRET_KEY`, test a wrong `action` or (in production) a hostname different from `new URL(APP_ORIGIN).hostname` → `403 CONTACT_CHALLENGE_FAILED` → AC-15
 - [x] Start `backend/dist/worker.js` in production with `CONTACT_INBOX_EMAIL` set and `TURNSTILE_SECRET_KEY` unset → worker boots without requiring the Turnstile secret while `server.js` exits until `TURNSTILE_SECRET_KEY` is set → AC-26

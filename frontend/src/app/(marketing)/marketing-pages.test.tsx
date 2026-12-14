@@ -237,7 +237,7 @@ describe('Marketing pages', () => {
     const privacy = render(<PrivacyPage />);
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect(screen.getByText(PRIVACY_CONTENT.updatedAt)).toBeVisible();
-    expect(screen.getByText(PRIVACY_CONTENT.draftNotice)).toBeVisible();
+    expect(screen.queryByText(PRIVACY_CONTENT.draftNotice)).toBeNull();
     const privacyText = privacy.container.textContent ?? '';
     for (const required of [
       'Cloudflare R2',
@@ -253,7 +253,7 @@ describe('Marketing pages', () => {
     const terms = render(<TermsPage />);
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect(screen.getByText(TERMS_CONTENT.updatedAt)).toBeVisible();
-    expect(screen.getByText(TERMS_CONTENT.draftNotice)).toBeVisible();
+    expect(screen.queryByText(TERMS_CONTENT.draftNotice)).toBeNull();
     terms.unmount();
 
     const contact = render(<ContactPage />);
@@ -285,10 +285,10 @@ describe('Marketing pages', () => {
         draftNotice={PRIVACY_CONTENT.draftNotice}
         intro={PRIVACY_CONTENT.intro}
         sections={PRIVACY_CONTENT.sections}
-        showDraftNotice={false}
+        showDraftNotice
       />,
     );
-    expect(screen.queryByText(PRIVACY_CONTENT.draftNotice)).toBeNull();
+    expect(screen.getByText(PRIVACY_CONTENT.draftNotice)).toBeVisible();
   });
 
   it('keeps BusinessSettingsProvider and noindex only inside (app) layout and provides skip link + title template in (marketing) layout (AC-1, AC-2, AC-20, AC-21)', () => {

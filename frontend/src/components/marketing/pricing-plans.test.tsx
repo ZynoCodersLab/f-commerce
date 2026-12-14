@@ -75,7 +75,7 @@ describe('PricingPlans', () => {
     );
 
     expect(screen.getByText('$0.00')).toBeVisible();
-    expect(screen.getByText('$19.00')).toBeVisible();
+    expect(screen.getByText('$4.99')).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: 'BDT' }));
     expect(screen.getByText('BDT 0.00')).toBeVisible();
