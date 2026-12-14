@@ -3,7 +3,11 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import helmet from 'helmet';
-import { config, productionTurnstileProblems } from './infrastructure/config.js';
+import {
+  config,
+  productionStorageProblems,
+  productionTurnstileProblems,
+} from './infrastructure/config.js';
 import {
   closeDatabase,
   verifyDatabaseConnection,
@@ -147,9 +151,12 @@ function installShutdownHandlers(server: Server): void {
 }
 
 async function startServer(): Promise<void> {
-  const turnstileProblems = productionTurnstileProblems(config);
-  if (turnstileProblems.length > 0) {
-    console.error('Invalid environment variables:', turnstileProblems.join(' '));
+  const startupProblems = [
+    ...productionTurnstileProblems(config),
+    ...productionStorageProblems(config),
+  ];
+  if (startupProblems.length > 0) {
+    console.error('Invalid environment variables:', startupProblems.join(' '));
     process.exit(1);
   }
 

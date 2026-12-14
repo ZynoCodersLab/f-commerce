@@ -24,12 +24,18 @@ describe('content security policy', () => {
     expect(csp).toContain('upgrade-insecure-requests');
   });
 
-  it('allows Cloudinary images and local previews but no remote scripts', () => {
-    const csp = buildContentSecurityPolicy(production);
+  it('allows the configured media origin and local previews but no remote scripts', () => {
+    const csp = buildContentSecurityPolicy({
+      ...production,
+      mediaOrigin: 'https://media.example.com',
+    });
     const scriptDirective = csp.split('; ').find((directive) => directive.startsWith('script-src'));
 
-    expect(csp).toContain("img-src 'self' blob: data: https://res.cloudinary.com");
+    expect(csp).toContain("img-src 'self' blob: data: https://media.example.com");
     expect(scriptDirective).toBe("script-src 'self' 'unsafe-inline'");
+
+    const withoutMedia = buildContentSecurityPolicy({ ...production, mediaOrigin: null });
+    expect(withoutMedia).toContain("img-src 'self' blob: data:;");
   });
 
   it('adds eval and WebSocket sources only for the development server', () => {
@@ -133,10 +139,11 @@ describe('next.config image formats and production env checks (AC-24, AC-26)', (
     expect(nextConfig.images?.formats).toEqual(['image/avif', 'image/webp']);
   });
 
-  it('fails loudly on production builds when SITE_ORIGIN is missing or invalid or TURNSTILE_SITE_KEY is missing (AC-26)', async () => {
+  it('fails loudly on production builds when SITE_ORIGIN, TURNSTILE_SITE_KEY, or MEDIA_ORIGIN is missing or invalid (AC-26)', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('API_ORIGIN', 'https://api.orderdesk.example.com');
     vi.stubEnv('TURNSTILE_SITE_KEY', '0x4AAAAAA_live');
+    vi.stubEnv('MEDIA_ORIGIN', 'https://media.orderdesk.example.com');
     vi.stubEnv('SITE_ORIGIN', '');
     vi.resetModules();
     await expect(import('./next.config')).rejects.toThrow(/SITE_ORIGIN/);
@@ -149,5 +156,14 @@ describe('next.config image formats and production env checks (AC-24, AC-26)', (
     vi.stubEnv('TURNSTILE_SITE_KEY', '');
     vi.resetModules();
     await expect(import('./next.config')).rejects.toThrow(/TURNSTILE_SITE_KEY/);
+
+    vi.stubEnv('TURNSTILE_SITE_KEY', '0x4AAAAAA_live');
+    vi.stubEnv('MEDIA_ORIGIN', '');
+    vi.resetModules();
+    await expect(import('./next.config')).rejects.toThrow(/MEDIA_ORIGIN/);
+
+    vi.stubEnv('MEDIA_ORIGIN', 'http://media.orderdesk.example.com');
+    vi.resetModules();
+    await expect(import('./next.config')).rejects.toThrow(/https/i);
   });
 });

@@ -118,20 +118,25 @@ function editSku() {
     });
 }
 
-const CLOUDINARY_IMAGE_HOST = 'res.cloudinary.com';
-
 /**
- * Product and variant images are Cloudinary secure URLs. A plain URL check is
- * not enough: it also accepts javascript:, data:, ftp:, and arbitrary hosts.
+ * Product and variant images must be HTTPS URLs without embedded credentials.
+ * A plain URL check is not enough: it also accepts javascript:, data:, ftp:,
+ * and http: URLs. When R2_PUBLIC_BASE_URL is configured, the backend also
+ * checks that the URL belongs to the configured media origin.
  */
 export const imageUrlSchema = z.string().refine((value) => {
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' && url.hostname === CLOUDINARY_IMAGE_HOST;
+    return (
+      url.protocol === 'https:' &&
+      url.hostname.length > 0 &&
+      url.username === '' &&
+      url.password === ''
+    );
   } catch {
     return false;
   }
-}, 'Image URL must be a Cloudinary secure URL');
+}, 'Image URL must be an HTTPS URL');
 const priceSchema = z
   .number()
   .int('Price must be a whole number')

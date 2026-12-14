@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, type Mocked } from 'vitest';
 import { BusinessService, AddressData } from './business.service.js';
 import { Business, Currency } from '../../domain/entities/business.entity.js';
 import { IBusinessRepository } from '../../domain/repositories/business.repository.js';
-import { CloudinaryService } from '../../infrastructure/services/cloudinary.service.js';
+import type { BusinessLogoStorage } from '../ports/business-logo-storage.js';
 import { BadRequestError } from '../../domain/errors.js';
 
 const mockBusinessRepository = {
@@ -12,9 +12,9 @@ const mockBusinessRepository = {
   saveDraft: vi.fn(),
 } as unknown as Mocked<IBusinessRepository>;
 
-const mockCloudinaryService = {
-  uploadImage: vi.fn(),
-} as unknown as Mocked<CloudinaryService>;
+const mockLogoStorage = {
+  uploadBusinessLogo: vi.fn(),
+} as unknown as Mocked<BusinessLogoStorage>;
 
 const ACTOR_USER_ID = 'user-1';
 const MOCK_DATE = new Date('2026-01-01');
@@ -47,7 +47,7 @@ describe('BusinessService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    businessService = new BusinessService(mockBusinessRepository, mockCloudinaryService);
+    businessService = new BusinessService(mockBusinessRepository, mockLogoStorage);
   });
 
   describe('getBusiness', () => {
@@ -279,25 +279,23 @@ describe('BusinessService', () => {
   });
 
   describe('uploadLogo', () => {
-    // covers AC-3: logo upload endpoint accepts image, proxies to Cloudinary, returns secure URL
-    it('uploads the image buffer and returns the secure URL', async () => {
+    // covers AC-3: logo upload endpoint accepts image, proxies to object storage, returns public URL
+    it('uploads the image buffer and returns the public URL', async () => {
       const buffer = Buffer.from('fake-image-data');
-      mockCloudinaryService.uploadImage.mockResolvedValueOnce({
-        secure_url: 'https://res.cloudinary.com/demo/image/upload/v123/business-logos/abc.png',
-        public_id: 'business-logos/abc',
+      mockLogoStorage.uploadBusinessLogo.mockResolvedValueOnce({
+        url: 'https://media.example.com/business-logos/biz1/abc.png',
+        key: 'business-logos/biz1/abc.png',
       });
 
       const result = await businessService.uploadLogo('biz1', buffer);
 
-      expect(mockCloudinaryService.uploadImage).toHaveBeenCalledWith(buffer, 'biz1');
-      expect(result.logoUrl).toBe(
-        'https://res.cloudinary.com/demo/image/upload/v123/business-logos/abc.png',
-      );
+      expect(mockLogoStorage.uploadBusinessLogo).toHaveBeenCalledWith(buffer, 'biz1');
+      expect(result.logoUrl).toBe('https://media.example.com/business-logos/biz1/abc.png');
     });
 
-    it('propagates upload errors from Cloudinary', async () => {
+    it('propagates upload errors from object storage', async () => {
       const buffer = Buffer.from('fake-image-data');
-      mockCloudinaryService.uploadImage.mockRejectedValueOnce(new Error('Upload failed'));
+      mockLogoStorage.uploadBusinessLogo.mockRejectedValueOnce(new Error('Upload failed'));
 
       await expect(businessService.uploadLogo('biz1', buffer)).rejects.toThrow('Upload failed');
     });
@@ -305,8 +303,7 @@ describe('BusinessService', () => {
     it('permits updating logo URL independently via updateBusiness', async () => {
       // This test verifies the fix for: Logo upload URL is never persisted
       // After uploadLogo returns a URL, updateBusiness should save it to the business
-      const logoUrl =
-        'https://res.cloudinary.com/demo/image/upload/v123/business-logos/new-logo.png';
+      const logoUrl = 'https://media.example.com/business-logos/biz1/new-logo.png';
       const updatedBusiness = makeBusiness({ logoUrl });
 
       mockBusinessRepository.updateProfile.mockResolvedValueOnce(updatedBusiness);
@@ -342,7 +339,7 @@ describe('BusinessService', () => {
           nameConfirmedAt: null,
         })
         .mockResolvedValueOnce(null);
-      const serviceWithAuth = new BusinessService(mockBusinessRepository, mockCloudinaryService, {
+      const serviceWithAuth = new BusinessService(mockBusinessRepository, mockLogoStorage, {
         findUserById,
       });
 

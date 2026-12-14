@@ -1,4 +1,4 @@
-# Production deployment: Vercel, Heroku, and Aiven for Valkey
+# Production deployment: Vercel, Heroku, Aiven for Valkey, and Cloudflare R2
 
 This guide deploys the three production processes without changing the browser's same-origin API flow:
 
@@ -8,7 +8,7 @@ This guide deploys the three production processes without changing the browser's
 | Express API      | Heroku   | `npm run start --workspace @f-commerce/backend`        |
 | BullMQ worker    | Heroku   | `npm run start:worker --workspace @f-commerce/backend` |
 
-Heroku PostgreSQL stores application data. Aiven for Valkey (Redis-compatible) backs BullMQ and the shared rate limiter. Resend sends email, Cloudinary stores images, and Cloudflare Turnstile protects the public contact form.
+Heroku PostgreSQL stores application data. Aiven for Valkey (Redis-compatible) backs BullMQ and the shared rate limiter. Cloudflare R2 stores uploaded business logos and product images, Resend sends email, and Cloudflare Turnstile protects the public contact form.
 
 The root `Procfile` is the only provider-specific repository file. It declares Heroku's `web`, `worker`, and `release` processes. Vercel needs no `vercel.json`.
 
@@ -17,16 +17,17 @@ The root `Procfile` is the only provider-specific repository file. It declares H
 
 ## 1. Prepare public URLs and external services
 
-Decide the final frontend and API origins before configuring either application. Examples below use:
+Decide the final frontend, API, and media origins before configuring either application. Examples below use:
 
 - Frontend: `https://app.example.com`
 - API: the HTTPS URL assigned to the Heroku app, or its custom API domain
+- Media: a Cloudflare R2 custom domain such as `https://media.example.com`
 
 Use origins only, with no `/api` suffix. Prepare these external services:
 
 1. **Resend:** verify the sending domain and create an API key. Use a verified `EMAIL_FROM`, such as `F Commerce <invites@app.example.com>`, and choose the support inbox that receives contact messages.
 2. **Cloudflare Turnstile:** create a widget for the final frontend hostname. Add preview hostnames separately if previews need a working contact form. Keep the secret key on Heroku and the site key on Vercel.
-3. **Cloudinary:** create or select a cloud and obtain its cloud name, API key, and API secret. These values belong only on Heroku.
+3. **Cloudflare R2:** create a bucket for uploaded images, connect a custom domain (for example `https://media.example.com`) for production public read delivery (a `pub-*.r2.dev` development URL is fine for staging/dev, not production), and create a scoped **Object Read & Write** R2 API token limited to that bucket. Record the S3 endpoint (`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`), Access Key ID, Secret Access Key, bucket name, and public base URL. Keep credentials only on Heroku, and configure the same public media origin in Vercel's `MEDIA_ORIGIN` so Content-Security-Policy `img-src` allows those images.
 4. **JWT secrets:** generate two independent random values of at least 32 bytes, for example with `openssl rand -hex 32`. Never reuse the development defaults.
 
 Do not put secrets in Git, Vercel's public environment variables, logs, or invitation links.
@@ -55,28 +56,30 @@ Start with one API dyno and one worker dyno. Check Aiven's connection and memory
 
 Set all config vars before the first deployment. Uppercase placeholders below must be replaced with real values.
 
-| Config var              | Value                                                           |
-| ----------------------- | --------------------------------------------------------------- |
-| `NODE_ENV`              | `production`                                                    |
-| `NODE_BUILD_FLAGS`      | `--workspace @f-commerce/backend`                               |
-| `DATABASE_URL`          | Supplied by Heroku PostgreSQL; leave unchanged                  |
-| `PGSSLMODE`             | `no-verify` for Heroku's managed Postgres certificate setup     |
-| `REDIS_URL`             | Aiven for Valkey Service URI (`valkeys://` or `rediss://`)      |
-| `JWT_SECRET`            | Independent random secret, at least 32 bytes                    |
-| `JWT_REFRESH_SECRET`    | A second independent random secret, at least 32 bytes           |
-| `APP_ORIGIN`            | Final frontend origin, for example `https://app.example.com`    |
-| `CORS_ORIGINS`          | Final frontend origin; keep the allowlist narrow                |
-| `RESEND_API_KEY`        | Resend API key                                                  |
-| `EMAIL_FROM`            | Verified Resend sender                                          |
-| `EMAIL_REPLY_TO`        | Optional reply-to address                                       |
-| `CONTACT_INBOX_EMAIL`   | Support inbox for public contact messages                       |
-| `TURNSTILE_SECRET_KEY`  | Secret key paired with the Vercel site key                      |
-| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name                                           |
-| `CLOUDINARY_API_KEY`    | Cloudinary API key                                              |
-| `CLOUDINARY_API_SECRET` | Cloudinary API secret                                           |
-| `RATE_LIMIT_DISABLED`   | `false`; the application ignores the escape hatch in production |
-| `TEST_DATABASE_URL`     | Leave unset in production                                       |
-| `PORT`                  | Leave unset; Heroku supplies it                                 |
+| Config var             | Value                                                                       |
+| ---------------------- | --------------------------------------------------------------------------- |
+| `NODE_ENV`             | `production`                                                                |
+| `NODE_BUILD_FLAGS`     | `--workspace @f-commerce/backend`                                           |
+| `DATABASE_URL`         | Supplied by Heroku PostgreSQL; leave unchanged                              |
+| `PGSSLMODE`            | `no-verify` for Heroku's managed Postgres certificate setup                 |
+| `REDIS_URL`            | Aiven for Valkey Service URI (`valkeys://` or `rediss://`)                  |
+| `JWT_SECRET`           | Independent random secret, at least 32 bytes                                |
+| `JWT_REFRESH_SECRET`   | A second independent random secret, at least 32 bytes                       |
+| `APP_ORIGIN`           | Final frontend origin, for example `https://app.example.com`                |
+| `CORS_ORIGINS`         | Final frontend origin; keep the allowlist narrow                            |
+| `RESEND_API_KEY`       | Resend API key                                                              |
+| `EMAIL_FROM`           | Verified Resend sender                                                      |
+| `EMAIL_REPLY_TO`       | Optional reply-to address                                                   |
+| `CONTACT_INBOX_EMAIL`  | Support inbox for public contact messages                                   |
+| `TURNSTILE_SECRET_KEY` | Secret key paired with the Vercel site key                                  |
+| `R2_ENDPOINT`          | Cloudflare R2 S3 endpoint (`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`) |
+| `R2_ACCESS_KEY_ID`     | Bucket-scoped R2 API token Access Key ID                                    |
+| `R2_SECRET_ACCESS_KEY` | Bucket-scoped R2 API token Secret Access Key                                |
+| `R2_BUCKET_NAME`       | Cloudflare R2 bucket name                                                   |
+| `R2_PUBLIC_BASE_URL`   | Public R2 origin (recommended custom domain `https://media.example.com`)    |
+| `RATE_LIMIT_DISABLED`  | `false`; the application ignores the escape hatch in production             |
+| `TEST_DATABASE_URL`    | Leave unset in production                                                   |
+| `PORT`                 | Leave unset; Heroku supplies it                                             |
 
 `NODE_BUILD_FLAGS` is essential in this monorepo. Heroku appends it to the root build command, so only the backend workspace and its shared contracts dependency build. Without it, Heroku also tries to build the frontend and needs frontend build variables.
 
@@ -138,13 +141,14 @@ The API verifies PostgreSQL before binding its port. `/health` itself deliberate
 4. Keep **Include source files outside the Root Directory** enabled so Vercel can access the root lockfile and shared contracts workspace.
 5. Add these environment variables to **Production**. Configure separate API and site origins for Preview if preview deployments are enabled; do not accidentally point previews at production data.
 
-| Environment variable | Production value                                             |
-| -------------------- | ------------------------------------------------------------ |
-| `API_ORIGIN`         | Public Heroku API origin, with no `/api` suffix              |
-| `SITE_ORIGIN`        | Final frontend origin, for example `https://app.example.com` |
-| `TURNSTILE_SITE_KEY` | Public site key paired with Heroku's Turnstile secret        |
+| Environment variable | Production value                                                                              |
+| -------------------- | --------------------------------------------------------------------------------------------- |
+| `API_ORIGIN`         | Public Heroku API origin, with no `/api` suffix                                               |
+| `SITE_ORIGIN`        | Final frontend origin, for example `https://app.example.com`                                  |
+| `TURNSTILE_SITE_KEY` | Public site key paired with Heroku's Turnstile secret                                         |
+| `MEDIA_ORIGIN`       | Public HTTPS R2 media origin matching `R2_PUBLIC_BASE_URL` (e.g. `https://media.example.com`) |
 
-All three are needed for a production build. `API_ORIGIN` makes the Next.js server proxy `/api/*` to Heroku. `SITE_ORIGIN` controls metadata, canonical URLs, sitemap entries, and robots output. Neither API secrets nor a `NEXT_PUBLIC_` API URL are needed.
+All four are needed for a production build. `API_ORIGIN` makes the Next.js server proxy `/api/*` to Heroku. `SITE_ORIGIN` controls metadata, canonical URLs, sitemap entries, and robots output. `MEDIA_ORIGIN` adds the public R2 origin to Content-Security-Policy `img-src`. Neither API secrets nor a `NEXT_PUBLIC_` API URL are needed.
 
 Deploy the selected release branch. If any of these values changes later, update Vercel's environment and redeploy the frontend so the build picks it up.
 
@@ -156,7 +160,7 @@ Run these checks against the real production origins:
 2. The frontend home page, login page, contact page, `/robots.txt`, and `/sitemap.xml` load from the frontend origin.
 3. Register or sign in, refresh the page, and confirm the session remains valid. Browser API requests must go only to the frontend origin.
 4. Create or update a small test record and confirm it persists after an API restart.
-5. Upload a test image and confirm Cloudinary delivery works.
+5. Upload a test logo or product image and confirm Cloudflare R2 public delivery works (no CSP `img-src` block in browser DevTools).
 6. Submit the contact form and confirm Turnstile verification plus delivery to `CONTACT_INBOX_EMAIL`.
 7. Invite a test staff member, accept the invitation, and confirm the email arrives. Watch the worker log for failed or stalled jobs.
 8. Confirm Heroku shows both `web` and `worker` at one dyno, and Aiven metrics show healthy connections without repeated 5-minute disconnects or memory pressure.
@@ -168,9 +172,9 @@ Remove production test data when it is no longer needed. Invitation URLs contain
 
 When adding or changing a domain:
 
-1. Configure DNS and HTTPS at Vercel or Heroku.
-2. Update Vercel `SITE_ORIGIN`, Heroku `APP_ORIGIN` and `CORS_ORIGINS`, and the Turnstile hostname list.
-3. Keep Vercel `API_ORIGIN` aligned with the current API origin.
+1. Configure DNS and HTTPS at Vercel, Heroku, or Cloudflare R2.
+2. Update Vercel `SITE_ORIGIN` and `MEDIA_ORIGIN`, Heroku `APP_ORIGIN`, `CORS_ORIGINS`, and `R2_PUBLIC_BASE_URL`, and the Turnstile hostname list.
+3. Keep Vercel `API_ORIGIN` aligned with the current API origin and `MEDIA_ORIGIN` aligned with `R2_PUBLIC_BASE_URL`.
 4. Redeploy the frontend. Heroku restarts on config changes and may run the release phase again.
 
 A Heroku rollback does not roll back database migrations or data. Keep the pre-release backup and assess migration compatibility before rolling back code. Vercel can serve an earlier frontend deployment while the API remains compatible.
@@ -189,6 +193,7 @@ Build the frontend with nonsecret public placeholders for its required origins a
 API_ORIGIN=https://api.example.com \
 SITE_ORIGIN=https://app.example.com \
 TURNSTILE_SITE_KEY=YOUR_SITE_KEY \
+MEDIA_ORIGIN=https://media.example.com \
 npm run build --workspace @f-commerce/frontend
 ```
 

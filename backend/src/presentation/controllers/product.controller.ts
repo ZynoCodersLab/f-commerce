@@ -12,7 +12,8 @@ import { requireAuth, requireBusinessRole } from '../middlewares/auth.middleware
 import { uploadRateLimiter } from '../middlewares/rate-limit.middleware.js';
 import { DrizzleProductRepository } from '../../infrastructure/database/drizzle/repositories/product.repository.js';
 import { DrizzleCategoryRepository } from '../../infrastructure/database/drizzle/repositories/category.repository.js';
-import { CloudinaryProductImageStorage } from '../../infrastructure/services/cloudinary-product-image-storage.js';
+import { R2StorageService } from '../../infrastructure/services/r2-storage.service.js';
+import { config } from '../../infrastructure/config.js';
 import { MAX_PRODUCT_IMAGE_BYTES } from '../../domain/product-image.js';
 import { getTenantId } from '../../infrastructure/database/drizzle/context.js';
 import { sendInternalError } from './internal-error.js';
@@ -37,7 +38,8 @@ export const productRouter = Router();
 const productService = new ProductService(
   new DrizzleProductRepository(),
   new DrizzleCategoryRepository(),
-  new CloudinaryProductImageStorage(),
+  new R2StorageService(),
+  config.R2_PUBLIC_BASE_URL,
 );
 
 const ALLOWED_ROLES: ('OWNER' | 'STAFF')[] = ['OWNER', 'STAFF'];

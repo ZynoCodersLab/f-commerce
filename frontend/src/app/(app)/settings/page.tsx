@@ -286,7 +286,7 @@ export default function SettingsPage() {
               htmlFor="settings-logo-upload"
             >
               {logoPreview ? (
-                // A local blob preview (or the stored Cloudinary URL) cannot be
+                // A local blob preview (or the stored object-storage URL) cannot be
                 // fetched by the optimizer, so serve the src as-is.
                 <Image
                   alt="Business logo"

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, type Mocked } from 'vitest';
 import { BusinessService, AddressData } from '../../application/services/business.service.js';
 import { Business, Currency } from '../../domain/entities/business.entity.js';
 import { IBusinessRepository } from '../../domain/repositories/business.repository.js';
-import { CloudinaryService } from '../../infrastructure/services/cloudinary.service.js';
+import type { BusinessLogoStorage } from '../../application/ports/business-logo-storage.js';
 
 const mockBusinessRepository = {
   findById: vi.fn(),
@@ -11,9 +11,9 @@ const mockBusinessRepository = {
   saveDraft: vi.fn(),
 } as unknown as Mocked<IBusinessRepository>;
 
-const mockCloudinaryService = {
-  uploadImage: vi.fn(),
-} as unknown as Mocked<CloudinaryService>;
+const mockLogoStorage = {
+  uploadBusinessLogo: vi.fn(),
+} as unknown as Mocked<BusinessLogoStorage>;
 
 const ACTOR_USER_ID = 'user-1';
 const MOCK_DATE = new Date('2026-01-01');
@@ -46,19 +46,19 @@ describe('Business Service Integration Tests', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    businessService = new BusinessService(mockBusinessRepository, mockCloudinaryService);
+    businessService = new BusinessService(mockBusinessRepository, mockLogoStorage);
   });
 
   describe('Logo upload and persistence workflow', () => {
     // This test verifies the fix for: Logo upload URL is never persisted
     // Covers: After uploading a logo, the URL should be persisted to the business
     it('uploads logo and persists the returned URL to the business', async () => {
-      const logoUrl = 'https://res.cloudinary.com/demo/image/upload/v123/business-logos/test.png';
+      const logoUrl = 'https://media.example.com/business-logos/biz1/test.png';
 
-      // Mock Cloudinary upload response
-      mockCloudinaryService.uploadImage.mockResolvedValueOnce({
-        secure_url: logoUrl,
-        public_id: 'business-logos/test',
+      // Mock storage upload response
+      mockLogoStorage.uploadBusinessLogo.mockResolvedValueOnce({
+        url: logoUrl,
+        key: 'business-logos/biz1/test.png',
       });
 
       // Mock updateBusiness to return the updated business with the logo URL
@@ -139,21 +139,21 @@ describe('Business Service Integration Tests', () => {
   });
 
   describe('uploadLogo', () => {
-    it('uploads image buffer to Cloudinary and returns secure URL', async () => {
-      const logoUrl = 'https://res.cloudinary.com/demo/image/upload/v123/business-logos/abc.png';
-      mockCloudinaryService.uploadImage.mockResolvedValueOnce({
-        secure_url: logoUrl,
-        public_id: 'business-logos/abc',
+    it('uploads image buffer to object storage and returns public URL', async () => {
+      const logoUrl = 'https://media.example.com/business-logos/biz1/abc.png';
+      mockLogoStorage.uploadBusinessLogo.mockResolvedValueOnce({
+        url: logoUrl,
+        key: 'business-logos/biz1/abc.png',
       });
 
       const result = await businessService.uploadLogo('biz1', Buffer.from('image'));
 
-      expect(mockCloudinaryService.uploadImage).toHaveBeenCalledWith(Buffer.from('image'), 'biz1');
+      expect(mockLogoStorage.uploadBusinessLogo).toHaveBeenCalledWith(Buffer.from('image'), 'biz1');
       expect(result.logoUrl).toBe(logoUrl);
     });
 
-    it('propagates Cloudinary upload errors', async () => {
-      mockCloudinaryService.uploadImage.mockRejectedValueOnce(new Error('Upload failed'));
+    it('propagates storage upload errors', async () => {
+      mockLogoStorage.uploadBusinessLogo.mockRejectedValueOnce(new Error('Upload failed'));
 
       await expect(businessService.uploadLogo('biz1', Buffer.from('image'))).rejects.toThrow(
         'Upload failed',

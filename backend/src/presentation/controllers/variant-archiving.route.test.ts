@@ -3,32 +3,25 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 
-vi.mock('cloudinary', () => {
+vi.mock('../../infrastructure/services/r2-storage.service.js', () => {
   let uploadCount = 0;
   return {
-    v2: {
-      config: vi.fn(),
-      uploader: {
-        upload_stream: vi.fn(
-          (
-            _options: unknown,
-            callback: (
-              error: Error | null,
-              result: { secure_url: string; public_id: string } | null,
-            ) => void,
-          ) => ({
-            end: () => {
-              uploadCount += 1;
-              callback(null, {
-                secure_url: `https://res.cloudinary.com/demo/image/upload/variant-archiving-${uploadCount}.png`,
-                public_id: `variant-archiving-${uploadCount}`,
-              });
-            },
-          }),
+    R2StorageService: vi.fn().mockImplementation(function () {
+      return {
+        uploadProductImage: vi.fn(
+          async (_buffer: Buffer, businessId: string, variant?: boolean) => {
+            uploadCount += 1;
+            const prefix = variant ? `products/${businessId}/variants` : `products/${businessId}`;
+            const key = `${prefix}/variant-archiving-${uploadCount}.png`;
+            return {
+              url: `https://media.example.com/${key}`,
+              publicId: key,
+            };
+          },
         ),
-        destroy: vi.fn().mockResolvedValue({ result: 'ok' }),
-      },
-    },
+        deleteProductImage: vi.fn().mockResolvedValue(undefined),
+      };
+    }),
   };
 });
 

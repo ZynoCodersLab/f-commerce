@@ -36,9 +36,11 @@ export const envSchema = z.object({
     .default('super-secret-jwt-refresh-key-replace-in-production'),
   OAUTH_GOOGLE_CLIENT_ID: z.string().optional(),
   OAUTH_FACEBOOK_CLIENT_ID: z.string().optional(),
-  CLOUDINARY_CLOUD_NAME: z.string().default(''),
-  CLOUDINARY_API_KEY: z.string().default(''),
-  CLOUDINARY_API_SECRET: z.string().default(''),
+  R2_ENDPOINT: optionalUrl,
+  R2_ACCESS_KEY_ID: optionalNonEmptyString,
+  R2_SECRET_ACCESS_KEY: optionalNonEmptyString,
+  R2_BUCKET_NAME: optionalNonEmptyString,
+  R2_PUBLIC_BASE_URL: optionalUrl,
   CORS_ORIGINS: z.string().default('http://localhost:3000'),
   // Public origin of the web app. Invite links are built from it, so a wrong
   // value sends every invitation to the wrong place.
@@ -94,6 +96,15 @@ export function productionEmailProblems(env: {
   return problems;
 }
 
+function isLocalHostname(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  );
+}
+
 /**
  * Invite links are built from APP_ORIGIN, so a deployment that forgot it would
  * email a link nobody can open while every request still looks healthy. Require
@@ -111,15 +122,64 @@ export function productionAppOriginProblems(env: {
   } catch {
     return ['APP_ORIGIN must be a valid URL in production.'];
   }
-  if (
-    hostname === 'localhost' ||
-    hostname === '127.0.0.1' ||
-    hostname === '::1' ||
-    hostname === '[::1]'
-  ) {
+  if (isLocalHostname(hostname)) {
     return ['APP_ORIGIN must not point at localhost in production.'];
   }
   return [];
+}
+
+/**
+ * Image uploads run in the HTTP API only, so server.ts calls this check while
+ * standalone workers do not require Cloudflare R2 credentials.
+ */
+export function productionStorageProblems(env: {
+  NODE_ENV: string;
+  R2_ENDPOINT?: string;
+  R2_ACCESS_KEY_ID?: string;
+  R2_SECRET_ACCESS_KEY?: string;
+  R2_BUCKET_NAME?: string;
+  R2_PUBLIC_BASE_URL?: string;
+}): string[] {
+  if (env.NODE_ENV !== 'production') return [];
+  const problems: string[] = [];
+
+  if (!env.R2_ENDPOINT?.trim()) {
+    problems.push('R2_ENDPOINT is required in production.');
+  } else {
+    try {
+      const endpoint = new URL(env.R2_ENDPOINT);
+      if (endpoint.protocol !== 'https:' || isLocalHostname(endpoint.hostname)) {
+        problems.push('R2_ENDPOINT must be a non-localhost HTTPS URL in production.');
+      }
+    } catch {
+      problems.push('R2_ENDPOINT must be a valid URL in production.');
+    }
+  }
+
+  if (!env.R2_ACCESS_KEY_ID?.trim()) {
+    problems.push('R2_ACCESS_KEY_ID is required in production.');
+  }
+  if (!env.R2_SECRET_ACCESS_KEY?.trim()) {
+    problems.push('R2_SECRET_ACCESS_KEY is required in production.');
+  }
+  if (!env.R2_BUCKET_NAME?.trim()) {
+    problems.push('R2_BUCKET_NAME is required in production.');
+  }
+
+  if (!env.R2_PUBLIC_BASE_URL?.trim()) {
+    problems.push('R2_PUBLIC_BASE_URL is required in production.');
+  } else {
+    try {
+      const publicBase = new URL(env.R2_PUBLIC_BASE_URL);
+      if (publicBase.protocol !== 'https:' || isLocalHostname(publicBase.hostname)) {
+        problems.push('R2_PUBLIC_BASE_URL must be a non-localhost HTTPS URL in production.');
+      }
+    } catch {
+      problems.push('R2_PUBLIC_BASE_URL must be a valid URL in production.');
+    }
+  }
+
+  return problems;
 }
 
 /**

@@ -129,8 +129,8 @@ function createMocks(product: Product = makeProduct()) {
 
   const imageStorage = {
     uploadProductImage: vi.fn().mockResolvedValue({
-      url: 'https://res.cloudinary.com/demo/image/upload/v1/var.png',
-      publicId: 'var-1',
+      url: 'https://media.example.com/products/biz-1/variants/var.png',
+      publicId: 'products/biz-1/variants/var.png',
     }),
     deleteProductImage: vi.fn().mockResolvedValue(undefined),
   } as unknown as ProductImageStorage;
@@ -774,5 +774,58 @@ describe('ProductService variant archiving rules (spec 0011)', () => {
       );
     }
     expect(imageStorage.deleteProductImage).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects product and variant image URLs outside the configured media origin', async () => {
+    const product = makeProduct();
+    const { repository, categoryRepository, imageStorage } = createMocks(product);
+    const service = new ProductService(
+      repository,
+      categoryRepository,
+      imageStorage,
+      'https://media.example.com',
+    );
+
+    await expect(
+      service.create(
+        {
+          name: 'Blocked Image Tee',
+          description: undefined,
+          categoryId: CATEGORY_ID,
+          sku: undefined,
+          price: 500,
+          stockCount: 5,
+          lowStockThreshold: 2,
+          images: ['https://evil.example/products/biz-1/tee.png'],
+          options: [],
+          variants: [],
+        },
+        actor,
+      ),
+    ).rejects.toThrow(ValidationError);
+
+    await expect(
+      service.update(
+        PRODUCT_ID,
+        {
+          version: 3,
+          description: undefined,
+          sku: undefined,
+          variants: [
+            {
+              combination: { Color: 'Red', Size: 'S' },
+              sku: 'TEE-RS',
+              stockCount: 3,
+              imageUrl: 'https://evil.example/products/biz-1/var.png',
+            },
+            { combination: { Color: 'Red', Size: 'XL' }, sku: 'TEE-RXL', stockCount: 12 },
+          ],
+        },
+        actor,
+      ),
+    ).rejects.toThrow(ValidationError);
+
+    expect(repository.insert).not.toHaveBeenCalled();
+    expect(repository.update).not.toHaveBeenCalled();
   });
 });

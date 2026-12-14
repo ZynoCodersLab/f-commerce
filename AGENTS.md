@@ -4,7 +4,7 @@
 
 - **Language and runtime**: TypeScript, Node.js 24 LTS
 - **Framework**: Next.js app router, Express
-- **Key dependencies**: PostgreSQL with Drizzle ORM, JWT authentication, BullMQ with Redis, Cloudinary, Cloudflare Turnstile and Resend on the public contact form
+- **Key dependencies**: PostgreSQL with Drizzle ORM, JWT authentication, BullMQ with Redis, Cloudflare R2 (S3-compatible object storage), Cloudflare Turnstile and Resend on the public contact form
 - **Package manager**: npm 11 with npm workspaces
 
 ## Build approach

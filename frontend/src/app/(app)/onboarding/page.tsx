@@ -611,7 +611,7 @@ function StepThree({
           htmlFor="logo-upload"
         >
           {logoPreview ? (
-            // A local blob object URL (or the stored Cloudinary URL on resume)
+            // A local blob object URL (or the stored object-storage URL on resume)
             // cannot be fetched by the optimizer, so serve the src as-is.
             <Image
               alt="Logo preview"
@@ -666,7 +666,7 @@ function StepFour({
       <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
         <div className="flex items-center gap-4">
           {form.logoUrl ? (
-            // Cloudinary already serves the stored asset from its CDN; keep the
+            // Object storage already serves the stored asset over HTTPS; keep the
             // URL as-is instead of proxying it through the image optimizer.
             <Image
               alt="Logo"

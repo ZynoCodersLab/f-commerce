@@ -240,7 +240,7 @@ describe('Marketing pages', () => {
     expect(screen.getByText(PRIVACY_CONTENT.draftNotice)).toBeVisible();
     const privacyText = privacy.container.textContent ?? '';
     for (const required of [
-      'Cloudinary',
+      'Cloudflare R2',
       'Resend',
       'Cloudflare Turnstile',
       'localStorage',

@@ -5,6 +5,7 @@ import {
   productionAppOriginProblems,
   productionContactInboxProblems,
   productionEmailProblems,
+  productionStorageProblems,
   productionTurnstileProblems,
   resolveTurnstileSecretKey,
 } from './config.js';
@@ -31,19 +32,26 @@ describe('config env schema', () => {
       }
     });
 
-    it('fills defaults for optional Cloudinary vars when omitted', () => {
+    it('treats optional R2 storage vars as unset when omitted or blank', () => {
       const result = envSchema.safeParse({
         PORT: '4000',
         DATABASE_URL: 'postgresql://localhost:5432/test',
         JWT_SECRET: 'a'.repeat(32),
         JWT_REFRESH_SECRET: 'b'.repeat(32),
+        R2_ENDPOINT: '',
+        R2_ACCESS_KEY_ID: '   ',
+        R2_SECRET_ACCESS_KEY: '',
+        R2_BUCKET_NAME: '',
+        R2_PUBLIC_BASE_URL: '',
       });
 
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.data.CLOUDINARY_CLOUD_NAME).toBe('');
-        expect(result.data.CLOUDINARY_API_KEY).toBe('');
-        expect(result.data.CLOUDINARY_API_SECRET).toBe('');
+        expect(result.data.R2_ENDPOINT).toBeUndefined();
+        expect(result.data.R2_ACCESS_KEY_ID).toBeUndefined();
+        expect(result.data.R2_SECRET_ACCESS_KEY).toBeUndefined();
+        expect(result.data.R2_BUCKET_NAME).toBeUndefined();
+        expect(result.data.R2_PUBLIC_BASE_URL).toBeUndefined();
         expect(result.data.CORS_ORIGINS).toBe('http://localhost:3000');
         expect(result.data.APP_ORIGIN).toBe('http://localhost:3000');
         expect(result.data.RATE_LIMIT_DISABLED).toBe(false);
@@ -397,5 +405,45 @@ describe('contact and Turnstile requirements (AC-26)', () => {
     expect(
       productionTurnstileProblems({ NODE_ENV: 'test', TURNSTILE_SECRET_KEY: undefined }),
     ).toEqual([]);
+  });
+});
+
+describe('production R2 storage requirements', () => {
+  const validStorage = {
+    NODE_ENV: 'production',
+    R2_ENDPOINT: 'https://account123.r2.cloudflarestorage.com',
+    R2_ACCESS_KEY_ID: 'key-id',
+    R2_SECRET_ACCESS_KEY: 'secret-key',
+    R2_BUCKET_NAME: 'fcommerce-media',
+    R2_PUBLIC_BASE_URL: 'https://media.example.com',
+  };
+
+  it('requires all five R2 variables in production', () => {
+    expect(productionStorageProblems({ NODE_ENV: 'production' })).toEqual([
+      'R2_ENDPOINT is required in production.',
+      'R2_ACCESS_KEY_ID is required in production.',
+      'R2_SECRET_ACCESS_KEY is required in production.',
+      'R2_BUCKET_NAME is required in production.',
+      'R2_PUBLIC_BASE_URL is required in production.',
+    ]);
+  });
+
+  it('rejects non-HTTPS or localhost R2 URLs in production', () => {
+    expect(
+      productionStorageProblems({
+        ...validStorage,
+        R2_ENDPOINT: 'http://localhost:9000',
+        R2_PUBLIC_BASE_URL: 'http://media.example.com',
+      }),
+    ).toEqual([
+      'R2_ENDPOINT must be a non-localhost HTTPS URL in production.',
+      'R2_PUBLIC_BASE_URL must be a non-localhost HTTPS URL in production.',
+    ]);
+  });
+
+  it('accepts valid HTTPS R2 configuration in production and skips outside production', () => {
+    expect(productionStorageProblems(validStorage)).toEqual([]);
+    expect(productionStorageProblems({ NODE_ENV: 'development' })).toEqual([]);
+    expect(productionStorageProblems({ NODE_ENV: 'test' })).toEqual([]);
   });
 });

@@ -145,7 +145,7 @@ export const refreshRateLimiter = createGeneralLimiter('refresh', {
 });
 
 /**
- * Uploads buffer whole files in memory before Cloudinary sees them, so this
+ * Uploads buffer whole files in memory before object storage sees them, so this
  * limiter runs before multer on the image routes. Authenticated routes key on
  * the verified user instead of a header a client can spoof.
  */

@@ -1,31 +1,24 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 
-vi.mock('cloudinary', () => {
+vi.mock('../../infrastructure/services/r2-storage.service.js', () => {
   let uploadCount = 0;
   return {
-    v2: {
-      config: vi.fn(),
-      uploader: {
-        upload_stream: vi.fn(
-          (
-            _options: unknown,
-            callback: (
-              error: Error | null,
-              result: { secure_url: string; public_id: string } | null,
-            ) => void,
-          ) => ({
-            end: () => {
-              uploadCount += 1;
-              callback(null, {
-                secure_url: `https://res.cloudinary.com/demo/image/upload/product-${uploadCount}.png`,
-                public_id: `product-${uploadCount}`,
-              });
-            },
-          }),
+    R2StorageService: vi.fn().mockImplementation(function () {
+      return {
+        uploadProductImage: vi.fn(
+          async (_buffer: Buffer, businessId: string, variant?: boolean) => {
+            uploadCount += 1;
+            const prefix = variant ? `products/${businessId}/variants` : `products/${businessId}`;
+            const key = `${prefix}/product-${uploadCount}.png`;
+            return {
+              url: `https://media.example.com/${key}`,
+              publicId: key,
+            };
+          },
         ),
-        destroy: vi.fn().mockResolvedValue({ result: 'ok' }),
-      },
-    },
+        deleteProductImage: vi.fn().mockResolvedValue(undefined),
+      };
+    }),
   };
 });
 
@@ -961,7 +954,7 @@ describe('product and category routes against PostgreSQL', () => {
         .attach('image', PNG, { filename: 'variant.png', contentType: 'image/png' });
       expect(image.status).toBe(200);
       const imageUrl: string = image.body.data.variants[0].imageUrl;
-      expect(imageUrl).toMatch(/^https:\/\/res\.cloudinary\.com\//);
+      expect(imageUrl).toMatch(/^https:\/\/media\.example\.com\//);
 
       const edited = await request(app)
         .patch(`/api/products/${id}`)
@@ -1048,7 +1041,7 @@ describe('product and category routes against PostgreSQL', () => {
         .set(as(OWNER_TOKEN))
         .attach('image', PNG, { filename: 'variant.png', contentType: 'image/png' });
       expect(image.status).toBe(200);
-      expect(image.body.data.variants[0].imageUrl).toMatch(/^https:\/\/res\.cloudinary\.com\//);
+      expect(image.body.data.variants[0].imageUrl).toMatch(/^https:\/\/media\.example\.com\//);
 
       // Omitted imageUrl preserves the stored image, and identical values are
       // a no-op that does not bump the version.
@@ -1425,7 +1418,7 @@ describe('product and category routes against PostgreSQL', () => {
         .attach('images', PNG, { filename: 'one.png', contentType: 'image/png' });
       expect(first.status).toBe(200);
       expect(first.body.data.images).toHaveLength(1);
-      expect(first.body.data.images[0]).toMatch(/^https:\/\/res\.cloudinary\.com\//);
+      expect(first.body.data.images[0]).toMatch(/^https:\/\/media\.example\.com\//);
       expect(first.body.data.version).toBe(2);
 
       const more = await request(app)
@@ -1560,7 +1553,7 @@ describe('product and category routes against PostgreSQL', () => {
         .set(as(OWNER_TOKEN))
         .attach('image', PNG, { filename: 'variant.png', contentType: 'image/png' });
       expect(uploaded.status).toBe(200);
-      expect(uploaded.body.data.variants[0].imageUrl).toMatch(/^https:\/\/res\.cloudinary\.com\//);
+      expect(uploaded.body.data.variants[0].imageUrl).toMatch(/^https:\/\/media\.example\.com\//);
       expect(uploaded.body.data.version).toBe(2);
 
       const badIndex = await request(app)

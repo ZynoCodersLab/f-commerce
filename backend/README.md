@@ -15,4 +15,4 @@ The API is host agnostic and must build and run on any Node.js 24 platform: a ma
 - The server verifies the database connection before it binds the port, so a bad `DATABASE_URL` fails the deploy instead of serving errors.
 - Keep application code provider agnostic. The root `Procfile` is the approved minimal exception for Heroku's web, worker, and release processes. On Heroku's classic Node buildpack, set `NODE_BUILD_FLAGS="--workspace @f-commerce/backend"` so the root build does not also build the frontend.
 
-For the complete Vercel, Heroku, and Aiven for Valkey procedure, see [`docs/deployment.md`](../docs/deployment.md).
+For the complete Vercel, Heroku, Aiven for Valkey, and Cloudflare R2 procedure, see [`docs/deployment.md`](../docs/deployment.md).
