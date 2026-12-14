@@ -41,7 +41,7 @@ export const PRICING_CONTENT = {
       prices: { USD: 0, BDT: 0 },
       billingPeriod: '/month',
       limits: [
-        'Up to 150 orders per month',
+        'Up to 60 orders per month',
         '1 owner + 1 staff seat',
         'Orders, customers, products & variants',
         'Payments ledger & daily dashboard',
@@ -56,10 +56,10 @@ export const PRICING_CONTENT = {
       badge: 'Coming soon',
       comingSoon: true,
       // TODO(launch): replace placeholder Growth plan prices and limits before enabling billing
-      prices: { USD: 19, BDT: 1900 },
+      prices: { USD: 4.99, BDT: 499 },
       billingPeriod: '/month',
       limits: [
-        'Up to 1,500 orders per month',
+        'Up to 500 orders per month',
         'Up to 5 team seats with Owner & Staff roles',
         'Everything in Free',
         'Priority email & WhatsApp support',
@@ -74,7 +74,7 @@ export const PRICING_CONTENT = {
       badge: 'Coming soon',
       comingSoon: true,
       // TODO(launch): replace placeholder Pro plan prices and limits before enabling billing
-      prices: { USD: 49, BDT: 4900 },
+      prices: { USD: 14.99, BDT: 1499 },
       billingPeriod: '/month',
       limits: [
         'Unlimited monthly orders',

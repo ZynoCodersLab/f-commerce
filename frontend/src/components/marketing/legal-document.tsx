@@ -16,8 +16,18 @@ interface LegalDocumentProps {
 }
 
 /**
+ * Shows the review draft notice only in a development build. Production and
+ * preview builds (`NODE_ENV=production`) never render it.
+ */
+function shouldShowDraftNotice(
+  env: { readonly NODE_ENV?: string } = { NODE_ENV: process.env.NODE_ENV },
+): boolean {
+  return env.NODE_ENV === 'development';
+}
+
+/**
  * Shared legal document view for `/privacy` and `/terms` (AC-12).
- * Shows the review draft notice outside production builds only.
+ * Shows the review draft notice in development builds only.
  */
 export function LegalDocument({
   eyebrow,
@@ -26,7 +36,7 @@ export function LegalDocument({
   draftNotice,
   intro,
   sections,
-  showDraftNotice = process.env.NODE_ENV !== 'production',
+  showDraftNotice = shouldShowDraftNotice(),
 }: LegalDocumentProps) {
   return (
     <Section tone="canvas" className="pb-20 pt-12 sm:pb-24 sm:pt-16">

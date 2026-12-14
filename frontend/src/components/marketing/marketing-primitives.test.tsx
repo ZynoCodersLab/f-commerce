@@ -133,7 +133,7 @@ describe('marketing primitive components (AC-4, AC-6, AC-12, AC-20, AC-23)', () 
     expect(secondaryCta).toHaveAttribute('data-next-link', 'true');
   });
 
-  it('hides LegalDocument draft notice in production builds by default and includes Last updated time and contact links (AC-12)', () => {
+  it('hides LegalDocument draft notice in production and preview builds by default and includes Last updated time and contact links (AC-12)', () => {
     vi.stubEnv('NODE_ENV', 'production');
     const { container } = render(
       <LegalDocument

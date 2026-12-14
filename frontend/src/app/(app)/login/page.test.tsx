@@ -13,6 +13,26 @@ vi.mock('next/navigation', () => ({
   useRouter: () => stableRouter,
   useSearchParams: () => currentSearchParams,
 }));
+vi.mock('next/link', () => ({
+  default: ({
+    href,
+    children,
+    prefetch: _prefetch,
+    ...props
+  }: {
+    href: string;
+    children: React.ReactNode;
+    prefetch?: boolean;
+    [key: string]: unknown;
+  }) => {
+    void _prefetch;
+    return (
+      <a data-next-link="true" href={href} {...props}>
+        {children}
+      </a>
+    );
+  },
+}));
 
 import LoginPage from './page';
 
@@ -798,5 +818,37 @@ describe('LoginPage', () => {
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith('/dashboard');
     });
+  });
+
+  it('exposes full-document home links via the brand logo and Back to home in both sign in and register modes', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <ThemeBoundary>
+        <LoginPage />
+      </ThemeBoundary>,
+    );
+
+    const assertHomeLinks = () => {
+      const brandLink = screen.getByRole('link', { name: /f commerce\s+order desk/i });
+      expect(brandLink).toBeVisible();
+      expect(brandLink).toHaveAttribute('href', '/');
+      expect(brandLink).not.toHaveAttribute('data-next-link');
+
+      const backToHome = screen.getByRole('link', { name: /^back to home$/i });
+      expect(backToHome).toBeVisible();
+      expect(backToHome).toHaveAttribute('href', '/');
+      expect(backToHome).not.toHaveAttribute('data-next-link');
+    };
+
+    assertHomeLinks();
+    expect(screen.getByRole('link', { name: /forgot password\?/i })).toHaveAttribute(
+      'data-next-link',
+      'true',
+    );
+
+    await user.click(screen.getByRole('button', { name: /^register$/i }));
+    expect(screen.getByRole('heading', { name: /create your account/i })).toBeVisible();
+    assertHomeLinks();
   });
 });

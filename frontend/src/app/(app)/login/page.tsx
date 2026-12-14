@@ -1,12 +1,11 @@
 'use client';
 
 import { Suspense, useRef, useState } from 'react';
-import Image from 'next/image';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { LoginSchema, NAME_MAX_LENGTH, RegisterSchema } from '@f-commerce/contracts';
-import { Alert, Button, Card, Field, FormMessage, Input } from '@/components/ui/primitives';
-import { ThemeToggle } from '@/components/theme/theme';
+import { AuthPageFrame } from '@/components/auth/auth-page-frame';
+import { Alert, Button, Field, FormMessage, Input } from '@/components/ui/primitives';
 import { apiFetch, setAuth } from '@/lib/auth-client';
 import { useRequireAuth } from '@/lib/auth-guard';
 
@@ -270,177 +269,139 @@ function LoginPageContent() {
   const showResetSuccess = !isRegistering && searchParams.get('reset') === 'success';
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-canvas px-4 py-8 sm:px-6">
-      <div className="w-full max-w-md space-y-6">
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex shrink-0">
-              <Image
-                alt=""
-                className="app-logo-light size-12 rounded-md object-contain"
-                height={48}
-                src="/logo-light.png"
-                unoptimized
-                width={48}
-              />
-              <Image
-                alt=""
-                className="app-logo-dark size-12 rounded-md object-contain"
-                height={48}
-                src="/logo-dark.png"
-                unoptimized
-                width={48}
-              />
-            </span>
-            <div>
-              <p className="font-mono text-xs uppercase tracking-widest text-sky-strong">
-                F Commerce
-              </p>
-              <p className="text-sm font-semibold text-ink">Order Desk</p>
-            </div>
-          </div>
-          <ThemeToggle />
-        </div>
-
-        <Card className="p-6 sm:p-8">
-          <div className="mb-6">
-            <h1 className="text-2xl font-semibold text-ink">
-              {isRegistering ? 'Create your account' : 'Welcome back'}
-            </h1>
-            <p className="mt-1.5 text-sm text-body">
-              {isRegistering
-                ? 'Register your shop to track orders, customers, and payments.'
-                : 'Sign in to continue to your seller workspace.'}
-            </p>
-          </div>
-
-          {showResetSuccess && (
-            <div className="mb-5">
-              <Alert variant="success">Password updated. Sign in with your new password.</Alert>
-            </div>
-          )}
-
-          {error && (
-            <div className="mb-5 rounded-md border border-danger/40 bg-surface px-3.5 py-2.5">
-              <FormMessage id="login-error">{error}</FormMessage>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} noValidate className="space-y-5">
-            {isRegistering && (
-              <>
-                <Field
-                  label="Business name"
-                  htmlFor="business-name"
-                  error={fieldErrors.businessName}
-                >
-                  <Input
-                    ref={businessNameRef}
-                    id="business-name"
-                    name="businessName"
-                    type="text"
-                    autoComplete="organization"
-                    maxLength={NAME_MAX_LENGTH}
-                    enterKeyHint="next"
-                    value={businessName}
-                    onChange={(e) => {
-                      setBusinessName(e.target.value);
-                      clearFieldError('businessName');
-                    }}
-                    placeholder="Maya Traders"
-                    required
-                  />
-                </Field>
-
-                <Field label="Your name" htmlFor="owner-name" error={fieldErrors.name}>
-                  <Input
-                    ref={ownerNameRef}
-                    id="owner-name"
-                    name="name"
-                    type="text"
-                    autoComplete="name"
-                    maxLength={NAME_MAX_LENGTH}
-                    enterKeyHint="next"
-                    value={name}
-                    onChange={(e) => {
-                      setName(e.target.value);
-                      clearFieldError('name');
-                    }}
-                    placeholder="Farhana Rahman"
-                    required
-                  />
-                </Field>
-              </>
-            )}
-
-            <Field label="Email" htmlFor="email" error={fieldErrors.email}>
-              <Input
-                ref={emailRef}
-                id="email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                spellCheck={false}
-                autoCapitalize="none"
-                enterKeyHint="next"
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  clearFieldError('email');
-                }}
-                placeholder="you@example.com"
-                required
-              />
-            </Field>
-
-            <Field label="Password" htmlFor="password" error={fieldErrors.password}>
-              <Input
-                ref={passwordRef}
-                id="password"
-                name="password"
-                type="password"
-                autoComplete={isRegistering ? 'new-password' : 'current-password'}
-                enterKeyHint="done"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  clearFieldError('password');
-                }}
-                placeholder="Your password"
-                required
-                minLength={isRegistering ? 8 : undefined}
-              />
-            </Field>
-
-            {!isRegistering && (
-              <div className="-mt-3 flex justify-end">
-                <Link
-                  className="inline-flex min-h-11 items-center rounded-md px-1 text-sm font-semibold text-sky-strong underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-                  href="/forgot-password"
-                >
-                  Forgot password?
-                </Link>
-              </div>
-            )}
-
-            <Button type="submit" disabled={isLoading} className="w-full">
-              {isLoading ? 'Working...' : isRegistering ? 'Create account' : 'Sign in'}
-            </Button>
-          </form>
-
-          <p className="mt-6 border-t border-border pt-5 text-center text-sm text-body">
-            {isRegistering ? 'Already have an account?' : "Don't have an account yet?"}
-            <button
-              className="ml-1 inline-flex min-h-11 items-center rounded-md px-1.5 font-semibold text-sky-strong hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-              onClick={handleToggleMode}
-              type="button"
-            >
-              {isRegistering ? 'Sign in' : 'Register'}
-            </button>
-          </p>
-        </Card>
+    <AuthPageFrame>
+      <div className="mb-6">
+        <h1 className="text-2xl font-semibold text-ink">
+          {isRegistering ? 'Create your account' : 'Welcome back'}
+        </h1>
+        <p className="mt-1.5 text-sm text-body">
+          {isRegistering
+            ? 'Register your shop to track orders, customers, and payments.'
+            : 'Sign in to continue to your seller workspace.'}
+        </p>
       </div>
-    </main>
+
+      {showResetSuccess && (
+        <div className="mb-5">
+          <Alert variant="success">Password updated. Sign in with your new password.</Alert>
+        </div>
+      )}
+
+      {error && (
+        <div className="mb-5 rounded-md border border-danger/40 bg-surface px-3.5 py-2.5">
+          <FormMessage id="login-error">{error}</FormMessage>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} noValidate className="space-y-5">
+        {isRegistering && (
+          <>
+            <Field label="Business name" htmlFor="business-name" error={fieldErrors.businessName}>
+              <Input
+                ref={businessNameRef}
+                id="business-name"
+                name="businessName"
+                type="text"
+                autoComplete="organization"
+                maxLength={NAME_MAX_LENGTH}
+                enterKeyHint="next"
+                value={businessName}
+                onChange={(e) => {
+                  setBusinessName(e.target.value);
+                  clearFieldError('businessName');
+                }}
+                placeholder="Maya Traders"
+                required
+              />
+            </Field>
+
+            <Field label="Your name" htmlFor="owner-name" error={fieldErrors.name}>
+              <Input
+                ref={ownerNameRef}
+                id="owner-name"
+                name="name"
+                type="text"
+                autoComplete="name"
+                maxLength={NAME_MAX_LENGTH}
+                enterKeyHint="next"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  clearFieldError('name');
+                }}
+                placeholder="Farhana Rahman"
+                required
+              />
+            </Field>
+          </>
+        )}
+
+        <Field label="Email" htmlFor="email" error={fieldErrors.email}>
+          <Input
+            ref={emailRef}
+            id="email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            spellCheck={false}
+            autoCapitalize="none"
+            enterKeyHint="next"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              clearFieldError('email');
+            }}
+            placeholder="you@example.com"
+            required
+          />
+        </Field>
+
+        <Field label="Password" htmlFor="password" error={fieldErrors.password}>
+          <Input
+            ref={passwordRef}
+            id="password"
+            name="password"
+            type="password"
+            autoComplete={isRegistering ? 'new-password' : 'current-password'}
+            enterKeyHint="done"
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              clearFieldError('password');
+            }}
+            placeholder="Your password"
+            required
+            minLength={isRegistering ? 8 : undefined}
+          />
+        </Field>
+
+        {!isRegistering && (
+          <div className="-mt-3 flex justify-end">
+            <Link
+              className="inline-flex min-h-11 items-center rounded-md px-1 text-sm font-semibold text-sky-strong underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+              href="/forgot-password"
+            >
+              Forgot password?
+            </Link>
+          </div>
+        )}
+
+        <Button type="submit" disabled={isLoading} className="w-full">
+          {isLoading ? 'Working...' : isRegistering ? 'Create account' : 'Sign in'}
+        </Button>
+      </form>
+
+      <p className="mt-6 border-t border-border pt-5 text-center text-sm text-body">
+        {isRegistering ? 'Already have an account?' : "Don't have an account yet?"}
+        <button
+          className="ml-1 inline-flex min-h-11 items-center rounded-md px-1.5 font-semibold text-sky-strong hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
+          onClick={handleToggleMode}
+          type="button"
+        >
+          {isRegistering ? 'Sign in' : 'Register'}
+        </button>
+      </p>
+    </AuthPageFrame>
   );
 }
 
