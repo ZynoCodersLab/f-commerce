@@ -46,7 +46,7 @@ export const SITE_CONTENT: SiteContent = {
   whatsappDisplay: '+880 1845 362 007',
   whatsappLabel: 'WhatsApp',
 
-  facebookUrl: 'https://www.facebook.com/ZynoCodersLab',
+  facebookUrl: 'https://www.facebook.com/fcommerce.tech',
   facebookGroupUrl: 'https://www.facebook.com/groups/fcommercecommunity',
   facebookLabel: 'Facebook',
   primaryCtaLabel: 'Start free',

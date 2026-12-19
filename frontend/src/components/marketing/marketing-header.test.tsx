@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeBoundary } from '@/components/theme/theme';
+import { SITE_CONTENT } from '@/content/marketing/site';
 import { clearAuth, setAuth } from '@/lib/auth-client';
 import { requiresHardNavigation } from './hard-nav-link';
 import { MarketingHeader } from './marketing-header';
@@ -177,7 +178,7 @@ describe('MarketingHeader and MarketingFooter', () => {
     expect(screen.getByRole('button', { name: 'Open menu' })).toHaveFocus();
   });
 
-  it('renders MarketingFooter columns, external social links, copyright line, and requiresHardNavigation boundaries (AC-2, AC-4)', () => {
+  it('renders MarketingFooter columns, the external Facebook link, copyright line, and requiresHardNavigation boundaries (AC-2, AC-4)', () => {
     render(
       <ThemeBoundary>
         <MarketingFooter />
@@ -204,12 +205,10 @@ describe('MarketingHeader and MarketingFooter', () => {
     expect(contactLink).not.toHaveAttribute('data-next-link');
 
     const facebookLink = screen.getByRole('link', { name: /^facebook$/i });
+    expect(facebookLink).toHaveAttribute('href', SITE_CONTENT.facebookUrl);
     expect(facebookLink).toHaveAttribute('target', '_blank');
     expect(facebookLink).toHaveAttribute('rel', 'noopener noreferrer');
-
-    const whatsappLink = screen.getByRole('link', { name: /^whatsapp$/i });
-    expect(whatsappLink).toHaveAttribute('target', '_blank');
-    expect(whatsappLink).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.queryByRole('link', { name: /^whatsapp$/i })).not.toBeInTheDocument();
 
     const year = new Date().getFullYear();
     expect(screen.getByText(`© ${year} F Commerce Order Desk`)).toBeInTheDocument();

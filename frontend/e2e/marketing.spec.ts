@@ -336,9 +336,7 @@ test.describe('public marketing site', () => {
     await page.goto('/contact');
     await expect(page.locator('main a[href^="mailto:"]')).toHaveCount(1);
     await expect(page.locator('main a[href^="https://wa.me/"]')).toHaveCount(0);
-    await expect(page.locator('main a[href="https://www.facebook.com/ZynoCodersLab"]')).toHaveCount(
-      0,
-    );
+    await expect(page.locator('main a[href^="https://www.facebook.com/"]')).toHaveCount(0);
     await page.getByLabel(/^name$/i).fill('Amina Rahman');
     await page
       .getByLabel(/^email$/i)

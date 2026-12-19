@@ -1,6 +1,6 @@
 import NextLink from 'next/link';
-import { Globe, MessageCircle } from 'lucide-react';
-import { SITE_CONTENT, getWhatsAppUrl } from '@/content/marketing/site';
+import { Globe } from 'lucide-react';
+import { SITE_CONTENT } from '@/content/marketing/site';
 import { BrandMark } from './brand-mark';
 import { FooterNavColumns } from './footer-nav-columns';
 
@@ -36,15 +36,6 @@ export function MarketingFooter() {
               >
                 <Globe aria-hidden="true" size={16} />
                 <span>{SITE_CONTENT.facebookLabel}</span>
-              </a>
-              <a
-                href={getWhatsAppUrl()}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center gap-2 rounded-md border border-border bg-canvas px-3.5 text-sm font-medium text-ink transition-colors hover:border-sky focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-              >
-                <MessageCircle aria-hidden="true" size={16} />
-                <span>{SITE_CONTENT.whatsappLabel}</span>
               </a>
             </div>
           </div>
