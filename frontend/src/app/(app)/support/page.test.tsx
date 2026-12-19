@@ -94,7 +94,7 @@ describe('SupportPage', () => {
     expect(facebookLink).toHaveAttribute('rel', 'noopener noreferrer');
 
     const groupLink = screen.getByRole('link', { name: 'Join the Facebook group' });
-    expect(groupLink).toHaveAttribute('href', 'https://www.facebook.com/groups/fcommercecommunity');
+    expect(groupLink).toHaveAttribute('href', 'https://www.facebook.com/groups/fcommerce.tech');
     expect(groupLink).toHaveAttribute('target', '_blank');
     expect(groupLink).toHaveAttribute('rel', 'noopener noreferrer');
     expect(

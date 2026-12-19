@@ -47,7 +47,7 @@ export const SITE_CONTENT: SiteContent = {
   whatsappLabel: 'WhatsApp',
 
   facebookUrl: 'https://www.facebook.com/fcommerce.tech',
-  facebookGroupUrl: 'https://www.facebook.com/groups/fcommercecommunity',
+  facebookGroupUrl: 'https://www.facebook.com/groups/fcommerce.tech',
   facebookLabel: 'Facebook',
   primaryCtaLabel: 'Start free',
   signInLabel: 'Sign in',
