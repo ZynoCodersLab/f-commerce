@@ -276,7 +276,7 @@ describe('Marketing pages', () => {
     ).toBeVisible();
     expect(document.querySelector('a[href^="mailto:"]')).not.toBeNull();
     expect(document.querySelector('a[href^="https://wa.me/"]')).toBeNull();
-    expect(document.querySelector('a[href="https://www.facebook.com/ZynoCodersLab"]')).toBeNull();
+    expect(document.querySelector('a[href^="https://www.facebook.com/"]')).toBeNull();
     contact.unmount();
 
     render(
