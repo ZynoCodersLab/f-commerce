@@ -138,6 +138,15 @@ All supported environment variables are documented in [`backend/.env.example`](b
 > [!NOTE]
 > Backend integration tests connect to PostgreSQL using `TEST_DATABASE_URL` or default to `DATABASE_URL` with a `-test` suffix (created automatically on first test run).
 
+## Branching & Releases
+
+`main` is production. `staging` is the integration branch where changes are tested live before release.
+
+1. Branch new work from `staging` using the `feat/` prefix.
+2. Open every feature pull request against `staging`. `.github/workflows/staging-guard.yml` automatically retargets any pull request opened against another branch, so a pull request aimed at `main` still lands on `staging`.
+3. Test the merged result on the live staging deployment.
+4. Open a release pull request from `staging` to `main` once staging passes. This is the only pull request `main` accepts.
+
 ## Deployment
 
 The application code is host-agnostic and deploys as **three independent Node.js 24 processes** to a PaaS, container host, or VM:

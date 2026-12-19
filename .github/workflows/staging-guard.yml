@@ -1,0 +1,35 @@
+name: Staging Guard
+
+# Main is the production branch and only accepts release pull requests from
+# staging. Feature work integrates through staging first, so any pull request
+# that opens against another branch is retargeted here automatically, even when
+# the author picks main by habit.
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, ready_for_review]
+    branches-ignore: [staging]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  retarget:
+    # A release pull request from staging to main is the one allowed exception.
+    if: github.event.pull_request.head.ref != 'staging'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Retarget pull request to staging
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          if [ "$BASE_REF" = "staging" ]; then
+            exit 0
+          fi
+
+          gh pr edit "$PR_NUMBER" --base staging
+          gh pr comment "$PR_NUMBER" --body "Feature work integrates through \`staging\` first, so this pull request was retargeted from \`$BASE_REF\` to \`staging\` automatically. \`main\` only receives release pull requests from \`staging\`."
