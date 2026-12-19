@@ -75,6 +75,7 @@ Host agnostic. The frontend and the API deploy as two independent services to an
 - branch prefix: `feat/`
 - branch model: `main` is production and only accepts release pull requests from `staging`. `staging` is the integration branch: branch new work from `staging` and open every feature pull request against `staging`.
 - `.github/workflows/staging-guard.yml` retargets any pull request that opens against a branch other than `staging` back to `staging`, except a release pull request from `staging` to `main`.
+- `main` is protected by the `Main release guard` ruleset: pull requests and the `checks` CI status are required, and force pushes and deletion are blocked.
 - commit: per milestone
 - NEVER include `Co-Authored-By:` trailers in Git commit messages.
 - NEVER add AI attribution footers, generated-by badges, or mentions of Antigravity, Claude, Gemini, Copilot, or any AI tool in commit messages or PR descriptions.

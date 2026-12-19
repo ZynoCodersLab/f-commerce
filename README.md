@@ -147,6 +147,8 @@ All supported environment variables are documented in [`backend/.env.example`](b
 3. Test the merged result on the live staging deployment.
 4. Open a release pull request from `staging` to `main` once staging passes. This is the only pull request `main` accepts.
 
+`main` is protected by the **Main release guard** repository ruleset: changes must go through a pull request, the required `checks` CI status must pass, and force pushes and branch deletion are blocked.
+
 ## Deployment
 
 The application code is host-agnostic and deploys as **three independent Node.js 24 processes** to a PaaS, container host, or VM:
