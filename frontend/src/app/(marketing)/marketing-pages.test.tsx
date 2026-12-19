@@ -265,7 +265,8 @@ describe('Marketing pages', () => {
       'text/html',
     );
     const noScriptLinks = [...ssrContactDoc.querySelectorAll('noscript a')];
-    expect(noScriptLinks).toHaveLength(3);
+    expect(noScriptLinks).toHaveLength(1);
+    expect(noScriptLinks[0].getAttribute('href')).toMatch(/^mailto:/);
     for (const anchor of noScriptLinks) {
       expect(anchor.className).toContain('min-h-11');
       expect(anchor.className).toContain('min-w-11');
@@ -274,7 +275,8 @@ describe('Marketing pages', () => {
       screen.getByRole('complementary', { name: CONTACT_CONTENT.directHeading }),
     ).toBeVisible();
     expect(document.querySelector('a[href^="mailto:"]')).not.toBeNull();
-    expect(document.querySelector('a[href^="https://wa.me/"]')).not.toBeNull();
+    expect(document.querySelector('a[href^="https://wa.me/"]')).toBeNull();
+    expect(document.querySelector('a[href="https://www.facebook.com/ZynoCodersLab"]')).toBeNull();
     contact.unmount();
 
     render(

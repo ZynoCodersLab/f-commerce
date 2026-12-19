@@ -154,11 +154,11 @@ describe('ContactForm', () => {
       const alert503 = screen.getByRole('alert');
       expect(alert503).toHaveTextContent('We could not send your message right now.');
       expect(alert503.querySelector('a[href^="mailto:"]')).not.toBeNull();
-      expect(alert503.querySelector('a[href^="https://wa.me/"]')).not.toBeNull();
+      expect(alert503.querySelector('a[href^="https://wa.me/"]')).toBeNull();
     });
   });
 
-  it('shows a load failure alert with email and WhatsApp fallbacks when Turnstile fails to load (AC-13)', () => {
+  it('shows a load failure alert with an email fallback when Turnstile fails to load (AC-13)', () => {
     delete window.turnstile;
     render(<ContactForm siteKey="1x00000000000000000000AA" />);
     expect(scriptOnReady).toBeDefined();
@@ -170,7 +170,7 @@ describe('ContactForm', () => {
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(/verification check could not load/i);
     expect(alert.querySelector('a[href^="mailto:"]')).not.toBeNull();
-    expect(alert.querySelector('a[href^="https://wa.me/"]')).not.toBeNull();
+    expect(alert.querySelector('a[href^="https://wa.me/"]')).toBeNull();
     expect(screen.getByRole('button', { name: /send message/i })).toBeDisabled();
   });
 
@@ -213,7 +213,7 @@ describe('ContactForm', () => {
     expect(offlineAlert).toHaveTextContent('We could not send your message right now.');
     expect(offlineAlert).toHaveFocus();
     expect(offlineAlert.querySelector('a[href^="mailto:"]')).not.toBeNull();
-    expect(offlineAlert.querySelector('a[href^="https://wa.me/"]')).not.toBeNull();
+    expect(offlineAlert.querySelector('a[href^="https://wa.me/"]')).toBeNull();
     expect(screen.getByLabelText(/^name$/i)).toHaveValue('Nadia Karim');
 
     // Editing a field clears a non-widget banner alert.
@@ -259,11 +259,11 @@ describe('ContactForm', () => {
 
     await user.clear(screen.getByLabelText(/^email$/i));
     await user.type(screen.getByLabelText(/^email$/i), 'nadia@example.com');
-    await user.type(screen.getByLabelText(/phone or whatsapp/i), 'invalid@phone!');
+    await user.type(screen.getByLabelText(/^phone/i), 'invalid@phone!');
     await user.click(screen.getByRole('button', { name: /send message/i }));
-    expect(screen.getByLabelText(/phone or whatsapp/i)).toHaveFocus();
+    expect(screen.getByLabelText(/^phone/i)).toHaveFocus();
 
-    await user.clear(screen.getByLabelText(/phone or whatsapp/i));
+    await user.clear(screen.getByLabelText(/^phone/i));
     await user.click(screen.getByRole('button', { name: /send message/i }));
     expect(screen.getByLabelText(/^topic$/i)).toHaveFocus();
 

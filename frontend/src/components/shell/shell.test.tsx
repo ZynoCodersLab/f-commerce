@@ -469,6 +469,10 @@ describe('AppShell business day', () => {
       'href',
       '/settings/team',
     );
+    expect(within(desktopSheet).getByRole('link', { name: 'Support' })).toHaveAttribute(
+      'href',
+      '/support',
+    );
 
     await user.click(within(desktopSheet).getByRole('button', { name: /close/i }));
 
@@ -478,6 +482,10 @@ describe('AppShell business day', () => {
     expect(within(mobileSheet).getByRole('link', { name: 'Payments' })).toHaveAttribute(
       'href',
       '/payments',
+    );
+    expect(within(mobileSheet).getByRole('link', { name: 'Support' })).toHaveAttribute(
+      'href',
+      '/support',
     );
   });
 

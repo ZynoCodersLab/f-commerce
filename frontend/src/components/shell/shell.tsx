@@ -4,6 +4,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { useState } from 'react';
 import {
   LayoutDashboard,
+  LifeBuoy,
   LogOut,
   Menu,
   MoreHorizontal,
@@ -46,6 +47,7 @@ const desktopRoutes: RouteItem[] = [...routes, paymentsRoute];
 const desktopSecondaryRoutes: RouteItem[] = [
   { href: '/settings', label: 'Settings', icon: Settings },
   { href: '/settings/team', label: 'Team', icon: UsersRound },
+  { href: '/support', label: 'Support', icon: LifeBuoy },
 ];
 
 const mobileSecondaryRoutes: RouteItem[] = [paymentsRoute, ...desktopSecondaryRoutes];

@@ -10,6 +10,7 @@ export interface SiteContent {
   readonly whatsappDisplay: string;
   readonly whatsappLabel: string;
   readonly facebookUrl: string;
+  readonly facebookGroupUrl: string;
   readonly facebookLabel: string;
   readonly primaryCtaLabel: string;
   readonly signInLabel: string;
@@ -46,6 +47,7 @@ export const SITE_CONTENT: SiteContent = {
   whatsappLabel: 'WhatsApp',
 
   facebookUrl: 'https://www.facebook.com/ZynoCodersLab',
+  facebookGroupUrl: 'https://www.facebook.com/groups/fcommercecommunity',
   facebookLabel: 'Facebook',
   primaryCtaLabel: 'Start free',
   signInLabel: 'Sign in',

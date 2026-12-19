@@ -14,8 +14,7 @@ export const CONTACT_TOPIC_OPTIONS: readonly ContactTopicOption[] = [
 
 export const CONTACT_CONTENT = {
   metaTitle: 'Contact',
-  metaDescription:
-    'Send a message to the F Commerce Order Desk team or reach us directly on email, WhatsApp, or Facebook.',
+  metaDescription: 'Send a message to the F Commerce Order Desk team by email.',
   eyebrow: 'Contact us',
   heading: 'Talk with the Order Desk team',
   intro:
@@ -27,8 +26,8 @@ export const CONTACT_CONTENT = {
     namePlaceholder: 'Amina Rahman',
     emailLabel: 'Email',
     emailPlaceholder: 'you@shop.com',
-    phoneLabel: 'Phone or WhatsApp (optional)',
-    phoneDescription: 'Include your country code if you prefer a WhatsApp reply.',
+    phoneLabel: 'Phone (optional)',
+    phoneDescription: 'Include your country code if you would like a phone follow-up.',
     phonePlaceholder: '+880 1700 000000',
     topicLabel: 'Topic',
     topicPlaceholder: 'Select a topic',
@@ -47,14 +46,11 @@ export const CONTACT_CONTENT = {
     rateLimited: 'Too many messages. Please try again later or email us directly.',
     unavailable: 'We could not send your message right now.',
   },
-  directHeading: 'Direct channels',
-  directIntro: 'Prefer to message us directly? Reach our support desk on any channel below.',
-  directEmailLabel: 'Email support',
-  directWhatsAppLabel: 'Chat on WhatsApp',
-  directFacebookLabel: 'Message on Facebook',
+  directHeading: 'Email support',
+  directIntro: 'Prefer to email us directly? Reach our support desk at the address below.',
   responseTimeHeading: 'Response time',
   responseTimeBody:
     'Messages go straight to our support inbox. We usually reply within 1 to 2 business days.',
   noScriptNotice:
-    'JavaScript is turned off in your browser, so the form verification widget cannot run. You can reach us directly using the email, WhatsApp, or Facebook links below.',
+    'JavaScript is turned off in your browser, so the form verification widget cannot run. You can reach us by email at the address below.',
 } as const;

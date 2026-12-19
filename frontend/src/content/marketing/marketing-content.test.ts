@@ -41,6 +41,9 @@ describe('marketing content and routes (AC-1, AC-2, AC-4, AC-8, AC-13, AC-25)', 
     expect(getWhatsAppUrl('8801700000000')).toBe('https://wa.me/8801700000000');
     expect(getSupportMailtoUrl()).toBe(`mailto:${SITE_CONTENT.supportEmail}`);
     expect(getSupportMailtoUrl('help@example.com')).toBe('mailto:help@example.com');
+    expect(SITE_CONTENT.facebookGroupUrl).toBe(
+      'https://www.facebook.com/groups/fcommercecommunity',
+    );
   });
 
   it('defines all nine marketing routes, marks /contact as hard navigation, and matches header/footer specs (AC-1, AC-2, AC-4)', () => {

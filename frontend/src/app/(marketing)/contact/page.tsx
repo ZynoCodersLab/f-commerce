@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
-import { Clock, Globe, Mail, MessageCircle } from 'lucide-react';
+import { Clock, Mail } from 'lucide-react';
 import { CONTACT_CONTENT } from '@/content/marketing/contact';
-import { SITE_CONTENT, getSupportMailtoUrl, getWhatsAppUrl } from '@/content/marketing/site';
+import { SITE_CONTENT, getSupportMailtoUrl } from '@/content/marketing/site';
 import { buildMarketingMetadata } from '@/lib/marketing/metadata';
 import { getTurnstileSiteKey } from '@/lib/site-env';
 import { ContactForm } from '@/components/marketing/contact-form';
@@ -41,26 +41,6 @@ export default function ContactPage() {
                   {SITE_CONTENT.supportEmail}
                 </a>
               </li>
-              <li>
-                <a
-                  className="inline-flex min-h-11 min-w-11 max-w-full flex-wrap items-center underline underline-offset-4"
-                  href={getWhatsAppUrl()}
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  {CONTACT_CONTENT.directWhatsAppLabel}: {SITE_CONTENT.whatsappDisplay}
-                </a>
-              </li>
-              <li>
-                <a
-                  className="inline-flex min-h-11 min-w-11 max-w-full flex-wrap items-center underline underline-offset-4"
-                  href={SITE_CONTENT.facebookUrl}
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  {CONTACT_CONTENT.directFacebookLabel}
-                </a>
-              </li>
             </ul>
           </div>
         </noscript>
@@ -87,51 +67,8 @@ export default function ContactPage() {
                     className="flex min-h-11 items-center gap-3 rounded-lg border border-border bg-canvas px-4 py-3 text-sm font-medium text-ink transition-colors hover:border-sky focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
                   >
                     <Mail aria-hidden="true" className="shrink-0 text-sky-strong" size={18} />
-                    <span className="min-w-0">
-                      <span className="block font-semibold text-ink">
-                        {CONTACT_CONTENT.directEmailLabel}
-                      </span>
-                      <span className="block truncate text-muted">{SITE_CONTENT.supportEmail}</span>
-                    </span>
-                  </a>
-                </li>
-
-                <li>
-                  <a
-                    href={getWhatsAppUrl()}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex min-h-11 items-center gap-3 rounded-lg border border-border bg-canvas px-4 py-3 text-sm font-medium text-ink transition-colors hover:border-sky focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-                  >
-                    <MessageCircle
-                      aria-hidden="true"
-                      className="shrink-0 text-sky-strong"
-                      size={18}
-                    />
-                    <span className="min-w-0">
-                      <span className="block font-semibold text-ink">
-                        {CONTACT_CONTENT.directWhatsAppLabel}
-                      </span>
-                      <span className="block font-mono text-xs text-muted">
-                        {SITE_CONTENT.whatsappDisplay}
-                      </span>
-                    </span>
-                  </a>
-                </li>
-
-                <li>
-                  <a
-                    href={SITE_CONTENT.facebookUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex min-h-11 items-center gap-3 rounded-lg border border-border bg-canvas px-4 py-3 text-sm font-medium text-ink transition-colors hover:border-sky focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-                  >
-                    <Globe aria-hidden="true" className="shrink-0 text-sky-strong" size={18} />
-                    <span className="min-w-0">
-                      <span className="block font-semibold text-ink">
-                        {CONTACT_CONTENT.directFacebookLabel}
-                      </span>
-                      <span className="block truncate text-muted">{SITE_CONTENT.productName}</span>
+                    <span className="min-w-0 truncate font-semibold text-ink">
+                      {SITE_CONTENT.supportEmail}
                     </span>
                   </a>
                 </li>

@@ -334,6 +334,11 @@ test.describe('public marketing site', () => {
     });
 
     await page.goto('/contact');
+    await expect(page.locator('main a[href^="mailto:"]')).toHaveCount(1);
+    await expect(page.locator('main a[href^="https://wa.me/"]')).toHaveCount(0);
+    await expect(page.locator('main a[href="https://www.facebook.com/ZynoCodersLab"]')).toHaveCount(
+      0,
+    );
     await page.getByLabel(/^name$/i).fill('Amina Rahman');
     await page
       .getByLabel(/^email$/i)
@@ -376,7 +381,7 @@ test.describe('public marketing site', () => {
     const loadAlert = page.locator('main [role="alert"]');
     await expect(loadAlert).toContainText(/verification check could not load/i);
     await expect(loadAlert.locator('a[href^="mailto:"]')).toBeVisible();
-    await expect(loadAlert.locator('a[href^="https://wa.me/"]')).toBeVisible();
+    await expect(loadAlert.locator('a[href^="https://wa.me/"]')).toHaveCount(0);
 
     // 2. Stub Turnstile ready and exercise 403 -> 429 -> 503 -> offline on submit.
     await page.unroute('https://challenges.cloudflare.com/turnstile/v0/api.js*');
@@ -454,7 +459,7 @@ test.describe('public marketing site', () => {
     await submit.click();
     await expect(alert).toContainText('We could not send your message right now.');
     await expect(alert.locator('a[href^="mailto:"]')).toBeVisible();
-    await expect(alert.locator('a[href^="https://wa.me/"]')).toBeVisible();
+    await expect(alert.locator('a[href^="https://wa.me/"]')).toHaveCount(0);
 
     // 3. Offline browser submission also maps to unavailable alert with fallback links.
     await page.unroute('**/api/contact');
@@ -464,7 +469,7 @@ test.describe('public marketing site', () => {
       await submit.click();
       await expect(alert).toContainText('We could not send your message right now.');
       await expect(alert).toBeFocused();
-      await expect(alert.locator('a[href^="https://wa.me/"]')).toBeVisible();
+      await expect(alert.locator('a[href^="https://wa.me/"]')).toHaveCount(0);
       await expect(page.getByLabel(/^name$/i)).toHaveValue('Nadia Offline');
     } finally {
       await context.setOffline(false);
