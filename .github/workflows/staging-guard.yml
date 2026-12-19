@@ -4,8 +4,12 @@ name: Staging Guard
 # staging. Feature work integrates through staging first, so any pull request
 # that opens against another branch is retargeted here automatically, even when
 # the author picks main by habit.
+#
+# Uses pull_request rather than pull_request_target: GitHub blocks
+# pull_request_target by default in public repositories, and same-repository
+# pull requests get the pull-requests: write token they need to retarget.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, ready_for_review]
     branches-ignore: [staging]
 
