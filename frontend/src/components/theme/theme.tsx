@@ -57,16 +57,21 @@ export function useTheme(): ThemeContextValue {
 }
 
 export function ThemeBoundary({ children }: { children: React.ReactNode }) {
-  const theme = useSyncExternalStore(subscribeToTheme, getStoredTheme, () => 'light' as Theme);
+  // The server snapshot is null on purpose. Returning `'light'` here would
+  // make the first hydration pass write the server default over the theme the
+  // inline head script already applied, causing a dark to light to dark flash.
+  const theme = useSyncExternalStore(subscribeToTheme, getStoredTheme, () => null);
 
   useIsomorphicLayoutEffect(() => {
-    if (document.documentElement.dataset.theme !== theme) {
+    if (theme !== null && document.documentElement.dataset.theme !== theme) {
       document.documentElement.dataset.theme = theme;
     }
   }, [theme]);
 
+  const resolvedTheme: Theme = theme ?? 'light';
+
   const toggleTheme = () => {
-    const nextTheme = theme === 'light' ? 'dark' : 'light';
+    const nextTheme = resolvedTheme === 'light' ? 'dark' : 'light';
     window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
     window.dispatchEvent(new Event('f-commerce-theme-change'));
   };
@@ -74,7 +79,7 @@ export function ThemeBoundary({ children }: { children: React.ReactNode }) {
   return (
     <ThemeContext.Provider
       value={{
-        theme,
+        theme: resolvedTheme,
         toggleTheme,
       }}
     >

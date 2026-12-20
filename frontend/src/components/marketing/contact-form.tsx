@@ -1,11 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Mail, MessageCircle } from 'lucide-react';
+import { CheckCircle2, Mail } from 'lucide-react';
 import { CONTACT_LIMITS, ContactRequestSchema } from '@f-commerce/contracts';
 import { Button, Field, Input, Select, Textarea } from '@/components/ui/primitives';
 import { CONTACT_CONTENT, CONTACT_TOPIC_OPTIONS } from '@/content/marketing/contact';
-import { SITE_CONTENT, getSupportMailtoUrl, getWhatsAppUrl } from '@/content/marketing/site';
+import { SITE_CONTENT, getSupportMailtoUrl } from '@/content/marketing/site';
 import { submitContactForm } from '@/lib/contact-client';
 import { TurnstileWidget } from './turnstile-widget';
 
@@ -25,7 +25,7 @@ interface ContactFormProps {
   siteKey: string;
 }
 
-function DirectFallbackLinks({ includeWhatsApp }: { includeWhatsApp: boolean }) {
+function DirectFallbackLinks() {
   return (
     <div className="mt-3 flex flex-wrap items-center gap-3">
       <a
@@ -35,17 +35,6 @@ function DirectFallbackLinks({ includeWhatsApp }: { includeWhatsApp: boolean }) 
         <Mail aria-hidden="true" size={16} />
         <span>{SITE_CONTENT.supportEmail}</span>
       </a>
-      {includeWhatsApp && (
-        <a
-          href={getWhatsAppUrl()}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex min-h-11 items-center gap-1.5 font-semibold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-        >
-          <MessageCircle aria-hidden="true" size={16} />
-          <span>{CONTACT_CONTENT.directWhatsAppLabel}</span>
-        </a>
-      )}
     </div>
   );
 }
@@ -254,7 +243,7 @@ export function ContactForm({ siteKey }: ContactFormProps) {
           {bannerError.kind === 'widget_failed' && (
             <>
               <p className="font-semibold">{CONTACT_CONTENT.errors.widgetLoadFailed}</p>
-              <DirectFallbackLinks includeWhatsApp />
+              <DirectFallbackLinks />
             </>
           )}
           {bannerError.kind === 'challenge_failed' && (
@@ -263,13 +252,13 @@ export function ContactForm({ siteKey }: ContactFormProps) {
           {bannerError.kind === 'rate_limited' && (
             <>
               <p className="font-semibold">{CONTACT_CONTENT.errors.rateLimited}</p>
-              <DirectFallbackLinks includeWhatsApp={false} />
+              <DirectFallbackLinks />
             </>
           )}
           {bannerError.kind === 'unavailable' && (
             <>
               <p className="font-semibold">{CONTACT_CONTENT.errors.unavailable}</p>
-              <DirectFallbackLinks includeWhatsApp />
+              <DirectFallbackLinks />
             </>
           )}
         </div>

@@ -93,7 +93,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
     topicId: 'export-support',
     question: 'What if I want to export my data, leave, or get help?',
     answer:
-      'You always own the customer and order records you enter. Printable invoices and CSV export reports are on our roadmap, and until self-serve export ships you can contact our support team anytime by email or WhatsApp for data assistance or account questions.',
+      'You always own the customer and order records you enter. Printable invoices and CSV export reports are on our roadmap, and until self-serve export ships you can contact our support team anytime by email for data assistance or account questions.',
   },
 ] as const;
 
@@ -107,7 +107,7 @@ export const FAQ_CONTENT = {
     'Everything sellers ask about the Free plan, team permissions, currencies, and how the desk works alongside Facebook, WhatsApp, and Instagram.',
   stillHaveQuestionsHeading: 'Still have a question?',
   stillHaveQuestionsCopy:
-    'Send us a note on the contact page or message us directly on WhatsApp and we will reply within 1 to 2 business days.',
+    'Send us a note on the contact page and we will reply by email within 1 to 2 business days.',
   contactCtaLabel: 'Contact our team',
   ctaBand: {
     eyebrow: 'See it yourself',

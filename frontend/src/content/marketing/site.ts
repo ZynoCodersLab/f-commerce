@@ -10,6 +10,7 @@ export interface SiteContent {
   readonly whatsappDisplay: string;
   readonly whatsappLabel: string;
   readonly facebookUrl: string;
+  readonly facebookGroupUrl: string;
   readonly facebookLabel: string;
   readonly primaryCtaLabel: string;
   readonly signInLabel: string;
@@ -45,7 +46,8 @@ export const SITE_CONTENT: SiteContent = {
   whatsappDisplay: '+880 1845 362 007',
   whatsappLabel: 'WhatsApp',
 
-  facebookUrl: 'https://www.facebook.com/ZynoCodersLab',
+  facebookUrl: 'https://www.facebook.com/fcommerce.tech',
+  facebookGroupUrl: 'https://www.facebook.com/groups/fcommerce.tech',
   facebookLabel: 'Facebook',
   primaryCtaLabel: 'Start free',
   signInLabel: 'Sign in',

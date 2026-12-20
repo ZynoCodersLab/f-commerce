@@ -1,0 +1,14 @@
+.git
+.github
+.claude
+.agents
+.ccode
+.env
+.env.*
+**/node_modules
+**/dist
+**/.next
+docs
+test-results
+personalNotes.txt
+skills-lock.json
