@@ -28,7 +28,7 @@ export const PRIVACY_CONTENT = {
         'Business information: your business name, currency, timezone, address, business logo, and team role assignments.',
         'Seller-entered records: customer names, phone numbers, delivery addresses, notes, orders, product catalogs, and payment ledger entries that you and your invited team enter into your workspace.',
         'Product and business images: images you upload are stored and served through Cloudflare R2.',
-        'Contact form enquiries: when you submit the public contact form on /contact, your name, email address, optional phone or WhatsApp number, topic, and message are delivered by email to our support inbox. We do not store contact form submissions in our application database.',
+        'Contact form enquiries: when you submit the public contact form on /contact, your name, email address, optional phone number, topic, and message are delivered by email to our support inbox. We do not store contact form submissions in our application database.',
       ],
     },
     {
