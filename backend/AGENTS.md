@@ -26,6 +26,7 @@ The backend is the Express API workspace. It currently exposes the health endpoi
 | `src/domain/variant-archiving.ts`                        | Three state variant rules, last active guard, set aside restore hints, and labels                           |
 | `src/domain/order-lines.ts`                              | Pure catalog line resolution, merging, totals, and archived variant guard order                             |
 | `package.json`                                           | Backend scripts and dependencies                                                                            |
+| `Dockerfile`                                             | Backend API image: builds contracts and backend, then runs `npm run start --workspace @f-commerce/backend`  |
 
 ## Commands
 
